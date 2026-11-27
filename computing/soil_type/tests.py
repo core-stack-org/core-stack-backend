@@ -42,8 +42,8 @@ class SoilTypePublicationTests(TestCase):
         result = MagicMock()
         patchers = (
             patch(
-                "computing.soil_type.soil_type_local.load_precomputed_watersheds",
-                return_value=(geometries, "/tmp/watersheds.gpkg"),
+                "computing.soil_type.soil_type_local.get_roi",
+                return_value=("puducherry_bahur", geometries),
             ),
             patch(
                 "computing.soil_type.soil_type_local."
