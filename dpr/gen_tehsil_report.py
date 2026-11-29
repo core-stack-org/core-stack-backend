@@ -190,6 +190,33 @@ def load_kyl_filter_data(state, district, block):
         return {}
 
 
+def load_kyl_village_data(state, district, block):
+    """Load the block's KYL village data JSON as {village_id: row}."""
+    state_folder = state.replace(" ", "_").upper()
+    district_folder = district.replace(" ", "_").upper()
+
+    file_path = os.path.join(
+        EXCEL_PATH,
+        "data/stats_excel_files",
+        state_folder,
+        district_folder,
+        f"{district.lower()}_{block.lower()}_KYL_village_data.json",
+    )
+
+    try:
+        with open(file_path, "r") as file:
+            rows = json.load(file)
+
+        return {str(row["village_id"]): row for row in rows}
+
+    except FileNotFoundError:
+        logger.error(f"KYL village data not found at {file_path}")
+        return {}
+
+    except (json.JSONDecodeError, KeyError) as e:
+        logger.error(f"Error reading KYL village data {file_path}: {e}")
+        return {}
+    
 SIGNAL_VALUE_MAP = {
     "soge_class": {"safe": 0, "semi-critical": 1, "critical": 2, "over exploited": 3, "not assessed": 4},
     "aquifer_class": {"hard rock": 0, "alluvial": 1},
@@ -249,8 +276,13 @@ def evaluate_node(node, signal_results):
     if logic == "COUNT":
         return sum(1 for r in results if r) >= node.get("min_true", 1)
     if logic == "COUNT_TRUE":
-        return sum(1 for r in results if r)
+        return sum(1 for r in results if r) + node.get("base", 0)
 
+    if logic == "MULTIPLY":
+        result = 1
+        for value in results:
+            result *= value
+        return result
     logger.warning(f"Unknown logic '{logic}' in pattern node")
     return False
 
@@ -1469,9 +1501,11 @@ def get_pattern_intensity(state, district, block):
             # Agriculture patterns
             "caste": "High density of marginalized caste communities",
             "groundwater_stress": "Groundwater Stress",
-            "high_drought_incidence": "High drought incidence",
+            "high_drought_risk": "High drought risk",
             "high_irrigation_risk": "High irrigation risk",
-            "low_yield": "Likely stress in cropping yield",
+            "decreasing_productivity": "Likely stress in cropping yield",
+            # Water
+            "siltation": "Siltation in waterbodies",
             # Forest & Livestock patterns
             "forest_degradation": "Tree Health Degradation",
             # Health patterns
@@ -1651,28 +1685,6 @@ def get_pattern_intensity(state, district, block):
 
 def get_agri_water_stress_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
-        )
-
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_water = read_sheet(file_path, "hydrological_annual")
-
-        # Year range of the water balance data (unchanged)
-        g_columns = [col for col in df_water.columns if col.startswith("G_in_mm_")]
-        start_year = 2017
-        end_year = start_year + len(g_columns) - 1
-        year_range = f"{start_year}-{end_year}"
-
-        # groundwater_stress rules (new format) and per-MWS values from the KYL filter data
         pattern = next(
             (
                 p
@@ -1681,49 +1693,45 @@ def get_agri_water_stress_data(state, district, block):
             ),
             None,
         )
-        print("GROUNDWATER SIGNALS:", pattern.get("Signals"))
         if pattern is None:
             raise ValueError("groundwater_stress not found in block_patterns.json")
 
         kyl_rows = load_kyl_filter_data(state, district, block)
+        years = set()
+        for kyl_row in kyl_rows.values():
+            years.update((kyl_row.get("seasonal_water_yearly") or {}).keys())
+        year_range = ""
+        if years:
+            ordered = sorted(years)
+            year_range = f"{ordered[0].split('-')[0]}-{ordered[-1].split('-')[-1]}"
         max_intensity = len(pattern["Intensity"].get("Intensity_Values", [])) or 1
 
         mws_pattern = {}
         mws_intensity = {}
-        matched_uids = set()
+        total_matched_area = 0.0
+        total_all_area = 0.0
 
-        for uid in df_area["UID"]:
-            mws_pattern[uid] = False
-            mws_intensity[uid] = 0.0
-
-            kyl_row = kyl_rows.get(uid)
-            if kyl_row is None:
-                continue
+        for uid, kyl_row in kyl_rows.items():
+            area = kyl_row.get("cropping_area", MISSING_VALUE)
+            area = 0.0 if area is None or area == MISSING_VALUE else float(area)
+            total_all_area += area
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = round(intensity / max_intensity, 2) if trigger else 0.0
             if trigger:
-                mws_pattern[uid] = True
-                mws_intensity[uid] = round(intensity / max_intensity, 2)
-                matched_uids.add(uid)
+                total_matched_area += area
 
-        # Calculate total area of matched MWS
-        total_matched_area = 0.0
-        for index, row in df_area.iterrows():
-            uid = row["UID"]
-            if uid in matched_uids:
-                area = row["sum_area_in_ha"]
-                if pd.notna(area):
-                    total_matched_area += float(area)
-
-        # Calculate total area of ALL MWS (more concise)
-        total_all_area = float(df_area["sum_area_in_ha"].sum())
         groundwater_conditions = [
             f"{signal.get('id')}: {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
-        groundwater_description = pattern.get("Comment", "").split("Further validation")[0].strip()
-        result = {
+        groundwater_description = (
+            pattern.get("Comment", "").split("Further validation")[0].strip()
+        )
+
+        return {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
             "total_area": total_matched_area,
@@ -1733,24 +1741,24 @@ def get_agri_water_stress_data(state, district, block):
             "description": groundwater_description,
         }
 
-        return result
-
     except Exception as e:
         logger.info(
-            "Not able to access excel for %s district, %s block for Cropping Intensity: %s",
+            "Not able to compute groundwater stress for %s district, %s block: %s",
             district,
             block,
             e,
         )
-
         return {
             "mws_pattern": {},
             "mws_intensity": {},
             "total_area": 0.0,
             "total_all_area": 0.0,
             "year_range": "",
+            "conditions": [],
+            "description": "",
         }
-    
+
+
 # def get_agri_water_drought_data(state, district, block):
 #     try:
 #         file_path = (
@@ -1956,22 +1964,6 @@ def get_agri_water_stress_data(state, district, block):
 
 def get_agri_water_drought_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
-        )
-
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_drought = read_sheet(file_path, "croppingDrought_kharif")
-
-        # Get High Drought Risk pattern from block_patterns.json
         pattern = next(
             (
                 p
@@ -1980,13 +1972,10 @@ def get_agri_water_drought_data(state, district, block):
             ),
             None,
         )
-
         if pattern is None:
             raise ValueError("high_drought_risk not found in block_patterns.json")
 
-        # Load MWS-wise KYL filter data
         kyl_rows = load_kyl_filter_data(state, district, block)
-
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
         )
@@ -1995,118 +1984,65 @@ def get_agri_water_drought_data(state, district, block):
         mws_intensity = {}
         matched_uids = set()
         matched_signal_ids = set()
+        total_matched_area = 0.0
+        total_all_area = 0.0
 
-        # Evaluate JSON signals for every MWS
-        for uid in df_area["UID"]:
-            mws_pattern[uid] = False
-            mws_intensity[uid] = 0.0
-
-            kyl_row = kyl_rows.get(uid)
-            if kyl_row is None:
-                continue
+        for uid, kyl_row in kyl_rows.items():
+            area = kyl_row.get("cropping_area", MISSING_VALUE)
+            area = 0.0 if area is None or area == MISSING_VALUE else float(area)
+            total_all_area += area
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = round(intensity / max_intensity, 2) if trigger else 0.0
 
             if trigger:
-                mws_pattern[uid] = True
-                mws_intensity[uid] = round(intensity / max_intensity, 2)
                 matched_uids.add(uid)
-
-                # Collect only signals which are TRUE for triggered MWS
+                total_matched_area += area
                 for signal in pattern.get("Signals", []):
                     if evaluate_signal(signal, kyl_row):
                         matched_signal_ids.add(signal.get("id"))
 
-        # Calculate total area of matched MWS
-        total_matched_area = 0.0
+        # Years come from the per-MWS drought_yearly field of the KYL data
+        years = set()
+        for kyl_row in kyl_rows.values():
+            years.update((kyl_row.get("drought_yearly") or {}).keys())
+        years_sorted = sorted(years)
 
-        for _, row in df_area.iterrows():
-            uid = row["UID"]
-
-            if uid in matched_uids:
-                area = row["sum_area_in_ha"]
-
-                if pd.notna(area):
-                    total_matched_area += float(area)
-
-        total_all_area = float(df_area["sum_area_in_ha"].sum())
-
-        # Get drought years from Excel
-        moderate_cols = [
-            col
-            for col in df_drought.columns
-            if col.startswith("Moderate_in_weeks_")
-        ]
-
-        years_sorted = sorted(
-            col.replace("Moderate_in_weeks_", "")
-            for col in moderate_cols
-        )
-
-        # Calculate weighted drought incidence timeline
-        # Only signal-triggered MWS are included
+        # Weighted drought incidence timeline (triggered MWS only)
+        # Weighted drought incidence timeline (triggered MWS only)
         weighted_drought_timeline = {}
 
         for year in years_sorted:
             numerator = 0.0
             denominator = 0.0
 
-            moderate_col = f"Moderate_in_weeks_{year}"
-            severe_col = f"Severe_in_weeks_{year}"
+            for uid, kyl_row in kyl_rows.items():
+                kyl_row = kyl_rows[uid]
+                year_value = (kyl_row.get("drought_yearly") or {}).get(year)
 
-            if (
-                moderate_col not in df_drought.columns
-                or severe_col not in df_drought.columns
-            ):
-                weighted_drought_timeline[year] = 0.0
-                continue
-
-            for _, row in df_drought.iterrows():
-                uid = row["UID"]
-
-                if uid not in matched_uids:
+                if year_value is None or year_value == MISSING_VALUE:
                     continue
 
-                area_row = df_area[df_area["UID"] == uid]
-
-                if area_row.empty:
+                area = kyl_row.get("cropping_area", MISSING_VALUE)
+                if area is None or area == MISSING_VALUE:
                     continue
 
-                cropping_area = area_row.iloc[0]["sum_area_in_ha"]
-
-                if pd.isna(cropping_area):
-                    continue
-
-                moderate_val = row[moderate_col]
-                severe_val = row[severe_col]
-
-                if pd.notna(moderate_val) and pd.notna(severe_val):
-                    cropping_area = float(cropping_area)
-                    year_sum = float(moderate_val) + float(severe_val)
-
-                    drought_binary = 1 if year_sum > 5 else 0
-
-                    numerator += drought_binary * cropping_area
-                    denominator += cropping_area
+                area = float(area)
+                numerator += float(year_value) * area
+                denominator += area
 
             weighted_drought_timeline[year] = (
-                round(numerator / denominator, 4)
-                if denominator > 0
-                else 0.0
+                round((numerator / denominator) * 100, 2)
+                if denominator > 0 else 0.0
             )
-
-        # Include only signals that evaluated TRUE
         drought_conditions = [
             f"{signal.get('id')}: {signal.get('description')}"
             for signal in pattern.get("Signals", [])
-            if signal.get("id") in matched_signal_ids
-            and signal.get("description")
+            if signal.get("id") in matched_signal_ids and signal.get("description")
         ]
-
         drought_description = (
-            pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
+            pattern.get("Comment", "").split("Further validation")[0].strip()
         )
 
         result = {
@@ -2115,9 +2051,7 @@ def get_agri_water_drought_data(state, district, block):
             "total_area": total_matched_area,
             "total_all_area": total_all_area,
             "year_range": (
-                years_sorted[0] + "-" + years_sorted[-1]
-                if years_sorted
-                else ""
+                f"{years_sorted[0]}-{years_sorted[-1]}" if years_sorted else ""
             ),
             "conditions": drought_conditions,
             "description": drought_description,
@@ -2127,12 +2061,11 @@ def get_agri_water_drought_data(state, district, block):
 
     except Exception as e:
         logger.info(
-            "Not able to access excel for %s district, %s block for Drought Data: %s",
+            "Not able to compute high drought risk for %s district, %s block: %s",
             district,
             block,
             e,
         )
-
         return {
             "mws_pattern": {},
             "mws_intensity": {},
@@ -2142,6 +2075,7 @@ def get_agri_water_drought_data(state, district, block):
             "conditions": [],
             "description": "",
         }, {}
+
 
 # def get_agri_water_irrigation_data(state, district, block):
 #     try:
@@ -2372,24 +2306,9 @@ def get_agri_water_drought_data(state, district, block):
 
 
 
+
 def get_agri_water_irrigation_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
-        )
-
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_water = read_sheet(file_path, "surfaceWaterBodies_annual")
-
-        # Load High Irrigation Difficulties pattern
         pattern = next(
             (
                 p
@@ -2404,7 +2323,6 @@ def get_agri_water_irrigation_data(state, district, block):
                 "high_irrigation_difficulties not found in block_patterns.json"
             )
 
-        # Load MWS-wise KYL filter data
         kyl_rows = load_kyl_filter_data(state, district, block)
 
         max_intensity = (
@@ -2415,148 +2333,43 @@ def get_agri_water_irrigation_data(state, district, block):
         mws_intensity = {}
         matched_uids = set()
         matched_signal_ids = set()
+        total_matched_area = 0.0
+        total_all_area = 0.0
 
-        # Evaluate JSON signals for every MWS
-        for uid in df_area["UID"]:
-            mws_pattern[uid] = False
-            mws_intensity[uid] = 0.0
+        # Evaluate pattern for every MWS
+        for uid, kyl_row in kyl_rows.items():
+            area = kyl_row.get("cropping_area", MISSING_VALUE)
+            area = (
+                0.0
+                if area is None or area == MISSING_VALUE
+                else float(area)
+            )
 
-            kyl_row = kyl_rows.get(uid)
-
-            if kyl_row is None:
-                continue
+            total_all_area += area
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
 
-            if trigger:
-                mws_pattern[uid] = True
-                mws_intensity[uid] = round(
-                    intensity / max_intensity, 2
-                )
-                matched_uids.add(uid)
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = (
+                round(intensity / max_intensity, 2) if trigger else 0.0
+            )
 
-                # Collect signals that are TRUE for triggered MWS
+            if trigger:
+                matched_uids.add(uid)
+                total_matched_area += area
+
                 for signal in pattern.get("Signals", []):
                     if evaluate_signal(signal, kyl_row):
                         matched_signal_ids.add(signal.get("id"))
 
-        # Calculate total area of matched MWS
-        total_matched_area = 0.0
-
-        for _, row in df_area.iterrows():
-            uid = row["UID"]
-
-            if uid in matched_uids:
-                area = row["sum_area_in_ha"]
-
-                if pd.notna(area):
-                    total_matched_area += float(area)
-
-        total_all_area = float(df_area["sum_area_in_ha"].sum())
-
-        # Get years from surface water data
-        # total_cols = [
-        #     col
-        #     for col in df_water.columns
-        #     if col.startswith("total_area_in_ha_")
-        # ]
-
-        # years_sorted = sorted(
-        #     col.replace("total_area_in_ha_", "")
-        #     for col in total_cols
-        # )
-
-        # # Preserve existing seasonal water availability timeline
-        # seasonal_timeline = {
-        #     "kharif": {},
-        #     "rabi": {},
-        #     "zaid": {},
-        # }
-
-        # for year in years_sorted:
-        #     kharif_numerator = 0.0
-        #     rabi_numerator = 0.0
-        #     zaid_numerator = 0.0
-        #     denominator = 0.0
-
-        #     for _, row in df_water.iterrows():
-        #         uid = row["UID"]
-
-        #         # Only signal-triggered MWS are included
-        #         if uid not in matched_uids:
-        #             continue
-
-        #         total_col = f"total_area_in_ha_{year}"
-        #         kharif_col = f"kharif_area_in_ha_{year}"
-        #         rabi_col = f"rabi_area_in_ha_{year}"
-        #         zaid_col = f"zaid_area_in_ha_{year}"
-
-        #         if not all(
-        #             col in df_water.columns
-        #             for col in [
-        #                 total_col,
-        #                 kharif_col,
-        #                 rabi_col,
-        #                 zaid_col,
-        #             ]
-        #         ):
-        #             continue
-
-        #         total_val = row[total_col]
-        #         kharif_val = row[kharif_col]
-        #         rabi_val = row[rabi_col]
-        #         zaid_val = row[zaid_col]
-
-        #         if (
-        #             pd.notna(total_val)
-        #             and pd.notna(kharif_val)
-        #             and pd.notna(rabi_val)
-        #             and pd.notna(zaid_val)
-        #             and total_val > 0
-        #         ):
-        #             total_area = float(total_val)
-
-        #             kharif_percentage = (
-        #                 float(kharif_val) / total_area
-        #             ) * 100
-
-        #             rabi_percentage = (
-        #                 float(rabi_val) / total_area
-        #             ) * 100
-
-        #             zaid_percentage = (
-        #                 float(zaid_val) / total_area
-        #             ) * 100
-
-        #             kharif_numerator += kharif_percentage * total_area
-        #             rabi_numerator += rabi_percentage * total_area
-        #             zaid_numerator += zaid_percentage * total_area
-        #             denominator += total_area
-
-        #     if denominator > 0:
-        #         seasonal_timeline["kharif"][year] = round(
-        #             kharif_numerator / denominator, 2
-        #         )
-        #         seasonal_timeline["rabi"][year] = round(
-        #             rabi_numerator / denominator, 2
-        #         )
-        #         seasonal_timeline["zaid"][year] = round(
-        #             zaid_numerator / denominator, 2
-        #         )
-        #     else:
-        #         seasonal_timeline["kharif"][year] = 0.0
-        #         seasonal_timeline["rabi"][year] = 0.0
-        #         seasonal_timeline["zaid"][year] = 0.0
-
-
-        # Calculate seasonal water availability from MWS JSON
+        # Calculate seasonal water availability
+        # Only triggered MWS are included
         seasonal_timeline = {
             "kharif": {},
             "rabi": {},
             "zaid": {},
         }
 
-        # Collect all available years from matched MWS
         years_set = set()
 
         for uid in matched_uids:
@@ -2568,7 +2381,6 @@ def get_agri_water_irrigation_data(state, district, block):
 
         years_sorted = sorted(years_set)
 
-        # Calculate weighted seasonal percentages year-wise
         for year in years_sorted:
             kharif_total = 0.0
             rabi_total = 0.0
@@ -2590,10 +2402,10 @@ def get_agri_water_irrigation_data(state, district, block):
                 zaid_val = year_data.get("zaid")
 
                 if (
-                    pd.notna(total_val)
-                    and pd.notna(kharif_val)
-                    and pd.notna(rabi_val)
-                    and pd.notna(zaid_val)
+                    total_val is not None
+                    and kharif_val is not None
+                    and rabi_val is not None
+                    and zaid_val is not None
                     and float(total_val) > 0
                 ):
                     total_water_area += float(total_val)
@@ -2616,8 +2428,6 @@ def get_agri_water_irrigation_data(state, district, block):
                 seasonal_timeline["rabi"][year] = 0.0
                 seasonal_timeline["zaid"][year] = 0.0
 
-
-        # Include only signals that evaluated TRUE
         irrigation_conditions = [
             f"{signal.get('id')}: {signal.get('description')}"
             for signal in pattern.get("Signals", [])
@@ -2637,7 +2447,7 @@ def get_agri_water_irrigation_data(state, district, block):
             "total_area": total_matched_area,
             "total_all_area": total_all_area,
             "year_range": (
-                years_sorted[0] + "-" + years_sorted[-1]
+                f"{years_sorted[0].split('-')[0]}-{years_sorted[-1].split('-')[-1]}"
                 if years_sorted
                 else ""
             ),
@@ -2649,7 +2459,7 @@ def get_agri_water_irrigation_data(state, district, block):
 
     except Exception as e:
         logger.info(
-            "Not able to access excel for %s district, %s block for Irrigation Data: %s",
+            "Not able to compute high irrigation difficulties for %s district, %s block: %s",
             district,
             block,
             e,
@@ -2669,23 +2479,8 @@ def get_agri_water_irrigation_data(state, district, block):
             "zaid": {},
         }
 
-
 def get_tehsil_soil_health_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
-        )
-
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-
         pattern = next(
             (
                 p
@@ -2708,13 +2503,20 @@ def get_tehsil_soil_health_data(state, district, block):
         mws_intensity = {}
         matched_uids = set()
 
-        for uid in df_area["UID"]:
+        total_matched_area = 0.0
+        total_all_area = 0.0
+
+        for uid, kyl_row in kyl_rows.items():
             mws_pattern[uid] = False
             mws_intensity[uid] = 0.0
 
-            kyl_row = kyl_rows.get(uid)
-            if kyl_row is None:
-                continue
+            area = kyl_row.get("cropping_area", 0)
+
+            if pd.notna(area):
+                area = float(area)
+                total_all_area += area
+            else:
+                area = 0.0
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
 
@@ -2724,19 +2526,7 @@ def get_tehsil_soil_health_data(state, district, block):
                     intensity / max_intensity, 2
                 )
                 matched_uids.add(uid)
-
-        total_matched_area = 0.0
-
-        for _, row in df_area.iterrows():
-            uid = row["UID"]
-
-            if uid in matched_uids:
-                area = row["sum_area_in_ha"]
-
-                if pd.notna(area):
-                    total_matched_area += float(area)
-
-        total_all_area = float(df_area["sum_area_in_ha"].sum())
+                total_matched_area += area
 
         soil_health_conditions = [
             f"{signal.get('id')}: {signal.get('description')}"
@@ -2780,7 +2570,7 @@ def get_tehsil_soil_health_data(state, district, block):
             "description": "",
         }
 
- 
+
 # def get_agri_low_yield_data(state, district, block):
 #     try:
 #         file_path = (
@@ -2960,38 +2750,8 @@ def get_tehsil_soil_health_data(state, district, block):
 #         }, {"nodes": [], "links": []}
 
 
-
 def get_agri_low_yield_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
-        )
-
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_cropIntensity = read_sheet(
-            file_path, "change_detection_cropintensity"
-        )
-        df_degrade = read_sheet(
-            file_path, "change_detection_degradation"
-        )
-
-        ci_columns = [
-            col for col in df_area.columns
-            if col.startswith("cropping_intensity_")
-        ]
-
-        start_year = 2017
-        end_year = start_year + len(ci_columns) - 1
-        year_range = f"{start_year}-{end_year}"
-
         # Load decreasing productivity pattern from JSON
         pattern = next(
             (
@@ -3019,14 +2779,9 @@ def get_agri_low_yield_data(state, district, block):
         matched_uids = set()
 
         # Evaluate JSON trigger and intensity for every MWS
-        for uid in df_area["UID"]:
+        for uid, kyl_row in kyl_rows.items():
             mws_pattern[uid] = False
             mws_intensity[uid] = 0.0
-
-            kyl_row = kyl_rows.get(uid)
-
-            if kyl_row is None:
-                continue
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
 
@@ -3038,62 +2793,39 @@ def get_agri_low_yield_data(state, district, block):
                 mws_pattern[uid] = True
                 matched_uids.add(uid)
 
-        # Calculate Sankey data for triggered MWS
+        # Sankey data will be calculated from KYL variables
         total_farmland_area = 0.0
         total_to_barren = 0.0
         total_to_scrub = 0.0
         total_all_area = 0.0
 
         for uid in matched_uids:
+            kyl_row = kyl_rows[uid]
 
-            area_row = df_area[df_area["UID"] == uid]
+            # These fields will be added to load_kyl_filter_data
+            farmland_area = kyl_row.get("cropping_area", 0)
+            intensity_d_t_s = kyl_row.get("double_to_single_area_in_ha", 0)
+            intensity_t_t_s = kyl_row.get("triple_to_single_area_in_ha", 0)
+            intensity_t_t_d = kyl_row.get("triple_to_double_area_in_ha", 0)
+            barren_val = kyl_row.get("farm_to_barren_area_in_ha", 0)
+            scrub_val = kyl_row.get("farm_to_scrub_land_area_in_ha", 0)
 
-            if not area_row.empty:
-                farmland_area = area_row.iloc[0]["sum_area_in_ha"]
+            if pd.notna(farmland_area):
+                total_farmland_area += float(farmland_area)
 
-                if pd.notna(farmland_area):
-                    total_farmland_area += float(farmland_area)
+            for value in [
+                intensity_d_t_s,
+                intensity_t_t_s,
+                intensity_t_t_d,
+            ]:
+                if pd.notna(value):
+                    total_all_area += float(value)
 
-            intensity_row = df_cropIntensity[
-                df_cropIntensity["UID"] == uid
-            ]
+            if pd.notna(barren_val):
+                total_to_barren += float(barren_val)
 
-            if not intensity_row.empty:
-                intensity_d_t_s = intensity_row.iloc[0][
-                    "double_to_single_area_in_ha"
-                ]
-                intensity_t_t_s = intensity_row.iloc[0][
-                    "triple_to_single_area_in_ha"
-                ]
-                intensity_t_t_d = intensity_row.iloc[0][
-                    "triple_to_double_area_in_ha"
-                ]
-
-                for value in [
-                    intensity_d_t_s,
-                    intensity_t_t_s,
-                    intensity_t_t_d,
-                ]:
-                    if pd.notna(value):
-                        total_all_area += float(value)
-
-            degrade_row = df_degrade[
-                df_degrade["UID"] == uid
-            ]
-
-            if not degrade_row.empty:
-                barren_val = degrade_row.iloc[0][
-                    "farm_to_barren_area_in_ha"
-                ]
-                scrub_val = degrade_row.iloc[0][
-                    "farm_to_scrub_land_area_in_ha"
-                ]
-
-                if pd.notna(barren_val):
-                    total_to_barren += float(barren_val)
-
-                if pd.notna(scrub_val):
-                    total_to_scrub += float(scrub_val)
+            if pd.notna(scrub_val):
+                total_to_scrub += float(scrub_val)
 
         remaining_farmland = (
             total_farmland_area - total_to_barren - total_to_scrub
@@ -3127,6 +2859,7 @@ def get_agri_low_yield_data(state, district, block):
                 },
             ],
         }
+
         yield_conditions = [
             f"{signal.get('id')}: {signal.get('description')}"
             for signal in pattern.get("Signals", [])
@@ -3138,7 +2871,14 @@ def get_agri_low_yield_data(state, district, block):
             .split("Further validation")[0]
             .strip()
         )
-
+        print("LOW YIELD DEBUG:", {
+            "total_mws": len(kyl_rows),
+            "matched_mws": len(matched_uids),
+            "matched_uids": list(matched_uids),
+            "total_area": total_to_barren + total_to_scrub,
+            "total_all_area": total_all_area,
+            "description": yield_description,
+        })
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
@@ -3146,17 +2886,17 @@ def get_agri_low_yield_data(state, district, block):
                 total_to_barren + total_to_scrub, 2
             ),
             "total_all_area": round(total_all_area, 2),
-            "year_range": year_range,
+            "year_range": "",
             "conditions": yield_conditions,
-            "description": yield_description,       
+            "description": yield_description,
         }
 
         return result, sankey_data
 
     except Exception as e:
         logger.exception(
-            "Not able to access excel for %s district, %s block "
-            "for Decreasing Productivity Data: %s",
+            "Not able to access Decreasing Productivity Data for "
+            "%s district, %s block: %s",
             district,
             block,
             e,
@@ -3176,94 +2916,568 @@ def get_agri_low_yield_data(state, district, block):
         }
 
 
-def get_forest_degrad_data(state, district, block):
+def get_tehsil_siltation_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
+        # Load siltation pattern from JSON
+        pattern = next(
+            (
+                p
+                for p in get_production_system_patterns(load_block_patterns())
+                if p.get("Name") == "siltation"
+            ),
+            None,
         )
 
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_degrade = read_sheet(file_path, "change_detection_deforestation")
+        if pattern is None:
+            raise ValueError("siltation not found in block_patterns.json")
 
-        ci_columns = [
-            col for col in df_area.columns if col.startswith("cropping_intensity_")
+        # Load per-MWS KYL variables
+        kyl_rows = load_kyl_filter_data(state, district, block)
+
+        max_intensity = (
+            len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
+        )
+
+        mws_pattern = {}
+        mws_intensity = {}
+        matched_uids = set()
+
+        for uid, kyl_row in kyl_rows.items():
+            trigger, intensity = evaluate_pattern(pattern, kyl_row)
+
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = round(intensity / max_intensity, 2)
+
+            if trigger:
+                matched_uids.add(uid)
+
+        conditions = [
+            f"{signal.get('id')}: {signal.get('description')}"
+            for signal in pattern.get("Signals", [])
+            if signal.get("description")
         ]
 
-        start_year = 2017
-        end_year = start_year + len(ci_columns) - 1
-        year_range = f"{start_year}-{end_year}"
+        description = (
+            pattern.get("Comment", "")
+            .split("Further validation")[0]
+            .strip()
+        )
+
+        result = {
+            "mws_pattern": mws_pattern,
+            "mws_intensity": mws_intensity,
+            "total_mws": len(kyl_rows),
+            "matched_mws": len(matched_uids),
+            "conditions": conditions,
+            "description": description,
+        }
+
+        print("SILTATION DEBUG:", {
+            "total_mws": len(kyl_rows),
+            "matched_mws": len(matched_uids),
+            "matched_uids": list(matched_uids),
+        })
+
+        return result
+
+    except Exception as e:
+        logger.exception(
+            "Not able to access Siltation Data for %s district, %s block: %s",
+            district,
+            block,
+            e,
+        )
+
+        return {
+            "mws_pattern": {},
+            "mws_intensity": {},
+            "total_mws": 0,
+            "matched_mws": 0,
+            "conditions": [],
+            "description": "",
+        }
+
+
+def get_tehsil_water_scarcity_data(state, district, block):
+    try:
+        # Load water scarcity pattern from JSON
+        pattern = next(
+            (
+                p
+                for p in get_production_system_patterns(load_block_patterns())
+                if p.get("Name") == "water_scarcity"
+            ),
+            None,
+        )
+
+        if pattern is None:
+            raise ValueError("water_scarcity not found in block_patterns.json")
+
+        # Load per-MWS KYL variables
+        kyl_rows = load_kyl_filter_data(state, district, block)
+
+        max_intensity = (
+            len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
+        )
+
+        mws_pattern = {}
+        mws_intensity = {}
+        matched_uids = set()
+
+        for uid, kyl_row in kyl_rows.items():
+            trigger, intensity = evaluate_pattern(pattern, kyl_row)
+
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = round(intensity / max_intensity, 2)
+
+            if trigger:
+                matched_uids.add(uid)
+
+        conditions = [
+            f"{signal.get('id')}: {signal.get('description')}"
+            for signal in pattern.get("Signals", [])
+            if signal.get("description")
+        ]
+
+        description = (
+            pattern.get("Comment", "")
+            .split("Further validation")[0]
+            .strip()
+        )
+
+        result = {
+            "mws_pattern": mws_pattern,
+            "mws_intensity": mws_intensity,
+            "total_mws": len(kyl_rows),
+            "matched_mws": len(matched_uids),
+            "conditions": conditions,
+            "description": description,
+        }
+
+        print("WATER SCARCITY DEBUG:", {
+            "total_mws": len(kyl_rows),
+            "matched_mws": len(matched_uids),
+            "matched_uids": list(matched_uids),
+        })
+
+        return result
+
+    except Exception as e:
+        logger.exception(
+            "Not able to access Water Scarcity Data for %s district, %s block: %s",
+            district,
+            block,
+            e,
+        )
+
+        return {
+            "mws_pattern": {},
+            "mws_intensity": {},
+            "total_mws": 0,
+            "matched_mws": 0,
+            "conditions": [],
+            "description": "",
+        }
+
+
+def get_tehsil_fodder_risk_data(state, district, block):
+    try:
+        block_patterns = load_block_patterns()
+
+        # Get patterns from Livelihood section
+        patterns = []
+        for subcategory in (
+            block_patterns
+            .get("Production_system", {})
+            .get("Livelihood", {})
+            .get("observed_stresses", {})
+            .values()
+        ):            
+            if isinstance(subcategory, list):
+                patterns.extend(subcategory)
+
+        pattern = next(
+            (
+                p for p in patterns
+                if p.get("Name") == "fodder_risk"
+            ),
+            None,
+        )
+
+        if pattern is None:
+            raise ValueError("fodder_risk pattern not found in Livelihood")
+
+        kyl_rows = load_kyl_filter_data(state, district, block)
+
+        max_intensity = (
+            len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
+        )
+
+        mws_pattern = {}
+        mws_intensity = {}
+        matched_uids = []
+
+        for uid, kyl_row in kyl_rows.items():
+            mws_pattern[uid] = False
+            mws_intensity[uid] = 0.0
+
+            trigger, intensity = evaluate_pattern(pattern, kyl_row)
+
+            if trigger:
+                mws_pattern[uid] = True
+                mws_intensity[uid] = round(
+                    intensity / max_intensity, 2
+                )
+                matched_uids.append(uid)
+
+        conditions = [
+            signal.get("description", "")
+            for signal in pattern.get("Signals", [])
+            if signal.get("description")
+        ]
+
+        description = pattern.get("Comment", "")
+        if "Further validation" in description:
+            description = description.split("Further validation")[0].strip()
+
+        result = {
+            "mws_pattern": mws_pattern,
+            "mws_intensity": mws_intensity,
+            "total_mws": len(kyl_rows),
+            "matched_mws": len(matched_uids),
+            "conditions": conditions,
+            "description": description,
+        }
+
+        print(
+            "FODDER RISK DEBUG:",
+            {
+                "total_mws": len(kyl_rows),
+                "matched_mws": len(matched_uids),
+                "matched_uids": matched_uids,
+            },
+        )
+
+        return result
+
+    except Exception as e:
+        print(f"FODDER RISK ERROR: {e}")
+        return {
+            "mws_pattern": {},
+            "mws_intensity": {},
+            "total_mws": 0,
+            "matched_mws": 0,
+            "conditions": [],
+            "description": "",
+        }
+
+
+# def get_forest_degrad_data(state, district, block):
+#     try:
+#         file_path = (
+#             DATA_DIR_TEMP
+#             + state.upper()
+#             + "/"
+#             + district.upper()
+#             + "/"
+#             + district.lower()
+#             + "_"
+#             + block.lower()
+#             + ".xlsx"
+#         )
+
+#         df_area = read_sheet(file_path, "croppingIntensity_annual")
+#         df_degrade = read_sheet(file_path, "change_detection_deforestation")
+
+#         ci_columns = [
+#             col for col in df_area.columns if col.startswith("cropping_intensity_")
+#         ]
+
+#         start_year = 2017
+#         end_year = start_year + len(ci_columns) - 1
+#         year_range = f"{start_year}-{end_year}"
+
+#         mws_pattern = {}
+#         mws_intensity = {}
+
+#         # Initialize all UIDs with False and 0 intensity
+#         for uid in df_area["UID"]:
+#             mws_pattern[uid] = False
+#             mws_intensity[uid] = 0.0
+
+#         # Single indicator (Type 2): Check if total_deforestation_area_in_ha > 50
+#         # Since there's only one indicator, weight is 1.0
+#         matched_uids = set()
+
+#         for index, row in df_degrade.iterrows():
+#             uid = row["UID"]
+#             value = row["total_deforestation_area_in_ha"]
+
+#             # Check if value > 50 (comp_type 3 = Greater than)
+#             if pd.notna(value) and float(value) > 50:
+#                 matched_uids.add(uid)
+
+#         # Calculate intensity for each MWS
+#         for uid in mws_intensity.keys():
+#             # Since there's only one indicator, intensity is either 0.0 or 1.0
+#             if uid in matched_uids:
+#                 mws_intensity[uid] = 1.0
+#                 mws_pattern[uid] = True
+
+#         # Calculate total deforestation area and forest transition flows
+#         total_matched_area = 0.0
+#         total_to_barren = 0.0
+#         total_to_builtup = 0.0
+#         total_to_farm = 0.0
+#         total_to_forest = 0.0
+#         total_to_scrub = 0.0
+
+#         for index, row in df_degrade.iterrows():
+#             uid = row["UID"]
+#             if uid in matched_uids:
+#                 deforest_val = row["total_deforestation_area_in_ha"]
+
+#                 if pd.notna(deforest_val):
+#                     total_matched_area += float(deforest_val)
+
+#                 # Get transition values
+#                 barren_val = row.get("forest_to_barren_area_in_ha")
+#                 builtup_val = row.get("forest_to_built_up_area_in_ha")
+#                 farm_val = row.get("forest_to_farm_area_in_ha")
+#                 forest_val = row.get("forest_to_forest_area_in_ha")
+#                 scrub_val = row.get("forest_to_scrub_land_area_in_ha")
+
+#                 # Sum up transitions
+#                 if pd.notna(barren_val):
+#                     total_to_barren += float(barren_val)
+#                 if pd.notna(builtup_val):
+#                     total_to_builtup += float(builtup_val)
+#                 if pd.notna(farm_val):
+#                     total_to_farm += float(farm_val)
+#                 if pd.notna(forest_val):
+#                     total_to_forest += float(forest_val)
+#                 if pd.notna(scrub_val):
+#                     total_to_scrub += float(scrub_val)
+
+#         # Prepare Sankey data for forest transitions
+#         forest_sankey = {
+#             "nodes": [
+#                 {"name": "Forest Cover"},
+#                 {"name": "Barren Land"},
+#                 {"name": "Built-up Area"},
+#                 {"name": "Farmland"},
+#                 {"name": "Remaining Forest"},
+#                 {"name": "Scrub Land"},
+#             ],
+#             "links": [
+#                 {
+#                     "source": 0,  # Forest Cover
+#                     "target": 1,  # Barren Land
+#                     "value": round(total_to_barren, 2),
+#                 },
+#                 {
+#                     "source": 0,  # Forest Cover
+#                     "target": 2,  # Built-up Area
+#                     "value": round(total_to_builtup, 2),
+#                 },
+#                 {
+#                     "source": 0,  # Forest Cover
+#                     "target": 3,  # Farmland
+#                     "value": round(total_to_farm, 2),
+#                 },
+#                 {
+#                     "source": 0,  # Forest Cover
+#                     "target": 4,  # Remaining Forest
+#                     "value": round(total_to_forest, 2),
+#                 },
+#                 {
+#                     "source": 0,  # Forest Cover
+#                     "target": 5,  # Scrub Land
+#                     "value": round(total_to_scrub, 2),
+#                 },
+#             ],
+#         }
+
+#         # Calculate total area of ALL MWS (more concise)
+#         total_all_area = float(df_degrade["total_deforestation_area_in_ha"].sum() + df_degrade["forest_to_forest_area_in_ha"].sum())
+
+#         result = {
+#             "mws_pattern": mws_pattern,
+#             "mws_intensity": mws_intensity,
+#             "total_area": total_matched_area,
+#             "total_all_area": total_all_area,
+#             "year_range": year_range,
+#         }
+
+#         return result, forest_sankey
+
+#     except Exception as e:
+#         logger.info(
+#             "Not able to access excel for %s district, %s block for Forest Degradation Data: %s",
+#             district,
+#             block,
+#             e,
+#         )
+
+#         return {
+#             "mws_pattern": {},
+#             "mws_intensity": {},
+#             "total_area": 0.0,
+#             "total_all_area": 0.0,
+#         }, {"nodes": [], "links": []}
+
+
+
+
+def get_forest_degrad_data(state, district, block):
+    try:
+        # Load JSON data
+        mws_data = load_kyl_filter_data(state, district, block)
+        village_data = load_kyl_village_data(state, district, block)
+
+        if not mws_data:
+            raise ValueError("MWS JSON data not found")
+
+        # Load Forest Degradation pattern from block_patterns.json
+        block_patterns = load_block_patterns()
+        production_patterns = get_production_system_patterns(block_patterns)
+
+        forest_pattern = next(
+            (
+                pattern for pattern in production_patterns
+                if pattern.get("Name") == "forest_degradation"
+            ),
+            None
+        )
+
+        if not forest_pattern:
+            raise ValueError("Forest Degradation pattern not found")
 
         mws_pattern = {}
         mws_intensity = {}
 
-        # Initialize all UIDs with False and 0 intensity
-        for uid in df_area["UID"]:
-            mws_pattern[uid] = False
-            mws_intensity[uid] = 0.0
-
-        # Single indicator (Type 2): Check if total_deforestation_area_in_ha > 50
-        # Since there's only one indicator, weight is 1.0
-        matched_uids = set()
-
-        for index, row in df_degrade.iterrows():
-            uid = row["UID"]
-            value = row["total_deforestation_area_in_ha"]
-
-            # Check if value > 50 (comp_type 3 = Greater than)
-            if pd.notna(value) and float(value) > 50:
-                matched_uids.add(uid)
-
-        # Calculate intensity for each MWS
-        for uid in mws_intensity.keys():
-            # Since there's only one indicator, intensity is either 0.0 or 1.0
-            if uid in matched_uids:
-                mws_intensity[uid] = 1.0
-                mws_pattern[uid] = True
-
-        # Calculate total deforestation area and forest transition flows
         total_matched_area = 0.0
         total_to_barren = 0.0
         total_to_builtup = 0.0
         total_to_farm = 0.0
         total_to_forest = 0.0
         total_to_scrub = 0.0
+        total_all_area = 0.0
 
-        for index, row in df_degrade.iterrows():
-            uid = row["UID"]
-            if uid in matched_uids:
-                deforest_val = row["total_deforestation_area_in_ha"]
+        # Calculate year range from actual year-specific cropping intensity columns
+        import re
 
-                if pd.notna(deforest_val):
-                    total_matched_area += float(deforest_val)
+        first_row = next(iter(mws_data.values()), {})
 
-                # Get transition values
-                barren_val = row.get("forest_to_barren_area_in_ha")
-                builtup_val = row.get("forest_to_built_up_area_in_ha")
-                farm_val = row.get("forest_to_farm_area_in_ha")
-                forest_val = row.get("forest_to_forest_area_in_ha")
-                scrub_val = row.get("forest_to_scrub_land_area_in_ha")
+        years = []
+        for key in first_row:
+            match = re.fullmatch(
+                r"cropping_intensity_(\d{4})[_-](\d{4})",
+                key
+            )
+            if match:
+                years.extend([
+                    int(match.group(1)),
+                    int(match.group(2))
+                ])
 
-                # Sum up transitions
-                if pd.notna(barren_val):
-                    total_to_barren += float(barren_val)
-                if pd.notna(builtup_val):
-                    total_to_builtup += float(builtup_val)
-                if pd.notna(farm_val):
-                    total_to_farm += float(farm_val)
-                if pd.notna(forest_val):
-                    total_to_forest += float(forest_val)
-                if pd.notna(scrub_val):
-                    total_to_scrub += float(scrub_val)
+        year_range = (
+            f"{min(years)}-{max(years)}"
+            if years
+            else "2017-2025"
+        )
 
-        # Prepare Sankey data for forest transitions
+        def safe_float(value):
+            try:
+                if value is None:
+                    return 0.0
+                return float(value)
+            except (TypeError, ValueError):
+                return 0.0
+
+        for uid, original_row in mws_data.items():
+            row = original_row.copy()
+
+            # Map terrain cluster ID to terrain category
+            terrain_id = row.get("terrainCluster_ID")
+
+            if terrain_id == 1:
+                row["terrain_cluster"] = "plain"
+            elif terrain_id == 3:
+                row["terrain_cluster"] = "non_plain"
+            else:
+                row["terrain_cluster"] = None
+
+            # Calculate ST population for intersecting villages
+            st_population = 0.0
+
+            for village_id in row.get("mws_intersect_villages", []):
+                village = village_data.get(str(village_id), {})
+
+                population = safe_float(
+                    village.get("total_population")
+                )
+                st_percent = safe_float(
+                    village.get("percent_st_population")
+                )
+
+                st_population += population * st_percent / 100
+
+            row["st_population"] = round(st_population, 2)
+
+            # Evaluate Forest Degradation pattern
+            is_matched, intensity = evaluate_pattern(
+                forest_pattern,
+                row
+            )
+
+            mws_pattern[uid] = bool(is_matched)
+            mws_intensity[uid] = (
+                float(intensity) if is_matched else 0.0
+            )
+
+            # Read Forest Degradation values from JSON
+            degradation_area = safe_float(
+                row.get("degradation_land_area")
+            )
+
+            # Total degradation area across all MWS
+            total_all_area += degradation_area
+
+            if not is_matched:
+                continue
+
+            # Total degradation area for matched MWS
+            total_matched_area += degradation_area
+
+            # Confirmed JSON fields
+            total_to_builtup += safe_float(
+                row.get("urbanization_area")
+            )
+
+            total_to_farm += safe_float(
+                row.get("forest_to_farm")
+            )
+
+            # These transition categories do not have confirmed
+            # corresponding fields in the current MWS JSON.
+            # Keep them unchanged until their source fields are verified.
+
+        # Conditions from Forest Degradation pattern JSON
+        conditions = [
+            f"{signal.get('id')}: "
+            f"{signal.get('description') or signal.get('template')}"
+            for signal in forest_pattern.get("Signals", [])
+            if signal.get("description") or signal.get("template")
+        ]
+
+        # Description from Forest Degradation pattern JSON
+        description = (
+            forest_pattern.get("Comment", "")
+            .split("Further validation")[0]
+            .strip()
+        )
+        # Prepare Sankey data
         forest_sankey = {
             "nodes": [
                 {"name": "Forest Cover"},
@@ -3275,49 +3489,48 @@ def get_forest_degrad_data(state, district, block):
             ],
             "links": [
                 {
-                    "source": 0,  # Forest Cover
-                    "target": 1,  # Barren Land
+                    "source": 0,
+                    "target": 1,
                     "value": round(total_to_barren, 2),
                 },
                 {
-                    "source": 0,  # Forest Cover
-                    "target": 2,  # Built-up Area
+                    "source": 0,
+                    "target": 2,
                     "value": round(total_to_builtup, 2),
                 },
                 {
-                    "source": 0,  # Forest Cover
-                    "target": 3,  # Farmland
+                    "source": 0,
+                    "target": 3,
                     "value": round(total_to_farm, 2),
                 },
                 {
-                    "source": 0,  # Forest Cover
-                    "target": 4,  # Remaining Forest
+                    "source": 0,
+                    "target": 4,
                     "value": round(total_to_forest, 2),
                 },
                 {
-                    "source": 0,  # Forest Cover
-                    "target": 5,  # Scrub Land
+                    "source": 0,
+                    "target": 5,
                     "value": round(total_to_scrub, 2),
                 },
             ],
         }
 
-        # Calculate total area of ALL MWS (more concise)
-        total_all_area = float(df_degrade["total_deforestation_area_in_ha"].sum() + df_degrade["forest_to_forest_area_in_ha"].sum())
-
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
-            "total_area": total_matched_area,
-            "total_all_area": total_all_area,
+            "total_area": round(total_matched_area, 2),
+            "total_all_area": round(total_all_area, 2),
             "year_range": year_range,
+              "conditions": conditions,
+                        "description": description,
         }
 
         return result, forest_sankey
 
     except Exception as e:
-        logger.info(
-            "Not able to access excel for %s district, %s block for Forest Degradation Data: %s",
+        logger.exception(
+            "Unable to generate Forest Degradation data for %s district, %s block: %s",
             district,
             block,
             e,
@@ -3729,412 +3942,875 @@ def get_socio_economic_nrega_data(state, district, block):
         }, {"labels": [], "values": []}
 
 
+# def get_fishery_water_potential_data(state, district, block):
+#     try:
+#         file_path = (
+#             DATA_DIR_TEMP
+#             + state.upper()
+#             + "/"
+#             + district.upper()
+#             + "/"
+#             + district.lower()
+#             + "_"
+#             + block.lower()
+#             + ".xlsx"
+#         )
+
+#         df_area = read_sheet(file_path, "croppingIntensity_annual")
+#         df_water = read_sheet(file_path, "surfaceWaterBodies_annual")
+
+#         ci_columns = [
+#             col for col in df_area.columns if col.startswith("cropping_intensity_")
+#         ]
+
+#         start_year = 2017
+#         end_year = start_year + len(ci_columns) - 1
+#         year_range = f"{start_year}-{end_year}"
+
+#         mws_pattern = {}
+#         mws_intensity = {}
+
+#         for uid in df_area["UID"]:
+#             mws_pattern[uid] = False
+#             mws_intensity[uid] = 0.0
+
+#         indicator_weights = {"indicator1": 0.34, "indicator2": 0.33, "indicator3": 0.33}
+
+#         # Find all years from total_area_in_ha_ columns
+#         total_cols = [
+#             col for col in df_water.columns if col.startswith("total_area_in_ha_")
+#         ]
+#         years = []
+#         for col in total_cols:
+#             year = col.replace("total_area_in_ha_", "")
+#             if year:
+#                 years.append(year)
+
+#         years_sorted = sorted(years)
+#         percentage_threshold = 30.0
+
+#         indicator1_uids = set()
+
+#         for index, row in df_water.iterrows():
+#             uid = row["UID"]
+#             yearly_percentages = []
+
+#             for year in years_sorted:
+#                 total_col = f"total_area_in_ha_{year}"
+#                 rabi_col = f"rabi_area_in_ha_{year}"
+
+#                 if total_col in df_water.columns and rabi_col in df_water.columns:
+#                     total_val = row[total_col]
+#                     rabi_val = row[rabi_col]
+
+#                     if pd.notna(total_val) and pd.notna(rabi_val) and total_val > 0:
+#                         year_percentage = (float(rabi_val) / float(total_val)) * 100
+#                         yearly_percentages.append(year_percentage)
+
+#             if len(yearly_percentages) > 0:
+#                 avg_percentage = sum(yearly_percentages) / len(yearly_percentages)
+
+#                 if avg_percentage > percentage_threshold:
+#                     indicator1_uids.add(uid)
+
+#         indicator2_uids = set()
+
+#         for index, row in df_water.iterrows():
+#             uid = row["UID"]
+#             yearly_percentages = []
+
+#             for year in years_sorted:
+#                 total_col = f"total_area_in_ha_{year}"
+#                 zaid_col = f"zaid_area_in_ha_{year}"
+
+#                 if total_col in df_water.columns and zaid_col in df_water.columns:
+#                     total_val = row[total_col]
+#                     zaid_val = row[zaid_col]
+
+#                     if pd.notna(total_val) and pd.notna(zaid_val) and total_val > 0:
+#                         year_percentage = (float(zaid_val) / float(total_val)) * 100
+#                         yearly_percentages.append(year_percentage)
+
+#             if len(yearly_percentages) > 0:
+#                 avg_percentage = sum(yearly_percentages) / len(yearly_percentages)
+
+#                 if avg_percentage > percentage_threshold:
+#                     indicator2_uids.add(uid)
+
+#         indicator3_uids = set()
+
+#         total_cols = [
+#             col for col in df_water.columns if col.startswith("total_area_in_ha_")
+#         ]
+#         total_cols.sort()
+
+#         for index, row in df_water.iterrows():
+#             uid = row["UID"]
+
+#             values = []
+#             for col in total_cols:
+#                 val = row[col]
+#                 if pd.notna(val):
+#                     values.append(float(val))
+
+#             if len(values) >= 3:
+#                 try:
+#                     mk_result = mk.original_test(values)
+
+#                     if mk_result.trend != "decreasing":
+#                         indicator3_uids.add(uid)
+#                 except Exception as e:
+#                     indicator3_uids.add(uid)
+#             else:
+#                 indicator3_uids.add(uid)
+
+#         # Calculate intensity for each MWS
+#         for uid in mws_intensity.keys():
+#             intensity = 0.0
+
+#             if uid in indicator1_uids:
+#                 intensity += indicator_weights["indicator1"]
+
+#             if uid in indicator2_uids:
+#                 intensity += indicator_weights["indicator2"]
+
+#             if uid in indicator3_uids:
+#                 intensity += indicator_weights["indicator3"]
+
+#             mws_intensity[uid] = round(intensity, 2)
+
+#             if intensity >= 1.0:
+#                 mws_pattern[uid] = True
+
+#         matched_uids = indicator1_uids.intersection(indicator2_uids).intersection(
+#             indicator3_uids
+#         )
+
+#         # Calculate total area of ALL MWS
+#         total_all_area = float(df_area["sum_area_in_ha"].sum())
+
+#         # Calculate total area of matched MWS
+#         total_matched_area = 0.0
+#         for index, row in df_area.iterrows():
+#             uid = row["UID"]
+#             if uid in matched_uids:
+#                 area = row["sum_area_in_ha"]
+#                 if pd.notna(area):
+#                     total_matched_area += float(area)
+
+#         # Calculate percentage
+#         if total_all_area > 0:
+#             area_percentage = round((total_matched_area / total_all_area) * 100, 2)
+#         else:
+#             area_percentage = 0.0
+
+#         # Calculate total zaid area and total SWB area for matched UIDs (using latest year)
+#         latest_year = years_sorted[-1] if years_sorted else None
+#         total_zaid_area = 0.0
+#         total_swb_area = 0.0
+
+#         if latest_year:
+#             zaid_col = f"zaid_area_in_ha_{latest_year}"
+#             total_col = f"total_area_in_ha_{latest_year}"
+
+#             for index, row in df_water.iterrows():
+#                 uid = row["UID"]
+
+#                 if uid in matched_uids:
+#                     if zaid_col in df_water.columns:
+#                         zaid_val = row[zaid_col]
+#                         if pd.notna(zaid_val):
+#                             total_zaid_area += float(zaid_val)
+
+#                     if total_col in df_water.columns:
+#                         total_val = row[total_col]
+#                         if pd.notna(total_val):
+#                             total_swb_area += float(total_val)
+
+#         seasonal_timeline = {"kharif": {}, "rabi": {}, "zaid": {}}
+
+#         for year in years_sorted:
+#             kharif_numerator = 0.0
+#             rabi_numerator = 0.0
+#             zaid_numerator = 0.0
+#             denominator = 0.0
+
+#             for index, row in df_water.iterrows():
+#                 uid = row["UID"]
+
+#                 # Only include matched UIDs
+#                 if uid in matched_uids:
+#                     total_col = f"total_area_in_ha_{year}"
+#                     kharif_col = f"kharif_area_in_ha_{year}"
+#                     rabi_col = f"rabi_area_in_ha_{year}"
+#                     zaid_col = f"zaid_area_in_ha_{year}"
+
+#                     if (
+#                         total_col in df_water.columns
+#                         and kharif_col in df_water.columns
+#                         and rabi_col in df_water.columns
+#                         and zaid_col in df_water.columns
+#                     ):
+
+#                         total_val = row[total_col]
+#                         kharif_val = row[kharif_col]
+#                         rabi_val = row[rabi_col]
+#                         zaid_val = row[zaid_col]
+
+#                         if (
+#                             pd.notna(total_val)
+#                             and pd.notna(kharif_val)
+#                             and pd.notna(rabi_val)
+#                             and pd.notna(zaid_val)
+#                             and total_val > 0
+#                         ):
+
+#                             total_area = float(total_val)
+
+#                             # Calculate percentages for each season
+#                             kharif_percentage = (float(kharif_val) / total_area) * 100
+#                             rabi_percentage = (float(rabi_val) / total_area) * 100
+#                             zaid_percentage = (float(zaid_val) / total_area) * 100
+
+#                             # Weighted sum
+#                             kharif_numerator += kharif_percentage * total_area
+#                             rabi_numerator += rabi_percentage * total_area
+#                             zaid_numerator += zaid_percentage * total_area
+#                             denominator += total_area
+
+#             if denominator > 0:
+#                 seasonal_timeline["kharif"][year] = round(
+#                     kharif_numerator / denominator, 2
+#                 )
+#                 seasonal_timeline["rabi"][year] = round(rabi_numerator / denominator, 2)
+#                 seasonal_timeline["zaid"][year] = round(zaid_numerator / denominator, 2)
+#             else:
+#                 seasonal_timeline["kharif"][year] = 0.0
+#                 seasonal_timeline["rabi"][year] = 0.0
+#                 seasonal_timeline["zaid"][year] = 0.0
+
+#         result = {
+#             "mws_pattern": mws_pattern,
+#             "mws_intensity": mws_intensity,
+#             "total_area": area_percentage,
+#             "total_zaid_area": round(total_zaid_area, 2),
+#             "total_swb_area": round(total_swb_area, 2),
+#             "year_range": year_range,
+#         }
+
+#         return result, seasonal_timeline
+
+#     except Exception as e:
+#         logger.info(
+#             "Not able to access excel for %s district, %s block for Fishery Data: %s",
+#             district,
+#             block,
+#             e,
+#         )
+
+#         return {
+#             "mws_pattern": {},
+#             "mws_intensity": {},
+#             "total_area": 0.0,
+#             "total_zaid_area": 0.0,
+#             "total_swb_area": 0.0,
+#         }, {"kharif": {}, "rabi": {}, "zaid": {}}
+
+
+
+
 def get_fishery_water_potential_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
+        block_patterns = load_block_patterns()
+
+        # Find good_water_potential pattern
+        def find_pattern(data, pattern_name):
+            if isinstance(data, dict):
+                if data.get("Name") == pattern_name:
+                    return data
+
+                for value in data.values():
+                    result = find_pattern(value, pattern_name)
+                    if result:
+                        return result
+
+            elif isinstance(data, list):
+                for item in data:
+                    result = find_pattern(item, pattern_name)
+                    if result:
+                        return result
+
+            return None
+
+        pattern = find_pattern(block_patterns, "good_water_potential")
+
+        if pattern is None:
+            raise ValueError(
+                "good_water_potential pattern not found in block_patterns.json"
+            )
+
+        # Load MWS-level KYL data
+        kyl_rows = load_kyl_filter_data(state, district, block)
+
+        max_intensity = (
+            len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
         )
-
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_water = read_sheet(file_path, "surfaceWaterBodies_annual")
-
-        ci_columns = [
-            col for col in df_area.columns if col.startswith("cropping_intensity_")
-        ]
-
-        start_year = 2017
-        end_year = start_year + len(ci_columns) - 1
-        year_range = f"{start_year}-{end_year}"
 
         mws_pattern = {}
         mws_intensity = {}
+        matched_uids = []
 
-        for uid in df_area["UID"]:
-            mws_pattern[uid] = False
-            mws_intensity[uid] = 0.0
+        # Evaluate Fishery pattern for every MWS
+        for uid, kyl_row in kyl_rows.items():
+            trigger, intensity = evaluate_pattern(pattern, kyl_row)
 
-        indicator_weights = {"indicator1": 0.34, "indicator2": 0.33, "indicator3": 0.33}
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = (
+                round(intensity / max_intensity, 2) if trigger else 0.0
+            )
 
-        # Find all years from total_area_in_ha_ columns
-        total_cols = [
-            col for col in df_water.columns if col.startswith("total_area_in_ha_")
+            if trigger:
+                matched_uids.append(uid)
+
+        # Conditions from pattern JSON
+        conditions = [
+            f"{signal.get('id')}: {signal.get('description')}"
+            for signal in pattern.get("Signals", [])
+            if signal.get("description")
         ]
-        years = []
-        for col in total_cols:
-            year = col.replace("total_area_in_ha_", "")
-            if year:
-                years.append(year)
 
-        years_sorted = sorted(years)
-        percentage_threshold = 30.0
-
-        indicator1_uids = set()
-
-        for index, row in df_water.iterrows():
-            uid = row["UID"]
-            yearly_percentages = []
-
-            for year in years_sorted:
-                total_col = f"total_area_in_ha_{year}"
-                rabi_col = f"rabi_area_in_ha_{year}"
-
-                if total_col in df_water.columns and rabi_col in df_water.columns:
-                    total_val = row[total_col]
-                    rabi_val = row[rabi_col]
-
-                    if pd.notna(total_val) and pd.notna(rabi_val) and total_val > 0:
-                        year_percentage = (float(rabi_val) / float(total_val)) * 100
-                        yearly_percentages.append(year_percentage)
-
-            if len(yearly_percentages) > 0:
-                avg_percentage = sum(yearly_percentages) / len(yearly_percentages)
-
-                if avg_percentage > percentage_threshold:
-                    indicator1_uids.add(uid)
-
-        indicator2_uids = set()
-
-        for index, row in df_water.iterrows():
-            uid = row["UID"]
-            yearly_percentages = []
-
-            for year in years_sorted:
-                total_col = f"total_area_in_ha_{year}"
-                zaid_col = f"zaid_area_in_ha_{year}"
-
-                if total_col in df_water.columns and zaid_col in df_water.columns:
-                    total_val = row[total_col]
-                    zaid_val = row[zaid_col]
-
-                    if pd.notna(total_val) and pd.notna(zaid_val) and total_val > 0:
-                        year_percentage = (float(zaid_val) / float(total_val)) * 100
-                        yearly_percentages.append(year_percentage)
-
-            if len(yearly_percentages) > 0:
-                avg_percentage = sum(yearly_percentages) / len(yearly_percentages)
-
-                if avg_percentage > percentage_threshold:
-                    indicator2_uids.add(uid)
-
-        indicator3_uids = set()
-
-        total_cols = [
-            col for col in df_water.columns if col.startswith("total_area_in_ha_")
-        ]
-        total_cols.sort()
-
-        for index, row in df_water.iterrows():
-            uid = row["UID"]
-
-            values = []
-            for col in total_cols:
-                val = row[col]
-                if pd.notna(val):
-                    values.append(float(val))
-
-            if len(values) >= 3:
-                try:
-                    mk_result = mk.original_test(values)
-
-                    if mk_result.trend != "decreasing":
-                        indicator3_uids.add(uid)
-                except Exception as e:
-                    indicator3_uids.add(uid)
-            else:
-                indicator3_uids.add(uid)
-
-        # Calculate intensity for each MWS
-        for uid in mws_intensity.keys():
-            intensity = 0.0
-
-            if uid in indicator1_uids:
-                intensity += indicator_weights["indicator1"]
-
-            if uid in indicator2_uids:
-                intensity += indicator_weights["indicator2"]
-
-            if uid in indicator3_uids:
-                intensity += indicator_weights["indicator3"]
-
-            mws_intensity[uid] = round(intensity, 2)
-
-            if intensity >= 1.0:
-                mws_pattern[uid] = True
-
-        matched_uids = indicator1_uids.intersection(indicator2_uids).intersection(
-            indicator3_uids
+        # Description from pattern JSON
+        description = (
+            pattern.get("Comment", "")
+            .split("Further validation")[0]
+            .strip()
         )
 
-        # Calculate total area of ALL MWS
-        total_all_area = float(df_area["sum_area_in_ha"].sum())
+        # Calculate seasonal water availability
+        # Only matched Fishery MWS are included
+        seasonal_timeline = {
+            "kharif": {},
+            "rabi": {},
+            "zaid": {},
+        }
 
-        # Calculate total area of matched MWS
-        total_matched_area = 0.0
-        for index, row in df_area.iterrows():
-            uid = row["UID"]
-            if uid in matched_uids:
-                area = row["sum_area_in_ha"]
-                if pd.notna(area):
-                    total_matched_area += float(area)
+        years_set = set()
 
-        # Calculate percentage
-        if total_all_area > 0:
-            area_percentage = round((total_matched_area / total_all_area) * 100, 2)
-        else:
-            area_percentage = 0.0
+        for uid in matched_uids:
+            kyl_row = kyl_rows.get(uid, {})
+            seasonal_yearly = kyl_row.get("seasonal_water_yearly") or {}
 
-        # Calculate total zaid area and total SWB area for matched UIDs (using latest year)
-        latest_year = years_sorted[-1] if years_sorted else None
-        total_zaid_area = 0.0
-        total_swb_area = 0.0
+            if isinstance(seasonal_yearly, dict):
+                years_set.update(seasonal_yearly.keys())
 
-        if latest_year:
-            zaid_col = f"zaid_area_in_ha_{latest_year}"
-            total_col = f"total_area_in_ha_{latest_year}"
+        sorted_years = sorted(years_set)
 
-            for index, row in df_water.iterrows():
-                uid = row["UID"]
+        for year in sorted_years:
+            kharif_total = 0.0
+            rabi_total = 0.0
+            zaid_total = 0.0
+            total_water_area = 0.0
 
-                if uid in matched_uids:
-                    if zaid_col in df_water.columns:
-                        zaid_val = row[zaid_col]
-                        if pd.notna(zaid_val):
-                            total_zaid_area += float(zaid_val)
+            for uid in matched_uids:
+                kyl_row = kyl_rows.get(uid, {})
+                seasonal_yearly = kyl_row.get("seasonal_water_yearly") or {}
+                year_data = seasonal_yearly.get(year)
 
-                    if total_col in df_water.columns:
-                        total_val = row[total_col]
-                        if pd.notna(total_val):
-                            total_swb_area += float(total_val)
+                if not isinstance(year_data, dict):
+                    continue
 
-        seasonal_timeline = {"kharif": {}, "rabi": {}, "zaid": {}}
+                total_val = year_data.get("total")
+                kharif_val = year_data.get("kharif")
+                rabi_val = year_data.get("rabi")
+                zaid_val = year_data.get("zaid")
 
-        for year in years_sorted:
-            kharif_numerator = 0.0
-            rabi_numerator = 0.0
-            zaid_numerator = 0.0
-            denominator = 0.0
+                if (
+                    total_val is not None
+                    and kharif_val is not None
+                    and rabi_val is not None
+                    and zaid_val is not None
+                    and float(total_val) > 0
+                ):
+                    total_water_area += float(total_val)
+                    kharif_total += float(kharif_val)
+                    rabi_total += float(rabi_val)
+                    zaid_total += float(zaid_val)
 
-            for index, row in df_water.iterrows():
-                uid = row["UID"]
-
-                # Only include matched UIDs
-                if uid in matched_uids:
-                    total_col = f"total_area_in_ha_{year}"
-                    kharif_col = f"kharif_area_in_ha_{year}"
-                    rabi_col = f"rabi_area_in_ha_{year}"
-                    zaid_col = f"zaid_area_in_ha_{year}"
-
-                    if (
-                        total_col in df_water.columns
-                        and kharif_col in df_water.columns
-                        and rabi_col in df_water.columns
-                        and zaid_col in df_water.columns
-                    ):
-
-                        total_val = row[total_col]
-                        kharif_val = row[kharif_col]
-                        rabi_val = row[rabi_col]
-                        zaid_val = row[zaid_col]
-
-                        if (
-                            pd.notna(total_val)
-                            and pd.notna(kharif_val)
-                            and pd.notna(rabi_val)
-                            and pd.notna(zaid_val)
-                            and total_val > 0
-                        ):
-
-                            total_area = float(total_val)
-
-                            # Calculate percentages for each season
-                            kharif_percentage = (float(kharif_val) / total_area) * 100
-                            rabi_percentage = (float(rabi_val) / total_area) * 100
-                            zaid_percentage = (float(zaid_val) / total_area) * 100
-
-                            # Weighted sum
-                            kharif_numerator += kharif_percentage * total_area
-                            rabi_numerator += rabi_percentage * total_area
-                            zaid_numerator += zaid_percentage * total_area
-                            denominator += total_area
-
-            if denominator > 0:
+            if total_water_area > 0:
                 seasonal_timeline["kharif"][year] = round(
-                    kharif_numerator / denominator, 2
+                    (kharif_total / total_water_area) * 100, 2
                 )
-                seasonal_timeline["rabi"][year] = round(rabi_numerator / denominator, 2)
-                seasonal_timeline["zaid"][year] = round(zaid_numerator / denominator, 2)
+                seasonal_timeline["rabi"][year] = round(
+                    (rabi_total / total_water_area) * 100, 2
+                )
+                seasonal_timeline["zaid"][year] = round(
+                    (zaid_total / total_water_area) * 100, 2
+                )
             else:
                 seasonal_timeline["kharif"][year] = 0.0
                 seasonal_timeline["rabi"][year] = 0.0
                 seasonal_timeline["zaid"][year] = 0.0
 
+        # Latest year summary
+        latest_year = sorted_years[-1] if sorted_years else None
+
+        latest_zaid_area = 0.0
+        latest_total_area = 0.0
+
+        if latest_year:
+            for uid in matched_uids:
+                kyl_row = kyl_rows.get(uid, {})
+                seasonal_yearly = kyl_row.get("seasonal_water_yearly") or {}
+                year_data = seasonal_yearly.get(latest_year)
+
+                if not isinstance(year_data, dict):
+                    continue
+
+                total_val = year_data.get("total")
+                zaid_val = year_data.get("zaid")
+
+                if total_val is not None:
+                    latest_total_area += float(total_val)
+
+                if zaid_val is not None:
+                    latest_zaid_area += float(zaid_val)
+
+        total_mws = len(kyl_rows)
+        matched_mws = len(matched_uids)
+
+        # Preserve existing result structure
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
-            "total_area": area_percentage,
-            "total_zaid_area": round(total_zaid_area, 2),
-            "total_swb_area": round(total_swb_area, 2),
-            "year_range": year_range,
+            "total_area": (
+                round((matched_mws / total_mws) * 100, 2)
+                if total_mws else 0
+            ),
+            "total_zaid_area": round(latest_zaid_area, 2),
+            "total_swb_area": round(latest_total_area, 2),
+            "year_range": (
+                f"{sorted_years[0]} to {sorted_years[-1]}"
+                if sorted_years else None
+            ),
+            "total_mws": total_mws,
+            "matched_mws": matched_mws,
+            "conditions": conditions,
+            "description": description,
         }
+
+        logger.info(
+            "Fishery water potential: %s/%s MWS matched for %s, %s, %s",
+            matched_mws,
+            total_mws,
+            state,
+            district,
+            block,
+        )
 
         return result, seasonal_timeline
 
     except Exception as e:
-        logger.info(
-            "Not able to access excel for %s district, %s block for Fishery Data: %s",
-            district,
-            block,
-            e,
+        logger.exception(
+            "Error generating Fishery water potential data: %s", e
         )
 
         return {
             "mws_pattern": {},
             "mws_intensity": {},
-            "total_area": 0.0,
-            "total_zaid_area": 0.0,
-            "total_swb_area": 0.0,
-        }, {"kharif": {}, "rabi": {}, "zaid": {}}
+            "total_area": 0,
+            "total_zaid_area": 0,
+            "total_swb_area": 0,
+            "year_range": None,
+            "total_mws": 0,
+            "matched_mws": 0,
+            "conditions": [],
+            "description": "",
+        }, {
+            "kharif": {},
+            "rabi": {},
+            "zaid": {},
+        }
+
+# def get_agroforestry_transition_data(state, district, block):
+#     try:
+#         file_path = (
+#             DATA_DIR_TEMP
+#             + state.upper()
+#             + "/"
+#             + district.upper()
+#             + "/"
+#             + district.lower()
+#             + "_"
+#             + block.lower()
+#             + ".xlsx"
+#         )
+
+#         df_area = read_sheet(file_path, "croppingIntensity_annual")
+#         df_cropIntensity = read_sheet(file_path, "change_detection_cropintensity")
+#         df_degrade = read_sheet(file_path, "change_detection_degradation")
+
+#         mws_pattern = {}
+#         mws_intensity = {}
+
+#         # Initialize all UIDs with False and 0 intensity
+#         for uid in df_area["UID"]:
+#             mws_pattern[uid] = False
+#             mws_intensity[uid] = 0.0
+
+#         # Define weights for each indicator
+#         indicator_weights = {"indicator1": 0.5, "indicator2": 0.5}
+
+#         indicator1_uids = set()
+
+#         for index, row in df_degrade.iterrows():
+#             uid = row["UID"]
+
+#             barren_val = row["farm_to_barren_area_in_ha"]
+#             scrub_val = row["farm_to_scrub_land_area_in_ha"]
+
+#             if pd.notna(barren_val) and pd.notna(scrub_val):
+#                 total_sum = float(barren_val) + float(scrub_val)
+
+#                 if total_sum > 30:
+#                     indicator1_uids.add(uid)
+
+#         indicator2_uids = set()
+
+#         for index, row in df_cropIntensity.iterrows():
+#             uid = row["UID"]
+#             value = row["total_change_crop_intensity_area_in_ha"]
+
+#             if pd.notna(value) and float(value) > 30:
+#                 indicator2_uids.add(uid)
+
+#         for uid in mws_intensity.keys():
+#             intensity = 0.0
+
+#             # Add weight if indicator 1 passed
+#             if uid in indicator1_uids:
+#                 intensity += indicator_weights["indicator1"]
+
+#             # Add weight if indicator 2 passed
+#             if uid in indicator2_uids:
+#                 intensity += indicator_weights["indicator2"]
+
+#             mws_intensity[uid] = round(intensity, 2)
+
+#             # Mark as True if ALL indicators passed
+#             if intensity >= 1.0:
+#                 mws_pattern[uid] = True
+
+#         matched_uids = indicator1_uids.intersection(indicator2_uids)
+
+#         # Calculate total area of matched MWS
+#         total_matched_area = 0.0
+#         for index, row in df_area.iterrows():
+#             uid = row["UID"]
+#             if uid in matched_uids:
+#                 area = row["sum_area_in_ha"]
+#                 if pd.notna(area):
+#                     total_matched_area += float(area)
+
+#         # Initialize transition totals
+#         total_double_to_single = 0.0
+#         total_double_to_triple = 0.0
+#         total_single_to_double = 0.0
+#         total_single_to_triple = 0.0
+#         total_triple_to_double = 0.0
+#         total_triple_to_single = 0.0
+
+#         # Also track "staying same" transitions
+#         total_single_to_single = 0.0
+#         total_double_to_double = 0.0
+#         total_triple_to_triple = 0.0
+
+#         for index, row in df_cropIntensity.iterrows():
+#             uid = row["UID"]
+
+#             if uid in matched_uids:
+#                 # Get transition values
+#                 double_to_single = row.get("double_to_single_area_in_ha")
+#                 double_to_triple = row.get("double_to_triple_area_in_ha")
+#                 single_to_double = row.get("single_to_double_area_in_ha")
+#                 single_to_triple = row.get("single_to_triple_area_in_ha")
+#                 triple_to_double = row.get("triple_to_double_area_in_ha")
+#                 triple_to_single = row.get("triple_to_single_area_in_ha")
+
+#                 # Get "staying same" values (if columns exist)
+#                 single_to_single = row.get("single_to_single_area_in_ha", 0)
+#                 double_to_double = row.get("double_to_double_area_in_ha", 0)
+#                 triple_to_triple = row.get("triple_to_triple_area_in_ha", 0)
+
+#                 # Sum up transitions
+#                 if pd.notna(double_to_single):
+#                     total_double_to_single += float(double_to_single)
+#                 if pd.notna(double_to_triple):
+#                     total_double_to_triple += float(double_to_triple)
+#                 if pd.notna(single_to_double):
+#                     total_single_to_double += float(single_to_double)
+#                 if pd.notna(single_to_triple):
+#                     total_single_to_triple += float(single_to_triple)
+#                 if pd.notna(triple_to_double):
+#                     total_triple_to_double += float(triple_to_double)
+#                 if pd.notna(triple_to_single):
+#                     total_triple_to_single += float(triple_to_single)
+
+#                 # Sum "staying same"
+#                 if pd.notna(single_to_single):
+#                     total_single_to_single += float(single_to_single)
+#                 if pd.notna(double_to_double):
+#                     total_double_to_double += float(double_to_double)
+#                 if pd.notna(triple_to_triple):
+#                     total_triple_to_triple += float(triple_to_triple)
+
+#         # Sankey 1: Single Cropping Transitions
+#         single_sankey = {
+#             "nodes": [
+#                 {"name": "Single Cropping (Initial)"},
+#                 {"name": "Single Cropping (Final)"},
+#                 {"name": "Double Cropping (Final)"},
+#                 {"name": "Triple Cropping (Final)"},
+#             ],
+#             "links": [
+#                 {"source": 0, "target": 1, "value": round(total_single_to_single, 2)},
+#                 {"source": 0, "target": 2, "value": round(total_single_to_double, 2)},
+#                 {"source": 0, "target": 3, "value": round(total_single_to_triple, 2)},
+#             ],
+#         }
+
+#         # Sankey 2: Double Cropping Transitions
+#         double_sankey = {
+#             "nodes": [
+#                 {"name": "Double Cropping (Initial)"},
+#                 {"name": "Single Cropping (Final)"},
+#                 {"name": "Double Cropping (Final)"},
+#                 {"name": "Triple Cropping (Final)"},
+#             ],
+#             "links": [
+#                 {"source": 0, "target": 1, "value": round(total_double_to_single, 2)},
+#                 {"source": 0, "target": 2, "value": round(total_double_to_double, 2)},
+#                 {"source": 0, "target": 3, "value": round(total_double_to_triple, 2)},
+#             ],
+#         }
+
+#         # Sankey 3: Triple Cropping Transitions
+#         triple_sankey = {
+#             "nodes": [
+#                 {"name": "Triple Cropping (Initial)"},
+#                 {"name": "Single Cropping (Final)"},
+#                 {"name": "Double Cropping (Final)"},
+#                 {"name": "Triple Cropping (Final)"},
+#             ],
+#             "links": [
+#                 {"source": 0, "target": 1, "value": round(total_triple_to_single, 2)},
+#                 {"source": 0, "target": 2, "value": round(total_triple_to_double, 2)},
+#                 {"source": 0, "target": 3, "value": round(total_triple_to_triple, 2)},
+#             ],
+#         }
+
+#         # Calculate total area of ALL MWS
+#         total_all_area = float(df_area["sum_area_in_ha"].sum())
+
+#         result = {
+#             "mws_pattern": mws_pattern,
+#             "mws_intensity": mws_intensity,
+#             "total_area": total_matched_area,
+#             "total_all_area": total_all_area,
+#         }
+
+#         agroforestry_sankey = {
+#             "single": single_sankey,
+#             "double": double_sankey,
+#             "triple": triple_sankey,
+#         }
+
+#         return result, agroforestry_sankey
+
+#     except Exception as e:
+#         logger.info(
+#             "Not able to access excel for %s district, %s block for Agroforestry Data: %s",
+#             district,
+#             block,
+#             e,
+#         )
+
+#         return {
+#             "mws_pattern": {},
+#             "mws_intensity": {},
+#             "total_area": 0.0,
+#             "total_all_area": 0.0,
+#         }, {
+#             "single": {"nodes": [], "links": []},
+#             "double": {"nodes": [], "links": []},
+#             "triple": {"nodes": [], "links": []},
+#         }
 
 
 def get_agroforestry_transition_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
+        # Find Agroforestry pattern from block_patterns.json
+        block_patterns = load_block_patterns()
+
+        def find_pattern(data, pattern_name):
+            if isinstance(data, dict):
+                if data.get("Name") == pattern_name:
+                    return data
+
+                for value in data.values():
+                    result = find_pattern(value, pattern_name)
+                    if result:
+                        return result
+
+            elif isinstance(data, list):
+                for item in data:
+                    result = find_pattern(item, pattern_name)
+                    if result:
+                        return result
+
+            return None
+
+        pattern = find_pattern(
+            block_patterns,
+            "transition_from_crops_to_agroforestry"
         )
 
-        df_area = read_sheet(file_path, "croppingIntensity_annual")
-        df_cropIntensity = read_sheet(file_path, "change_detection_cropintensity")
-        df_degrade = read_sheet(file_path, "change_detection_degradation")
+        if pattern is None:
+            raise ValueError(
+                "transition_from_crops_to_agroforestry not found in block_patterns.json"
+            )
+
+        # Load MWS-level data (no Excel reads)
+        mws_rows = load_kyl_filter_data(state, district, block)
+
+        if not mws_rows:
+            raise ValueError(
+                f"No MWS data found for {state}, {district}, {block}"
+            )
 
         mws_pattern = {}
         mws_intensity = {}
+        matched_uids = set()
 
-        # Initialize all UIDs with False and 0 intensity
-        for uid in df_area["UID"]:
-            mws_pattern[uid] = False
-            mws_intensity[uid] = 0.0
-
-        # Define weights for each indicator
-        indicator_weights = {"indicator1": 0.5, "indicator2": 0.5}
-
-        indicator1_uids = set()
-
-        for index, row in df_degrade.iterrows():
-            uid = row["UID"]
-
-            barren_val = row["farm_to_barren_area_in_ha"]
-            scrub_val = row["farm_to_scrub_land_area_in_ha"]
-
-            if pd.notna(barren_val) and pd.notna(scrub_val):
-                total_sum = float(barren_val) + float(scrub_val)
-
-                if total_sum > 30:
-                    indicator1_uids.add(uid)
-
-        indicator2_uids = set()
-
-        for index, row in df_cropIntensity.iterrows():
-            uid = row["UID"]
-            value = row["total_change_crop_intensity_area_in_ha"]
-
-            if pd.notna(value) and float(value) > 30:
-                indicator2_uids.add(uid)
-
-        for uid in mws_intensity.keys():
-            intensity = 0.0
-
-            # Add weight if indicator 1 passed
-            if uid in indicator1_uids:
-                intensity += indicator_weights["indicator1"]
-
-            # Add weight if indicator 2 passed
-            if uid in indicator2_uids:
-                intensity += indicator_weights["indicator2"]
-
-            mws_intensity[uid] = round(intensity, 2)
-
-            # Mark as True if ALL indicators passed
-            if intensity >= 1.0:
-                mws_pattern[uid] = True
-
-        matched_uids = indicator1_uids.intersection(indicator2_uids)
-
-        # Calculate total area of matched MWS
         total_matched_area = 0.0
-        for index, row in df_area.iterrows():
-            uid = row["UID"]
-            if uid in matched_uids:
-                area = row["sum_area_in_ha"]
-                if pd.notna(area):
-                    total_matched_area += float(area)
+        total_all_area = 0.0
 
-        # Initialize transition totals
-        total_double_to_single = 0.0
-        total_double_to_triple = 0.0
-        total_single_to_double = 0.0
-        total_single_to_triple = 0.0
-        total_triple_to_double = 0.0
-        total_triple_to_single = 0.0
+        # Sankey transition totals
+        transition_totals = {
+            "single_to_single_area_in_ha": 0.0,
+            "single_to_double_area_in_ha": 0.0,
+            "single_to_triple_area_in_ha": 0.0,
+            "double_to_single_area_in_ha": 0.0,
+            "double_to_double_area_in_ha": 0.0,
+            "double_to_triple_area_in_ha": 0.0,
+            "triple_to_single_area_in_ha": 0.0,
+            "triple_to_double_area_in_ha": 0.0,
+            "triple_to_triple_area_in_ha": 0.0,
+        }
 
-        # Also track "staying same" transitions
-        total_single_to_single = 0.0
-        total_double_to_double = 0.0
-        total_triple_to_triple = 0.0
+        # Evaluate pattern for every MWS
+        for uid, original_row in mws_rows.items():
 
-        for index, row in df_cropIntensity.iterrows():
-            uid = row["UID"]
+            # Work on a copy so the original MWS data remains unchanged
+            mws_row = original_row.copy()
 
-            if uid in matched_uids:
-                # Get transition values
-                double_to_single = row.get("double_to_single_area_in_ha")
-                double_to_triple = row.get("double_to_triple_area_in_ha")
-                single_to_double = row.get("single_to_double_area_in_ha")
-                single_to_triple = row.get("single_to_triple_area_in_ha")
-                triple_to_double = row.get("triple_to_double_area_in_ha")
-                triple_to_single = row.get("triple_to_single_area_in_ha")
+            # Map existing MWS variable names to the JSON signal keys
+            if mws_row.get("trend_cropping_intensity") is None:
+                mws_row["trend_cropping_intensity"] = mws_row.get(
+                    "cropping_intensity_trend_value",
+                    MISSING_VALUE
+                )
 
-                # Get "staying same" values (if columns exist)
-                single_to_single = row.get("single_to_single_area_in_ha", 0)
-                double_to_double = row.get("double_to_double_area_in_ha", 0)
-                triple_to_triple = row.get("triple_to_triple_area_in_ha", 0)
+            # MWS data currently stores this field as dist_to_coops
+            if mws_row.get("dist_coops") is None:
+                mws_row["dist_coops"] = mws_row.get(
+                    "dist_to_coops",
+                    MISSING_VALUE
+                )
 
-                # Sum up transitions
-                if pd.notna(double_to_single):
-                    total_double_to_single += float(double_to_single)
-                if pd.notna(double_to_triple):
-                    total_double_to_triple += float(double_to_triple)
-                if pd.notna(single_to_double):
-                    total_single_to_double += float(single_to_double)
-                if pd.notna(single_to_triple):
-                    total_single_to_triple += float(single_to_triple)
-                if pd.notna(triple_to_double):
-                    total_triple_to_double += float(triple_to_double)
-                if pd.notna(triple_to_single):
-                    total_triple_to_single += float(triple_to_single)
+            # Support the FPO field when it becomes available
+            if mws_row.get("dist_fpos") is None:
+                mws_row["dist_fpos"] = mws_row.get(
+                    "dist_to_fpos",
+                    MISSING_VALUE
+                )
 
-                # Sum "staying same"
-                if pd.notna(single_to_single):
-                    total_single_to_single += float(single_to_single)
-                if pd.notna(double_to_double):
-                    total_double_to_double += float(double_to_double)
-                if pd.notna(triple_to_triple):
-                    total_triple_to_triple += float(triple_to_triple)
+            # Evaluate individual signals from JSON
+            signal_results = {
+                signal["id"]: evaluate_signal(signal, mws_row)
+                for signal in pattern.get("Signals", [])
+            }
+
+            # Evaluate trigger expression from JSON
+            trigger = bool(
+                evaluate_node(
+                    pattern["Trigger"],
+                    signal_results
+                )
+            )
+
+            # Calculate intensity using the JSON formula:
+            # (sig_01 + sig_02) * (1 + sig_03 + sig_04 + sig_05)
+
+            primary_signals = sum(
+                1
+                for signal_id in ["sig_01", "sig_02"]
+                if signal_results.get(signal_id, False)
+            )
+
+            supporting_signals = sum(
+                1
+                for signal_id in ["sig_03", "sig_04", "sig_05"]
+                if signal_results.get(signal_id, False)
+            )
+
+            intensity_count = primary_signals * (
+                1 + supporting_signals
+            )
+
+            # Maximum possible intensity = 2 * (1 + 3) = 8
+            intensity = round(intensity_count / 8, 2)
+
+            mws_pattern[uid] = trigger
+            mws_intensity[uid] = intensity
+
+            if not trigger:
+                continue
+
+            matched_uids.add(uid)
+
+            # Calculate matched and total MWS area from MWS data
+            area = mws_row.get("cropping_area", 0)
+
+            if pd.notna(area) and area != MISSING_VALUE:
+                total_matched_area += float(area)
+
+            # Sankey data from available MWS transition variables
+            for key in transition_totals:
+                value = mws_row.get(key, 0)
+
+                if pd.notna(value) and value != MISSING_VALUE:
+                    transition_totals[key] += float(value)
+
+        # Calculate total area across all MWS
+        for mws_row in mws_rows.values():
+            area = mws_row.get("cropping_area", 0)
+
+            if pd.notna(area) and area != MISSING_VALUE:
+                total_all_area += float(area)
+
+        # Conditions from pattern JSON
+        conditions = [
+            f"{signal.get('id')}: {signal.get('description')}"
+            for signal in pattern.get("Signals", [])
+            if signal.get("description")
+        ]
+
+        # Description from pattern JSON
+        description = (
+            pattern.get("Comment", "")
+            .split("Further validation")[0]
+            .strip()
+        )
 
         # Sankey 1: Single Cropping Transitions
         single_sankey = {
@@ -4145,9 +4821,27 @@ def get_agroforestry_transition_data(state, district, block):
                 {"name": "Triple Cropping (Final)"},
             ],
             "links": [
-                {"source": 0, "target": 1, "value": round(total_single_to_single, 2)},
-                {"source": 0, "target": 2, "value": round(total_single_to_double, 2)},
-                {"source": 0, "target": 3, "value": round(total_single_to_triple, 2)},
+                {
+                    "source": 0,
+                    "target": 1,
+                    "value": round(
+                        transition_totals["single_to_single_area_in_ha"], 2
+                    ),
+                },
+                {
+                    "source": 0,
+                    "target": 2,
+                    "value": round(
+                        transition_totals["single_to_double_area_in_ha"], 2
+                    ),
+                },
+                {
+                    "source": 0,
+                    "target": 3,
+                    "value": round(
+                        transition_totals["single_to_triple_area_in_ha"], 2
+                    ),
+                },
             ],
         }
 
@@ -4160,9 +4854,27 @@ def get_agroforestry_transition_data(state, district, block):
                 {"name": "Triple Cropping (Final)"},
             ],
             "links": [
-                {"source": 0, "target": 1, "value": round(total_double_to_single, 2)},
-                {"source": 0, "target": 2, "value": round(total_double_to_double, 2)},
-                {"source": 0, "target": 3, "value": round(total_double_to_triple, 2)},
+                {
+                    "source": 0,
+                    "target": 1,
+                    "value": round(
+                        transition_totals["double_to_single_area_in_ha"], 2
+                    ),
+                },
+                {
+                    "source": 0,
+                    "target": 2,
+                    "value": round(
+                        transition_totals["double_to_double_area_in_ha"], 2
+                    ),
+                },
+                {
+                    "source": 0,
+                    "target": 3,
+                    "value": round(
+                        transition_totals["double_to_triple_area_in_ha"], 2
+                    ),
+                },
             ],
         }
 
@@ -4175,20 +4887,28 @@ def get_agroforestry_transition_data(state, district, block):
                 {"name": "Triple Cropping (Final)"},
             ],
             "links": [
-                {"source": 0, "target": 1, "value": round(total_triple_to_single, 2)},
-                {"source": 0, "target": 2, "value": round(total_triple_to_double, 2)},
-                {"source": 0, "target": 3, "value": round(total_triple_to_triple, 2)},
+                {
+                    "source": 0,
+                    "target": 1,
+                    "value": round(
+                        transition_totals["triple_to_single_area_in_ha"], 2
+                    ),
+                },
+                {
+                    "source": 0,
+                    "target": 2,
+                    "value": round(
+                        transition_totals["triple_to_double_area_in_ha"], 2
+                    ),
+                },
+                {
+                    "source": 0,
+                    "target": 3,
+                    "value": round(
+                        transition_totals["triple_to_triple_area_in_ha"], 2
+                    ),
+                },
             ],
-        }
-
-        # Calculate total area of ALL MWS
-        total_all_area = float(df_area["sum_area_in_ha"].sum())
-
-        result = {
-            "mws_pattern": mws_pattern,
-            "mws_intensity": mws_intensity,
-            "total_area": total_matched_area,
-            "total_all_area": total_all_area,
         }
 
         agroforestry_sankey = {
@@ -4197,11 +4917,32 @@ def get_agroforestry_transition_data(state, district, block):
             "triple": triple_sankey,
         }
 
+        result = {
+            "mws_pattern": mws_pattern,
+            "mws_intensity": mws_intensity,
+            "total_area": round(total_matched_area, 2),
+            "total_all_area": round(total_all_area, 2),
+            "total_mws": len(mws_rows),
+            "matched_mws": len(matched_uids),
+            "conditions": conditions,
+            "description": description,
+        }
+
+        logger.info(
+            "Agroforestry transition: %s/%s MWS matched for %s, %s, %s",
+            len(matched_uids),
+            len(mws_rows),
+            state,
+            district,
+            block,
+        )
+
         return result, agroforestry_sankey
 
     except Exception as e:
-        logger.info(
-            "Not able to access excel for %s district, %s block for Agroforestry Data: %s",
+        logger.exception(
+            "Error generating Agroforestry transition data for %s, %s, %s: %s",
+            state,
             district,
             block,
             e,
@@ -4212,6 +4953,10 @@ def get_agroforestry_transition_data(state, district, block):
             "mws_intensity": {},
             "total_area": 0.0,
             "total_all_area": 0.0,
+            "total_mws": 0,
+            "matched_mws": 0,
+            "conditions": [],
+            "description": "",
         }, {
             "single": {"nodes": [], "links": []},
             "double": {"nodes": [], "links": []},

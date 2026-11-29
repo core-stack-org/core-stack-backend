@@ -918,7 +918,7 @@
                             {
                                 "id": "sig_03",
                                 "type": "range",
-                                "Key": "shrubs_trend",
+                                "Key": "shrub_trend",
                                 "value": {
                                     "lower": -1,
                                     "upper": 0
@@ -1403,7 +1403,7 @@
                         "Intensity": {
                             "Intensity_Exp": "(sig_01 + sig_02) * (1 + sig_03 + sig_04 + sig_05) [out of 8]",
                             "type": "logic",
-                            "logic": "COUNT_TRUE",
+                            "logic": "MULTIPLY",
                             "Intensity_Values": [
                                 {
                                     "type": "logic",

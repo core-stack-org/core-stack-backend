@@ -925,20 +925,18 @@
             </div>
 
             <div id="drought-section">
-                <h3>High Drought Incidence</h3>
+                <h3>High Drought Risk</h3>
                 <p class="pattern-summary">
                     <span id="drought-area" class="number-class"></span> hectares out of
                     <span id="drought-area-1" class="number-class"></span> hectares of cropping area in the tehsil
-                    appears to have a high drought incidence.
+                    appears to have a high drought risk.
                 </p>
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
                         <h4>Stress Pattern identified where:</h4>
-                        <ul>
-                            <li>Drought frequency is <strong>high</strong></li>
-                            <li>Dry spells length is <strong>long</strong></li>
-                        </ul>
+                        <ul id="drought-conditions"></ul>
                     </div>
+
                     <div class="pattern-recommendations">
                         <h4>Suggestions:</h4>
                         <ul>
@@ -948,6 +946,7 @@
                         </ul>
                     </div>
                 </div>
+                <p id="drought-description"></p>
                 <p>Areas where there have been at least two drought years or at least two intensive dry-spell years
                     during the <span class="HDIncidenceyearRange"></span>, are color coded as <span
                         class="stress-yellow">yellow</span>. Areas which
@@ -1027,6 +1026,7 @@
                     micro-watersheds where farmland areas that
                     have undergone degradation and reduction in the number of crop cycles both exceeding 30 hectares are
                     marked in <span class="stress-red">red</span>.</p>
+                <p id="yield-description"></p>
                 <p class="pattern-summary">
                     <span id="yield-area" class="number-class"></span> hectares in the tehsil appears to have had a
                     reduction in cropping area.
@@ -1049,14 +1049,14 @@
                         </ul>
                     </div>
                 </div>
-                
+
                 <div class="map-chart-container">
                     <div id="agriYieldMap" class="map"></div>
                     <div class="chart-container">
                         <canvas id="yieldSankeyChart"></canvas>
                     </div>
                 </div>
-                
+
                 <p class="legend-note">
                     Note: Cropping degradation is calculated based on farmland transitions to barren or scrubs and shrub
                     land or reduction in cropping intensity (change in area earlier sown thrice to now sown twice,
@@ -1068,7 +1068,7 @@
                     which are classified as single kharif, single non-kharif, double and triple classes of LULC
                     classifier to determine cropping intensity.
                 </p>
-                <p id="yield-description"></p>
+
                 <br>
                 <br>
             </div>
@@ -1119,6 +1119,113 @@
                 <br>
                 <br>
             </div>
+        </section>
+
+        <section class="section" id="water-section">
+            <h2>Stress patterns affecting Water</h2>
+
+            <div id="siltation-section">
+                <h3>Siltation in Waterbodies</h3>
+
+                <p class="pattern-summary">
+                    <span id="siltation-matched" class="number-class"></span>
+                    out of
+                    <span id="siltation-total" class="number-class"></span>
+                    micro-watersheds appear to show signs of siltation.
+                </p>
+
+                <div class="pattern-info-container">
+                    <div class="pattern-conditions">
+                        <h4>Stress Pattern identified where:</h4>
+                        <ul id="siltation-conditions"></ul>
+                    </div>
+
+                    <div class="pattern-recommendations">
+                        <h4>Suggestions:</h4>
+                        <ul>
+                            <li>Validate waterbody conditions through community interactions.</li>
+                            <li>Assess the need for de-silting and restoration.</li>
+                            <li>Document observations on Commons Connect.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <p id="siltation-description"></p>
+
+                <div id="siltationMap" class="map map-only"></div>
+            </div>
+                </section>
+
+        <section class="section" id="livelihood-section">
+            <h2>Stress patterns affecting Livelihood</h2>
+
+            <div id="water-scarcity-section">
+                <h3>Water Scarcity for Livestock</h3>
+
+                <p class="pattern-summary">
+                    <span id="water-scarcity-matched" class="number-class"></span>
+                    out of
+                    <span id="water-scarcity-total" class="number-class"></span>
+                    micro-watersheds appear to face water scarcity for livestock.
+                </p>
+
+                <div class="pattern-info-container">
+                    <div class="pattern-conditions">
+                        <h4>Stress Pattern identified where:</h4>
+                        <ul id="water-scarcity-conditions"></ul>
+                    </div>
+
+                    <div class="pattern-recommendations">
+                        <h4>Suggestions:</h4>
+                        <ul>
+                            <li>Validate livestock dependency on local water sources through community interactions.</li>
+                            <li>Understand seasonal water shortages faced by livestock owners.</li>
+                            <li>Explore opportunities for collective water conservation and restoration.</li>
+                            <li>Document observations and potential FRA opportunities on Commons Connect.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <p id="water-scarcity-description"></p>
+
+                <div id="waterScarcityMap" class="map map-only"></div>
+            </div>
+
+
+<div id="fodder-risk-section">
+    <h3>Fodder Risk for Livestock</h3>
+
+    <p class="pattern-summary">
+        <span id="fodder-risk-matched" class="number-class"></span>
+        out of
+        <span id="fodder-risk-total" class="number-class"></span>
+        micro-watersheds appear to face fodder risk for livestock.
+    </p>
+
+    <div class="pattern-info-container">
+        <div class="pattern-conditions">
+            <h4>Stress Pattern identified where:</h4>
+            <ul id="fodder-risk-conditions"></ul>
+        </div>
+
+        <div class="pattern-recommendations">
+            <h4>Suggestions:</h4>
+            <ul>
+                <li>Validate livestock dependency on grasslands and forest fringe areas through community interactions.</li>
+                <li>Assess the extent of tree cover loss and degradation of grasslands.</li>
+                <li>Explore opportunities for restoration and sustainable fodder management.</li>
+                <li>Understand commons governance practices and opportunities for collective management.</li>
+                <li>Document findings and potential Forest Rights Act opportunities on Commons Connect.</li>
+            </ul>
+        </div>
+    </div>
+
+    <p id="fodder-risk-description"></p>
+
+    <div id="fodderRiskMap" class="map map-only"></div>
+</div>
+
+
 
         </section>
 
@@ -1131,12 +1238,10 @@
                 appears to have been lost. The data is computed over the years <span id="CRPyearRange"></span>.
             </p>
             <div class="pattern-info-container">
-                <div class="pattern-conditions">
-                    <h4>Stress Pattern identified where:</h4>
-                    <ul>
-                        <li>Reduction in tree cover over the years is <strong>&gt; 50 ha</strong></li>
-                    </ul>
-                </div>
+             <div class="pattern-conditions">
+    <h4>Stress Pattern identified where:</h4>
+    <ul id="forest-conditions"></ul>
+</div>
                 <div class="pattern-recommendations">
                     <h4>Suggestions:</h4>
                     <ul>
@@ -1145,6 +1250,7 @@
                     </ul>
                 </div>
             </div>
+            <p id="forest-description"></p>
             <div class="map-chart-container">
                 <div id="forestDegradMap" class="map"></div>
                 <div class="chart-container">
@@ -1267,33 +1373,103 @@
             </div>
         </section>
 
-        <section class="section" id="fishery-section">
-            <h2>Intervention opportunities</h2>
-            <h3>Fishery</h3>
-            <p>Up to <span id="fishery-area-1" class="number-class"></span> <span id="fishery-area"
-                    style="display:none;"></span> <span id="fishery-area-2" style="display:none;"></span>hectares of
-                area in the tehsil appears to have good
-                potential for fishery due to a reasonable amount of surface water retained throughout the year.
-                Good water potential in a microwatershed is assessed based on three conditions including the surface
-                water availability during Rabi season being more than a threshold value of 30%, surface water
-                availability during Zaid season similarly being more than 30%, and a non declining trend in annual
-                surface water availability observed over the years <span id="FishryyearRange"></span>. In the map below,
-                the micro-watersheds are mapped to a gradient of green, depending on the number of conditions satisfied
-                for a particular micro-watershed (light blue corresponds to one of the conditions being met, and dark
-                blue corresponds to all the conditions being true).</p>
+  <section class="section" id="fishery-section">
+    <h2>Intervention opportunities</h2>
+    <h3>Fishery</h3>
 
-            <div class="map-chart-container">
-                <div id="fishingMap" class="map"></div>
-                <div class="chart-container">
-                    <canvas id="fisheryTimelineChart"></canvas>
-                </div>
-            </div>
-            <p class="legend-note">Note: We use Sentinel-1 (SAR data) VV band for water pixel detection in Kharif season
-                and Dynamic World to detect water pixels in Rabi and Zaid seasons.
-            </p>
-            <br>
-            <br>
-        </section>
+    <!-- Existing Fishery description - kept unchanged -->
+    <p>
+        Up to
+        <span id="fishery-area-1" class="number-class"></span>
+        <span id="fishery-area" style="display:none;"></span>
+        <span id="fishery-area-2" style="display:none;"></span>
+        hectares of area in the tehsil appears to have good
+        potential for fishery due to a reasonable amount of surface water retained throughout the year.
+        Good water potential in a microwatershed is assessed based on three conditions including the surface
+        water availability during Rabi season being more than a threshold value of 30%, surface water
+        availability during Zaid season similarly being more than 30%, and a non declining trend in annual
+        surface water availability observed over the years
+        <span id="FishryyearRange"></span>.
+        In the map below, the micro-watersheds are mapped to a gradient of green, depending on the number
+        of conditions satisfied for a particular micro-watershed (light blue corresponds to one of the
+        conditions being met, and dark blue corresponds to all the conditions being true).
+    </p>
+
+    <!-- New dynamic signals and suggestions -->
+    <div class="pattern-info-container">
+
+        <div class="pattern-conditions">
+            <h4>Conditions for Good Water Potential:</h4>
+            <ul id="fishery-conditions"></ul>
+        </div>
+
+        <div class="pattern-recommendations">
+            <h4>Suggestions:</h4>
+            <ul>
+                <li>Validate fishery potential through community interactions.</li>
+                <li>Check whether suitable government schemes are accessible in the area.</li>
+                <li>Assess whether SHG networks are active and communities are interested in fishery opportunities.</li>
+                <li>Document the findings on Commons Connect.</li>
+            </ul>
+        </div>
+
+    </div>
+
+    <!-- Dynamic pattern description -->
+    <p id="fishery-description"></p>
+
+    <!-- Existing map and chart - kept unchanged -->
+    <div class="map-chart-container">
+        <div id="fishingMap" class="map"></div>
+
+        <div class="chart-container">
+            <canvas id="fisheryTimelineChart"></canvas>
+        </div>
+    </div>
+
+    <!-- Existing note - kept unchanged -->
+    <p class="legend-note">
+        Note: We use Sentinel-1 (SAR data) VV band for water pixel detection in Kharif season
+        and Dynamic World to detect water pixels in Rabi and Zaid seasons.
+    </p>
+
+    <br>
+    <br>
+
+    <div id="agroforestry-section">
+    <h3>Agroforestry</h3>
+
+    <p class="pattern-summary">
+        <span id="agroforestry-area" class="number-class"></span>
+        hectares out of
+        <span id="agroforestry-area-1" class="number-class"></span>
+        hectares in the tehsil have potential for transition from crops to agroforestry.
+    </p>
+
+    <div class="pattern-info-container">
+        <div class="pattern-conditions">
+            <h4>Conditions identified where:</h4>
+            <ul id="agroforestry-conditions"></ul>
+        </div>
+
+        <div class="pattern-recommendations">
+            <h4>Suggestions:</h4>
+            <ul>
+                <li>Validate agroforestry potential through community interactions.</li>
+                <li>Explore suitable tree-based farming opportunities.</li>
+                <li>Assess community interest and available support schemes.</li>
+                <li>Document findings on Commons Connect.</li>
+            </ul>
+        </div>
+    </div>
+
+    <p id="agroforestry-description"></p>
+
+    <div id="agroforestryMap" class="map map-only"></div>
+</div>
+
+
+</section>
     </div>
 
     <footer>
@@ -1317,6 +1493,9 @@
         const highIrrigationRisk = {{ high_irrigation_risk_json| safe}};
         const lowYield = {{ low_yield_json| safe}};
         const soilHealth = {{ soil_health_json| safe}};
+        const siltation = {{ siltation_json| safe}};
+        const waterScarcity = {{ water_scarcity_json|safe }};
+        const fodderRisk = {{ fodder_risk_json|safe }};
         const droughtTimeline = {{ drought_timeline_json| safe}};
         const yieldSankey = {{ yield_sankey_json| safe}};
         const irrigationTimeline = {{ irrigation_timeline_json| safe}};
@@ -1366,6 +1545,21 @@
             });
         }
 
+        // High Drought Risk - Dynamic Conditions
+        const droughtConditionsList = document.getElementById("drought-conditions");
+        if (droughtConditionsList && Array.isArray(highDroughtIncidence.conditions)) {
+            droughtConditionsList.innerHTML = "";
+            highDroughtIncidence.conditions.forEach(condition => {
+                const li = document.createElement("li");
+                li.textContent = condition;
+                droughtConditionsList.appendChild(li);
+            });
+        }
+        const droughtDescription = document.getElementById("drought-description");
+        if (droughtDescription) {
+            droughtDescription.textContent = highDroughtIncidence.description || "";
+        }
+
         // High Irrigation Risk - Description
         const irrigationDescription = document.getElementById("irrigation-description");
 
@@ -1391,8 +1585,8 @@
         if (yieldDescription) {
             yieldDescription.textContent = lowYield.description || "";
         }
-                //const agroforestryTransition = {{agroforestry_transition_json|safe}};
-        //const agroforestrySankey = {{agroforestry_sankey_json|safe}};
+        const agroforestryTransition = {{agroforestry_transition_json|safe}};
+        const agroforestrySankey = {{agroforestry_sankey_json|safe}};
 
         // Soil Health - Dynamic Conditions
         const soilHealthConditionsList = document.getElementById("soil-health-conditions");
@@ -1412,6 +1606,142 @@
         if (soilHealthDescription) {
             soilHealthDescription.textContent = soilHealth.description || "";
         }
+
+
+        // Siltation - Dynamic Conditions
+        document.getElementById("siltation-matched").textContent =
+            siltation.matched_mws || 0;
+
+        document.getElementById("siltation-total").textContent =
+            siltation.total_mws || 0;
+
+        const siltationConditionsList = document.getElementById("siltation-conditions");
+
+        if (siltationConditionsList && Array.isArray(siltation.conditions)) {
+            siltationConditionsList.innerHTML = "";
+
+            siltation.conditions.forEach(condition => {
+                const li = document.createElement("li");
+                li.textContent = condition;
+                siltationConditionsList.appendChild(li);
+            });
+        }
+
+        const siltationDescription = document.getElementById("siltation-description");
+
+        if (siltationDescription) {
+            siltationDescription.textContent = siltation.description || "";
+        }
+
+        // Water Scarcity - Dynamic Conditions
+document.getElementById("water-scarcity-matched").textContent =
+    waterScarcity.matched_mws || 0;
+
+document.getElementById("water-scarcity-total").textContent =
+    waterScarcity.total_mws || 0;
+
+const waterScarcityConditionsList = document.getElementById("water-scarcity-conditions");
+
+if (waterScarcityConditionsList && Array.isArray(waterScarcity.conditions)) {
+    waterScarcityConditionsList.innerHTML = "";
+
+    waterScarcity.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        waterScarcityConditionsList.appendChild(li);
+    });
+}
+
+const waterScarcityDescription = document.getElementById("water-scarcity-description");
+
+if (waterScarcityDescription) {
+    waterScarcityDescription.textContent = waterScarcity.description || "";
+}
+
+
+
+// Fodder Risk - Dynamic Conditions
+document.getElementById("fodder-risk-matched").textContent =
+    fodderRisk.matched_mws || 0;
+
+document.getElementById("fodder-risk-total").textContent =
+    fodderRisk.total_mws || 0;
+
+const fodderRiskConditionsList = document.getElementById("fodder-risk-conditions");
+
+if (fodderRiskConditionsList && Array.isArray(fodderRisk.conditions)) {
+    fodderRiskConditionsList.innerHTML = "";
+
+    fodderRisk.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        fodderRiskConditionsList.appendChild(li);
+    });
+}
+
+const fodderRiskDescription = document.getElementById("fodder-risk-description");
+
+if (fodderRiskDescription) {
+    fodderRiskDescription.textContent = fodderRisk.description || "";
+}
+
+// Fishery - Dynamic Conditions and Description
+const fisheryConditionsList = document.getElementById("fishery-conditions");
+
+if (fisheryConditionsList && Array.isArray(fisheryPotential.conditions)) {
+    fisheryConditionsList.innerHTML = "";
+
+    fisheryPotential.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        fisheryConditionsList.appendChild(li);
+    });
+}
+
+const fisheryDescription = document.getElementById("fishery-description");
+
+if (fisheryDescription) {
+    fisheryDescription.textContent = fisheryPotential.description || "";
+}
+
+const agroforestryConditionsList = document.getElementById("agroforestry-conditions");
+
+if (agroforestryConditionsList && Array.isArray(agroforestryTransition.conditions)) {
+    agroforestryConditionsList.innerHTML = "";
+
+    agroforestryTransition.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        agroforestryConditionsList.appendChild(li);
+    });
+}
+
+const agroforestryDescription = document.getElementById("agroforestry-description");
+
+if (agroforestryDescription) {
+    agroforestryDescription.textContent = agroforestryTransition.description || "";
+}
+
+// Forest Degradation - Dynamic Conditions
+const forestConditionsList = document.getElementById("forest-conditions");
+
+if (forestConditionsList && Array.isArray(forestDegradation.conditions)) {
+    forestConditionsList.innerHTML = "";
+
+    forestDegradation.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        forestConditionsList.appendChild(li);
+    });
+}
+
+// Forest Degradation - Dynamic Description
+const forestDescription = document.getElementById("forest-description");
+
+if (forestDescription) {
+    forestDescription.textContent = forestDegradation.description || "";
+}
+
         const intensityValues = Object.values(mwsPatternIntensity);
         const minIntensity = Math.min(...intensityValues);
         const maxIntensity = Math.max(...intensityValues);
@@ -1428,7 +1758,7 @@
         document.getElementById('caste-villages').textContent = socioCaste.total_villages;
         document.getElementById('nrega-villages').textContent = socioNrega.total_villages;
         document.getElementById('fishery-area').textContent = fisheryPotential.total_area.toFixed(2);
-        //document.getElementById('agroforestry-area').textContent = agroforestryTransition.total_area.toFixed(2);
+        document.getElementById('agroforestry-area').textContent = agroforestryTransition.total_area.toFixed(2);
 
         document.getElementById('groundwater-area-1').textContent = groundwaterStress.total_all_area.toFixed(2);
         document.getElementById('drought-area-1').textContent = highDroughtIncidence.total_all_area.toFixed(2);
@@ -1439,7 +1769,7 @@
         document.getElementById('nrega-villages-1').textContent = socioNrega.total_all_villages;
         document.getElementById('fishery-area-1').textContent = fisheryPotential.total_zaid_area.toFixed(2);
         document.getElementById('fishery-area-2').textContent = fisheryPotential.total_swb_area.toFixed(2);
-        //document.getElementById('agroforestry-area-1').textContent = agroforestryTransition.total_all_area.toFixed(2);
+        document.getElementById('agroforestry-area-1').textContent = agroforestryTransition.total_all_area.toFixed(2);
 
         //Others Params access
         document.getElementById("GWStressyearRange").innerText = groundwaterStress.year_range;
@@ -1652,7 +1982,91 @@
             ])
         });
 
-        const ForestDegradMap = new ol.Map({
+        const SiltationMap = new ol.Map({
+    target: 'siltationMap',
+    layers: [
+        new ol.layer.Tile({
+            source: new ol.source.XYZ({
+                url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
+                maxZoom: 30,
+                transition: 500,
+            }),
+            preload: 4,
+        })
+    ],
+    view: new ol.View({
+        center: [78.9, 23.6],
+        zoom: 10,
+        projection: "EPSG:4326",
+        constrainResolution: true,
+        smoothExtentConstraint: true,
+        smoothResolutionConstraint: true,
+    }),
+    interactions: new ol.Collection([
+        new ol.interaction.DragPan(),
+        new ol.interaction.KeyboardPan(),
+        new ol.interaction.KeyboardZoom(),
+    ])
+});
+       
+
+     const WaterScarcityMap = new ol.Map({
+    target: 'waterScarcityMap',
+    layers: [
+        new ol.layer.Tile({
+            source: new ol.source.XYZ({
+                url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
+                maxZoom: 30,
+                transition: 500,
+            }),
+            preload: 4,
+        })
+    ],
+    view: new ol.View({
+        center: [78.9, 23.6],
+        zoom: 10,
+        projection: "EPSG:4326",
+        constrainResolution: true,
+        smoothExtentConstraint: true,
+        smoothResolutionConstraint: true,
+    }),
+    interactions: new ol.Collection([
+        new ol.interaction.DragPan(),
+        new ol.interaction.KeyboardPan(),
+        new ol.interaction.KeyboardZoom(),
+    ])
+});
+       
+
+const FodderRiskMap = new ol.Map({
+    target: 'fodderRiskMap',
+    layers: [
+        new ol.layer.Tile({
+            source: new ol.source.XYZ({
+                url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
+                maxZoom: 30,
+                transition: 500,
+            }),
+            preload: 4,
+        })
+    ],
+    view: new ol.View({
+        center: [78.9, 23.6],
+        zoom: 10,
+        projection: "EPSG:4326",
+        constrainResolution: true,
+        smoothExtentConstraint: true,
+        smoothResolutionConstraint: true,
+    }),
+    interactions: new ol.Collection([
+        new ol.interaction.DragPan(),
+        new ol.interaction.KeyboardPan(),
+        new ol.interaction.KeyboardZoom(),
+    ])
+});
+
+
+const ForestDegradMap = new ol.Map({
             target: 'forestDegradMap',
             layers: [
                 new ol.layer.Tile({
@@ -2047,6 +2461,20 @@
                 style: createStyleFunction(soilHealth),
             });
 
+            const siltationVectorLayer = new ol.layer.Vector({
+    source: vectorSource,
+    style: createStyleFunction(siltation),
+});
+
+const waterScarcityVectorLayer = new ol.layer.Vector({
+    source: vectorSource,
+    style: createStyleFunction(waterScarcity),
+});
+const fodderRiskVectorLayer = new ol.layer.Vector({
+    source: vectorSource,
+    style: createStyleFunction(fodderRisk),
+});
+
             const vectorLayer5 = new ol.layer.Vector({
                 source: vectorSource,
                 style: createStyleFunction(forestDegradation),
@@ -2062,10 +2490,10 @@
                 style: createStyleFunction(fisheryPotential, "fishery"),
             });
 
-            //const vectorLayer10 = new ol.layer.Vector({
-            //    source: vectorSource,
-            //    style: createStyleFunction(agroforestryTransition),
-            //}); 
+            const vectorLayer10 = new ol.layer.Vector({
+               source: vectorSource,
+               style: createStyleFunction(agroforestryTransition),
+            }); 
 
             const arr = vectorSource.getExtent();
             const mapcenter = [(arr[0] + arr[2]) / 2, (arr[1] + arr[3]) / 2];
@@ -2075,20 +2503,26 @@
             AgriIrrigationMap.addLayer(vectorLayer3);
             AgriYieldMap.addLayer(vectorLayer4);
             SoilHealthMap.addLayer(soilHealthVectorLayer);
+            SiltationMap.addLayer(siltationVectorLayer);
+            WaterScarcityMap.addLayer(waterScarcityVectorLayer);
+            FodderRiskMap.addLayer(fodderRiskVectorLayer);
             ForestDegradMap.addLayer(vectorLayer5);
             MiningMap.addLayer(vectorLayer6);
             FisheryMap.addLayer(vectorLayer9)
-            //AgroforestryMap.addLayer(vectorLayer10)
+            AgroforestryMap.addLayer(vectorLayer10)
 
             AgricultureMap.getView().setCenter(mapcenter);
             AgriDroughtMap.getView().setCenter(mapcenter);
             AgriIrrigationMap.getView().setCenter(mapcenter);
             AgriYieldMap.getView().setCenter(mapcenter);
             SoilHealthMap.getView().setCenter(mapcenter);
+            SiltationMap.getView().setCenter(mapcenter);
+            WaterScarcityMap.getView().setCenter(mapcenter);
+            FodderRiskMap.getView().setCenter(mapcenter);
             ForestDegradMap.getView().setCenter(mapcenter);
             MiningMap.getView().setCenter(mapcenter);
             FisheryMap.getView().setCenter(mapcenter);
-            //AgroforestryMap.getView().setCenter(mapcenter);
+            AgroforestryMap.getView().setCenter(mapcenter);
         }).catch(error => console.error('Error fetching GeoJSON for Groundwater:', error));
 
 
@@ -2300,8 +2734,8 @@
 
         //? Graphs Section
         const droughtYears = Object.keys(droughtTimeline).sort();
-        const droughtValues = droughtYears.map(year => (droughtTimeline[year] * 100).toFixed(2)); // Convert to percentage
-
+        // const droughtValues = droughtYears.map(year => (droughtTimeline[year] * 100).toFixed(2)); // Convert to percentage
+        const droughtValues = droughtYears.map(year => droughtTimeline[year].toFixed(2));
         // Calculate dynamic Y-axis range
         const droughtValuesNumeric = droughtValues.map(v => parseFloat(v));
         const minValue = Math.min(...droughtValuesNumeric);
@@ -2983,10 +3417,43 @@
             hideSection('agriculture-section');
         }
 
-        // Forest section
-        if (!hasSectionData(forestDegradation)) {
-            hideSection('forest-section');
+        // Water section
+        if (!siltation || !siltation.total_mws || siltation.total_mws <= 0) {
+            hideSection('water-section');
         }
+// Livelihood section
+const hasWaterScarcityData =
+    waterScarcity && waterScarcity.total_mws > 0;
+
+const hasFodderRiskData =
+    fodderRisk && fodderRisk.total_mws > 0;
+
+if (!hasWaterScarcityData) {
+    hideSection('water-scarcity-section');
+}
+
+if (!hasFodderRiskData) {
+    hideSection('fodder-risk-section');
+}
+
+if (!hasWaterScarcityData && !hasFodderRiskData) {
+    hideSection('livelihood-section');
+}
+
+
+        // // Forest section
+        // if (!hasSectionData(forestDegradation)) {
+        //     hideSection('forest-section');
+        // }
+
+        const hasForestPattern =
+    forestDegradation &&
+    forestDegradation.mws_pattern &&
+    Object.values(forestDegradation.mws_pattern).some(Boolean);
+
+if (!hasForestPattern && !hasSectionData(forestDegradation)) {
+    hideSection('forest-section');
+}
 
         // Health/Mining section
         if (!hasSectionData(miningPresence)) {
@@ -3034,7 +3501,8 @@
             console.log('Preparing for print...');
             const allMaps = [
                 mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap,  SoilHealthMap,ForestDegradMap, MiningMap, CasteMap,
+                AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap,    FodderRiskMap,
+ ForestDegradMap, MiningMap, CasteMap,
                 NREGAMap, FisheryMap, AgroforestryMap, AquiferMap,
                 SogeMap, wellDepthMap
             ];
@@ -3067,7 +3535,8 @@
                 mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
                 AgriYieldMap, ForestDegradMap, MiningMap, CasteMap,
                 NREGAMap, FisheryMap, AgroforestryMap, AquiferMap,
-                SogeMap, wellDepthMap
+                SogeMap, wellDepthMap,WaterScarcityMap,    FodderRiskMap,
+
             ];
 
             setTimeout(function () {
@@ -3308,7 +3777,7 @@
             initPopupForMap(mainMap, true);
             const sectionMaps = [
                 AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap, SoilHealthMap, ForestDegradMap, MiningMap, FisheryMap
+                AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap, FodderRiskMap,ForestDegradMap, MiningMap, FisheryMap
             ];
             sectionMaps.forEach(map => initPopupForMap(map, false));
             console.log('Popups initialized for all maps');

@@ -86,6 +86,9 @@ from .gen_tehsil_report import (
     get_agri_water_drought_data,
     get_agri_water_irrigation_data,
     get_agri_low_yield_data,
+    get_tehsil_siltation_data,
+    get_tehsil_water_scarcity_data,
+    get_tehsil_fodder_risk_data,
     get_tehsil_soil_health_data,
     get_forest_degrad_data,
     get_mining_presence_data,
@@ -645,9 +648,18 @@ def generate_tehsil_report(request):
         low_yield, yield_sankey = get_agri_low_yield_data(
             result["state"], result["district"], result["block"]
         )
+        siltation = get_tehsil_siltation_data(
+            result["state"], result["district"], result["block"]
+        )
         soil_health = get_tehsil_soil_health_data(
             result["state"], result["district"], result["block"]
         )
+        water_scarcity = get_tehsil_water_scarcity_data(
+    result["state"], result["district"], result["block"]
+)
+        fodder_risk = get_tehsil_fodder_risk_data(
+    result["state"], result["district"], result["block"]
+)
         forest_degradation, forest_sankey = get_forest_degrad_data(
             result["state"], result["district"], result["block"]
         )
@@ -694,6 +706,9 @@ def generate_tehsil_report(request):
             "high_irrigation_risk_json": json.dumps(high_irrigation_risk),
             "irrigation_timeline_json": json.dumps(irrigation_timeline),
             "soil_health_json": json.dumps(soil_health),
+            "siltation_json": json.dumps(siltation),
+            "water_scarcity_json": json.dumps(water_scarcity),
+            "fodder_risk_json": json.dumps(fodder_risk),
             "low_yield_json": json.dumps(low_yield),
             "yield_sankey_json": json.dumps(yield_sankey),
             "forest_degradation_json": json.dumps(forest_degradation),
@@ -762,6 +777,9 @@ def generate_tehsil_patterns_data(request):
             result["state"], result["district"], result["block"]
         )
         low_yield, yield_sankey = get_agri_low_yield_data(
+            result["state"], result["district"], result["block"]
+        )
+        siltation = get_tehsil_siltation_data(
             result["state"], result["district"], result["block"]
         )
         forest_degradation, forest_sankey = get_forest_degrad_data(
