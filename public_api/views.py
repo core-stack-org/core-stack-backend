@@ -35,6 +35,10 @@ from django.conf import settings
 from django.db.models import Q
 from shapely.geometry import Point
 from computing.config_loader import DATA_DIR
+from .local_layer_serving import (
+    build_local_layer_download_url,
+    local_layer_serving_configured,
+)
 
 # Create your views here.
 
@@ -214,11 +218,6 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
     configured, unsynced locally generated layers return signed direct-download
     URLs served from the local compute host.
     """
-    from public_api.local_layer_serving import (
-        build_local_layer_download_url,
-        local_layer_serving_configured,
-    )
-
     state = _get_soi_by_name(StateSOI, "state_name", state_name)
     district = _get_soi_by_name(
         DistrictSOI, "district_name", district_name, state=state

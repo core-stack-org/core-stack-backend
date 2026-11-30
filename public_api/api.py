@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
-from django.http import JsonResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from rest_framework.response import Response
 from rest_framework import status
 from utilities.gee_utils import (
@@ -54,6 +54,11 @@ from geoadmin.utils import (
     transform_data,
     activated_tehsils,
     get_activated_location_json,
+)
+from .local_layer_serving import (
+    content_type_for_path,
+    resolve_downloadable_local_file,
+    verify_local_layer_signature,
 )
 from .dataset_filters import (
     canonical_tehsil_data_token,
@@ -1513,14 +1518,6 @@ def download_local_layer(request):
     Serve a locally generated layer file using an HMAC-signed URL produced by
     ``build_local_layer_download_url`` on the prod/EC2 backend.
     """
-    from django.conf import settings
-    from django.http import FileResponse, HttpResponse, JsonResponse
-    from public_api.local_layer_serving import (
-        content_type_for_path,
-        resolve_downloadable_local_file,
-        verify_local_layer_signature,
-    )
-
     if request.method not in ("GET", "HEAD"):
         return JsonResponse(
             {"error": "Method not allowed."},
