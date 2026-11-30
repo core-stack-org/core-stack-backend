@@ -32,4 +32,9 @@ urlpatterns = [
         api.generate_active_locations,
         name="get_active_locations",
     ),
+    path(
+        "download_local_layer/",
+        api.download_local_layer,
+        name="download_local_layer",
+    ),
 ]
