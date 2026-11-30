@@ -1506,3 +1506,71 @@ def generate_active_locations_v2(request):
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(e),
         )
+
+
+def download_local_layer(request):
+    """
+    Serve a locally generated layer file using an HMAC-signed URL produced by
+    ``build_local_layer_download_url`` on the prod/EC2 backend.
+    """
+    from django.conf import settings
+    from django.http import FileResponse, HttpResponse, JsonResponse
+    from public_api.local_layer_serving import (
+        content_type_for_path,
+        resolve_downloadable_local_file,
+        verify_local_layer_signature,
+    )
+
+    if request.method not in ("GET", "HEAD"):
+        return JsonResponse(
+            {"error": "Method not allowed."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    secret = getattr(settings, "LOCAL_LAYER_SIGNING_SECRET", "").strip()
+    if not secret:
+        return JsonResponse(
+            {"error": "Local layer serving is not configured on this server."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    ok, err = verify_local_layer_signature(request.GET, secret)
+    if not ok:
+        return JsonResponse({"error": err}, status=status.HTTP_403_FORBIDDEN)
+
+    resolved_path, rel_to_root = resolve_downloadable_local_file(request.GET)
+    if resolved_path is None:
+        return JsonResponse(
+            {"error": "Requested local layer file was not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    content_type = content_type_for_path(resolved_path)
+    disposition = f'attachment; filename="{resolved_path.name}"'
+    sendfile_header = getattr(settings, "LOCAL_LAYER_SENDFILE_HEADER", "").strip()
+
+    if sendfile_header:
+        response = HttpResponse(status=200, content_type=content_type)
+        response["Content-Disposition"] = disposition
+        if sendfile_header.lower() == "x-accel-redirect":
+            accel_prefix = getattr(
+                settings, "LOCAL_LAYER_ACCEL_PREFIX", "/internal_layers"
+            ).rstrip("/")
+            response["X-Accel-Redirect"] = f"{accel_prefix}/{rel_to_root}"
+        else:
+            response[sendfile_header] = str(resolved_path)
+        return response
+
+    if request.method == "HEAD":
+        response = HttpResponse(status=200, content_type=content_type)
+        response["Content-Disposition"] = disposition
+        response["Content-Length"] = str(resolved_path.stat().st_size)
+        return response
+
+    response = FileResponse(
+        open(resolved_path, "rb"),
+        as_attachment=True,
+        filename=resolved_path.name,
+        content_type=content_type,
+    )
+    return response
