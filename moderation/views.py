@@ -443,12 +443,22 @@ def in_range(v: float, r: dict) -> bool:
     return True
 
 
+def _as_ranges(spec):
+    """Normalise a rule entry (dict or list of dicts) to a list of dicts."""
+    if isinstance(spec, dict):
+        return [spec]
+    if isinstance(spec, list):
+        return [r for r in spec if isinstance(r, dict)]
+    return []
+
+
 def classify_numeric(value, rule: dict, label: str):
     """
     Handles:
       - legacy: {"max": 15}
       - standard: {"accepted": {...}, "partially_accepted": {...}}
       - standard: {"accepted": {...}} only
+      - NEW: "accepted" / "partially_accepted" may be a dict OR a list of dicts
     """
     if value is None or rule is None:
         return ("not_evaluated", f"{label} not evaluated (missing value/rule).")
@@ -462,19 +472,22 @@ def classify_numeric(value, rule: dict, label: str):
             return ("accepted", f"{label} {v:.2f} ≤ {mx} → accepted.")
         return ("not_accepted", f"{label} {v:.2f} > {mx} → not accepted.")
 
-    acc = rule.get("accepted")
-    part = rule.get("partially_accepted")
+    acc_ranges = _as_ranges(rule.get("accepted"))
+    part_ranges = _as_ranges(rule.get("partially_accepted"))
 
-    if isinstance(acc, dict) and in_range(v, acc):
-        return ("accepted", f"{label} {v:.2f} within accepted {acc} → accepted.")
-    if isinstance(part, dict) and in_range(v, part):
-        return (
-            "partially_accepted",
-            f"{label} {v:.2f} within partial {part} → partially accepted.",
-        )
+    for rng in acc_ranges:
+        if in_range(v, rng):
+            return ("accepted", f"{label} {v:.2f} within accepted {rng} → accepted.")
 
-    # If accepted exists but didn't match, it is not accepted
-    if isinstance(acc, dict):
+    for rng in part_ranges:
+        if in_range(v, rng):
+            return (
+                "partially_accepted",
+                f"{label} {v:.2f} within partial {rng} → partially accepted.",
+            )
+
+    # If accepted exists but nothing matched, it is not accepted
+    if acc_ranges:
         return (
             "not_accepted",
             f"{label} {v:.2f} outside accepted/partial ranges → not accepted.",

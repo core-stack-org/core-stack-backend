@@ -459,6 +459,13 @@ GCS_BUCKET_NAME = env("GCS_BUCKET_NAME")
 
 LOCAL_COMPUTE_API_URL = env("LOCAL_COMPUTE_API_URL")
 
+# Signed download serving for locally generated (unsynced) layers
+LOCAL_LAYER_DOWNLOAD_BASE_URL = env("LOCAL_LAYER_DOWNLOAD_BASE_URL", default="").rstrip("/")
+LOCAL_LAYER_SIGNING_SECRET = env("LOCAL_LAYER_SIGNING_SECRET", default="")
+LOCAL_LAYER_URL_TTL_SECONDS = env.int("LOCAL_LAYER_URL_TTL_SECONDS", default=21600)
+LOCAL_LAYER_SENDFILE_HEADER = env("LOCAL_LAYER_SENDFILE_HEADER", default="").strip()
+LOCAL_LAYER_ACCEL_PREFIX = env("LOCAL_LAYER_ACCEL_PREFIX", default="/internal_layers").rstrip("/")
+
 # MongoDB cache settings (optional)
 MONGODB_URI = env("MONGODB_URI", default="")
 MONGODB_DB_NAME = env("MONGODB_DB_NAME", default="core_stack")

@@ -35,6 +35,10 @@ from django.conf import settings
 from django.db.models import Q
 from shapely.geometry import Point
 from computing.config_loader import DATA_DIR
+from .local_layer_serving import (
+    build_local_layer_download_url,
+    local_layer_serving_configured,
+)
 
 # Create your views here.
 
@@ -208,6 +212,11 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
     """
     Fetch all published vector and raster layers for given state, district, and block,
     and return their metadata as JSON.
+
+    Synced layers (``is_sync_to_geoserver=True``) return GeoServer WFS/WCS URLs.
+    When ``LOCAL_LAYER_DOWNLOAD_BASE_URL`` and ``LOCAL_LAYER_SIGNING_SECRET`` are
+    configured, unsynced locally generated layers return signed direct-download
+    URLs served from the local compute host.
     """
     state = _get_soi_by_name(StateSOI, "state_name", state_name)
     district = _get_soi_by_name(
@@ -217,12 +226,20 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
         TehsilSOI, "tehsil_name", block_name, district=district
     )
 
+    local_serving_enabled = local_layer_serving_configured()
     layers = Layer.objects.filter(
         state=state,
         district=district,
         block=tehsil,
-        is_sync_to_geoserver=True,
-    )
+    ).select_related("dataset", "state", "district", "block")
+
+    if local_serving_enabled:
+        layers = layers.filter(
+            Q(is_sync_to_geoserver=True)
+            | Q(is_sync_to_geoserver=False, misc__is_generated_locally=True)
+        )
+    else:
+        layers = layers.filter(is_sync_to_geoserver=True)
 
     EXCLUDE_LAYER_KEYWORDS = [
         "run_off",
@@ -248,37 +265,49 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
             else ""
         )
 
-        if layer_type in [LayerType.VECTOR, LayerType.POINT]:
-            layer_url = get_url(workspace, layer_name)
-        elif layer_type == LayerType.RASTER:
-            layer_url = raster_tiff_download_url(workspace, layer_name)
-        else:
+        if layer_type not in [LayerType.VECTOR, LayerType.POINT, LayerType.RASTER]:
             continue  # Skip unknown types
 
+        if layer.is_sync_to_geoserver:
+            if layer_type in [LayerType.VECTOR, LayerType.POINT]:
+                layer_url = get_url(workspace, layer_name)
+            else:
+                layer_url = raster_tiff_download_url(workspace, layer_name)
+        else:
+            layer_url = build_local_layer_download_url(layer)
+            if not layer_url:
+                continue
+
         layer_data.append(
-            {
-                "layer_name": layer_name,
-                "dataset_name": dataset.name,
-                "layer_type": layer_type,
-                "layer_url": layer_url,
-                "layer_version": layer.layer_version,
-                "style_url": style_url,
-                "gee_asset_path": gee_asset_path,
-            }
+            (
+                bool(layer.is_sync_to_geoserver),
+                {
+                    "layer_name": layer_name,
+                    "dataset_name": dataset.name,
+                    "layer_type": layer_type,
+                    "layer_url": layer_url,
+                    "layer_version": layer.layer_version,
+                    "style_url": style_url,
+                    "gee_asset_path": gee_asset_path,
+                },
+            )
         )
 
     latest_layers = {}
-    for entry in layer_data:
+    for is_synced, entry in layer_data:
         name = entry["layer_name"].lower()
         if name not in latest_layers:
-            latest_layers[name] = entry
+            latest_layers[name] = (is_synced, entry)
         else:
-            current_version = float(latest_layers[name]["layer_version"] or 0)
+            prev_synced, prev_entry = latest_layers[name]
+            current_version = float(prev_entry["layer_version"] or 0)
             new_version = float(entry["layer_version"] or 0)
-            if new_version > current_version:
-                latest_layers[name] = entry
+            if new_version > current_version or (
+                new_version == current_version and is_synced and not prev_synced
+            ):
+                latest_layers[name] = (is_synced, entry)
 
-    return list(latest_layers.values())
+    return [entry for _, entry in latest_layers.values()]
 
 
 def get_location_info_by_lat_lon(lat, lon):
