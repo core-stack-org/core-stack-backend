@@ -206,17 +206,15 @@ class DataDirAndLocalOutputPathsTests(TestCase):
     def test_local_layer_map_uses_lulc(self):
         import json
 
-        from computing import config_loader
         from computing.layer_dependency.layer_generation_in_order import (
+            EXTERNAL_CONFIG_DIR,
             LOCAL_TASK_REGISTRY,
+            MAP_CONFIG_FILES,
         )
 
-        # The map is generated data under data/ (gitignored), so it only
+        # The map is generated data under DATA_DIR (gitignored), so it only
         # exists on machines that have built it.
-        map_path = (
-            config_loader.PROJECT_ROOT
-            / "data/layers/layer_dependency/local/local_layer_map.json"
-        )
+        map_path = Path(EXTERNAL_CONFIG_DIR, "local", MAP_CONFIG_FILES["local"])
         if not map_path.is_file():
             self.skipTest(f"{map_path} not present")
         layer_map = json.loads(map_path.read_text(encoding="utf-8"))
