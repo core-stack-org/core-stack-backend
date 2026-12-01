@@ -109,7 +109,7 @@ runtime_dirs=(
     "$DATA_DIR/activated_locations"
     "$DATA_DIR/excel_files"
     "$DATA_DIR/base_layers/admin-boundary"
-    "$DATA_DIR/base_layers/tehsil_watersheds"
+    "$DATA_DIR/base_layers/tehsil_mws"
 )
 mkdir -p "${runtime_dirs[@]}"
 touch "$BACKEND_DIR/logs/app.log" "$BACKEND_DIR/logs/nrm_app.log"

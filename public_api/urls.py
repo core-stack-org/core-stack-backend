@@ -37,4 +37,9 @@ urlpatterns = [
         api.download_local_layer,
         name="download_local_layer",
     ),
+    path(
+        "query_local_layer/",
+        api.query_local_layer,
+        name="query_local_layer",
+    ),
 ]

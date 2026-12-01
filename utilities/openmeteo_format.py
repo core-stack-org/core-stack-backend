@@ -24,11 +24,11 @@ UNIT_KEYWORDS = [
     ("runoff", "mm"),
     ("evapotranspiration", "mm"),
     ("et", "mm"),
+    ("percentage", "%"),
+    ("percent", "%"),
     ("area", "ha"),
     ("count", "number"),
     ("total", "number"),
-    ("percentage", "%"),
-    ("percent", "%"),
     ("ratio", "ratio"),
     ("intensity", "ratio"),
     ("ndvi", "index"),
@@ -60,16 +60,29 @@ METRIC_KEY_RENAMES = {
 METADATA_FIELD_UNITS = {
     "uid": "id",
     "mws_id": "id",
+    "mws_uid": "id",
+    "unique_id": "id",
+    "waterbody_id": "id",
     "vill_id": "id",
     "village_id": "id",
     "vill_name": "name",
     "village_name": "name",
+    "waterbody_name": "name",
+    "water_body_name": "name",
     "area": "ha",
+    "area_ored": "ha",
     "sum": "ha",
     "sum_area": "ha",
     "total_swb_area": "ha",
-    "zoi": "count",
+    "zoi": "m",
+    "zoi_wb": "m",
+    "zoi_radius": "m",
     "zoi_area": "ha",
+    "latitude": "degrees",
+    "longitude": "degrees",
+    "latitude_dec": "degrees",
+    "longitude_dec": "degrees",
+    "max_depth_water_body_fully_filled": "m",
 }
 
 HYDROYEAR_CUMULATIVE_FIELD_UNITS = {
@@ -670,17 +683,62 @@ def _hydroyear_cumulative_field(key):
     return _normalize_key_name(match.group("metric"))
 
 
+def _rename_waterbody_zoi_radius(props):
+    """Normalize raw ZOI radius keys (``zoi`` / ``zoi_wb``) to ``zoi_radius`` (meters)."""
+    out = {}
+    for k, v in props.items():
+        lk = str(k).strip().lower()
+        if lk in ("zoi", "zoi_wb"):
+            if "zoi_radius" not in out or out["zoi_radius"] in (None, ""):
+                out["zoi_radius"] = v
+            continue
+        out[k] = v
+    return out
+
+
 def waterbody_structure_from_dict(item):
-    """Flatten waterbody + zoi_properties into one Open-Meteo annual block."""
+    """Flatten waterbody + zoi_properties into one Open-Meteo annual block.
+
+    Preserves waterbody properties over overlapping ZOI keys (deduplicating
+    case-variants of ``UID``) and normalizes the ZOI buffer radius key
+    (``zoi`` / ``zoi_wb``) to ``zoi_radius`` (unit ``m``).
+    """
     if not isinstance(item, dict):
         return annual_structure_from_dict(item)
 
-    flat = {k: v for k, v in item.items() if k != "zoi_properties"}
+    wb_props = {k: v for k, v in item.items() if k != "zoi_properties"}
     zoi = item.get("zoi_properties")
+
+    flat = {}
+    seen_lower = {}
+
+    def _put(key, val, *, overwrite=True):
+        lk = str(key).strip().lower()
+        existing_key = seen_lower.get(lk)
+        if existing_key is not None:
+            if not overwrite and flat.get(existing_key) not in (None, ""):
+                return
+            if existing_key != key:
+                flat.pop(existing_key, None)
+        seen_lower[lk] = key
+        flat[key] = val
+
+    # Apply ZOI properties first so waterbody properties win on shared keys (e.g. UID/MWS_UID),
+    # while ZOI-only fields (zoi_radius, zoi_area, cropping intensity, etc.) are preserved.
     if isinstance(zoi, dict):
-        flat.update(zoi)
+        for k, v in _rename_waterbody_zoi_radius(zoi).items():
+            _put(k, v, overwrite=True)
     elif zoi is not None:
-        flat["zoi_properties"] = zoi
+        _put("zoi_properties", zoi, overwrite=True)
+
+    for k, v in _rename_waterbody_zoi_radius(wb_props).items():
+        _put(k, v, overwrite=True)
+
+    # Canonicalize uid casing to UID when present
+    if "uid" in seen_lower and seen_lower["uid"] != "UID":
+        uid_val = flat.pop(seen_lower["uid"])
+        flat["UID"] = uid_val
+
     return annual_structure_from_dict(flat)
 
 

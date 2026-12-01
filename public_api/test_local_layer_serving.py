@@ -1,5 +1,7 @@
 """Tests for signed local layer serving and get_generated_layer_urls routing."""
 
+import json
+import sqlite3
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,13 +11,27 @@ from urllib.parse import parse_qs, urlparse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from computing.models import LayerType
-from public_api.api import download_local_layer
+from public_api.api import download_local_layer, query_local_layer
 from public_api.local_layer_serving import (
     build_local_layer_download_url,
+    build_local_layer_query_url,
     extract_relative_layer_path,
+    verify_local_layer_query_signature,
     verify_local_layer_signature,
 )
-from public_api.views import fetch_generated_layer_urls
+from public_api.views import (
+    LayerNotPublished,
+    _get_soi_by_name,
+    excel_file_exists,
+    fetch_generated_layer_urls,
+    filter_village_feature_collection,
+    generate_mws_report_url,
+    get_mws_geometries_data,
+    get_mws_geometry,
+    get_mws_json_from_kyl_indicator,
+    get_mws_time_series_data,
+    get_village_geometries_data,
+)
 
 
 def _fake_layer(
@@ -63,6 +79,12 @@ class LocalLayerPathAndSigningTests(SimpleTestCase):
                 "data/layers/bihar/banka/banka/terrain/banka.tif"
             ),
             "bihar/banka/banka/terrain/banka.tif",
+        )
+        self.assertEqual(
+            extract_relative_layer_path(
+                "/home/corestk/developer/repos/core-stack-backend/data/hydrology/hydrology_local/punjab/firozpur/zira/deltaG_fortnight_firozpur_zira.gpkg"
+            ),
+            "hydrology/hydrology_local/punjab/firozpur/zira/deltaG_fortnight_firozpur_zira.gpkg",
         )
         self.assertIsNone(
             extract_relative_layer_path("projects/ee-corestackdev/assets/foo")
@@ -117,6 +139,43 @@ class LocalLayerPathAndSigningTests(SimpleTestCase):
     )
     def test_build_url_returns_none_when_unconfigured(self):
         self.assertIsNone(build_local_layer_download_url(_fake_layer()))
+
+    @override_settings(
+        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://www.cse.iitd.ac.in/act4dws6",
+        LOCAL_LAYER_SIGNING_SECRET="test-secret-key",
+        LOCAL_LAYER_URL_TTL_SECONDS=0,
+    )
+    def test_non_expiring_url_when_ttl_is_zero(self):
+        layer = _fake_layer()
+        url_t1 = build_local_layer_download_url(layer, now=1_700_000_000)
+        url_t2 = build_local_layer_download_url(layer, now=2_500_000_000)
+        self.assertEqual(url_t1, url_t2)
+
+        params = {k: v[0] for k, v in parse_qs(urlparse(url_t1).query).items()}
+        self.assertEqual(params["exp"], "0")
+
+        # Never expires even far in the future
+        ok, err = verify_local_layer_signature(
+            params, "test-secret-key", now=9_999_999_999
+        )
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+
+        # Tampered path is still rejected
+        tampered = {**params, "path": "maharashtra/buldhana/kahamgaon/other.gpkg"}
+        ok, err = verify_local_layer_signature(
+            tampered, "test-secret-key", now=1_700_000_000
+        )
+        self.assertFalse(ok)
+        self.assertIn("invalid", err.lower())
+
+        # Negative exp is rejected
+        neg = {**params, "exp": "-1"}
+        ok, err = verify_local_layer_signature(
+            neg, "test-secret-key", now=1_700_000_000
+        )
+        self.assertFalse(ok)
+        self.assertIn("invalid", err.lower())
 
 
 class DownloadLocalLayerViewTests(SimpleTestCase):
@@ -326,3 +385,449 @@ class FetchGeneratedLayerUrlsRoutingTests(SimpleTestCase):
             by_name["dup_layer"]["layer_url"],
             "https://geoserver.example/wfs/synced",
         )
+
+
+def _create_sample_fortnight_gpkg(path: Path):
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute(
+            "CREATE TABLE gpkg_contents (table_name TEXT, data_type TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE gpkg_geometry_columns (table_name TEXT, column_name TEXT)"
+        )
+        conn.execute(
+            'CREATE TABLE deltaG_fortnight (fid INTEGER PRIMARY KEY, geom BLOB, uid TEXT, "2024-01-01" TEXT, "2024-01-16" TEXT)'
+        )
+        conn.execute(
+            "INSERT INTO gpkg_contents VALUES ('deltaG_fortnight', 'features')"
+        )
+        conn.execute(
+            "INSERT INTO gpkg_geometry_columns VALUES ('deltaG_fortnight', 'geom')"
+        )
+        conn.execute(
+            "INSERT INTO deltaG_fortnight VALUES (1, X'00', '12_1001', ?, ?)",
+            (
+                json.dumps({"ET": 2.5, "RunOff": 1.25, "Precipitation": 10.0}),
+                json.dumps({"ET": 3.0, "RunOff": 0.5, "Precipitation": 4.2}),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO deltaG_fortnight VALUES (2, X'00', '12_1002', ?, ?)",
+            (
+                json.dumps({"ET": 9.9, "RunOff": 8.8, "Precipitation": 7.7}),
+                json.dumps({"ET": 6.6, "RunOff": 5.5, "Precipitation": 4.4}),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class QueryLocalLayerEndpointTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmpdir.name)
+        self.hydro_dir = (
+            self.data_dir
+            / "layers"
+            / "maharashtra"
+            / "buldhana"
+            / "kahamgaon"
+            / "hydrology"
+        )
+        self.hydro_dir.mkdir(parents=True)
+        self.gpkg_path = self.hydro_dir / "deltaG_fortnight_buldhana_kahamgaon.gpkg"
+        _create_sample_fortnight_gpkg(self.gpkg_path)
+
+        self.mws_dir = (
+            self.data_dir
+            / "base_layers"
+            / "tehsil_mws"
+            / "maharashtra"
+            / "buldhana"
+            / "kahamgaon"
+        )
+        self.mws_dir.mkdir(parents=True)
+        (self.mws_dir / "filtered_mws_buldhana_kahamgaon_uid.geojson").write_text(
+            json.dumps(
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {"uid": "12_1001", "extra": "drop"},
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [
+                                    [[76.0, 20.0], [76.1, 20.0], [76.1, 20.1], [76.0, 20.0]]
+                                ],
+                            },
+                        },
+                        {
+                            "type": "Feature",
+                            "properties": {"uid": "12_1002", "extra": "keep"},
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [
+                                    [[76.2, 20.0], [76.3, 20.0], [76.3, 20.1], [76.2, 20.0]]
+                                ],
+                            },
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    @override_settings(
+        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://www.cse.iitd.ac.in/act4dws6",
+        LOCAL_LAYER_SIGNING_SECRET="query-secret",
+    )
+    def test_query_gpkg_by_uid_without_geometry(self):
+        url = build_local_layer_query_url(
+            "maharashtra/buldhana/kahamgaon/hydrology/deltaG_fortnight_buldhana_kahamgaon.gpkg",
+            state="Maharashtra",
+            district="Buldhana",
+            block="Kahamgaon",
+            workspace="mws_layers",
+            uid="12_1001",
+            include_geom=False,
+        )
+        qs = urlparse(url).query
+        ok, err = verify_local_layer_query_signature(
+            {k: v[0] for k, v in parse_qs(qs).items()}, "query-secret"
+        )
+        self.assertTrue(ok, err)
+
+        request = self.factory.get(f"/api/v1/query_local_layer/?{qs}")
+        with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
+            response = query_local_layer(request)
+
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.content)
+        self.assertEqual(body["type"], "FeatureCollection")
+        self.assertEqual(len(body["features"]), 1)
+        feat = body["features"][0]
+        self.assertIsNone(feat["geometry"])
+        self.assertEqual(feat["properties"]["uid"], "12_1001")
+        self.assertNotIn("fid", feat["properties"])
+        self.assertNotIn("geom", feat["properties"])
+        self.assertEqual(json.loads(feat["properties"]["2024-01-01"])["ET"], 2.5)
+
+    @override_settings(
+        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://www.cse.iitd.ac.in/act4dws6",
+        LOCAL_LAYER_SIGNING_SECRET="query-secret",
+    )
+    def test_query_base_layer_mws_geojson_and_reject_disallowed_base_dir(self):
+        url = build_local_layer_query_url(
+            "base_layers/tehsil_mws/maharashtra/buldhana/kahamgaon/filtered_mws_buldhana_kahamgaon_uid.geojson",
+            uid="12_1001",
+            include_geom=True,
+            properties="uid",
+        )
+        request = self.factory.get(f"/api/v1/query_local_layer/?{urlparse(url).query}")
+        with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
+            response = query_local_layer(request)
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.content)
+        self.assertEqual(len(body["features"]), 1)
+        self.assertEqual(body["features"][0]["properties"], {"uid": "12_1001"})
+        self.assertEqual(body["features"][0]["geometry"]["type"], "Polygon")
+
+        # File directly under base_layers/ (outside allowed subdirs) must be rejected
+        secret_geojson = self.data_dir / "base_layers" / "secret.geojson"
+        secret_geojson.write_text('{"type": "FeatureCollection", "features": []}')
+        bad_url = build_local_layer_query_url("base_layers/secret.geojson")
+        bad_req = self.factory.get(
+            f"/api/v1/query_local_layer/?{urlparse(bad_url).query}"
+        )
+        with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
+            bad_resp = query_local_layer(bad_req)
+        self.assertEqual(bad_resp.status_code, 404)
+
+    @override_settings(LOCAL_LAYER_SIGNING_SECRET="query-secret")
+    def test_query_rejects_bad_signature(self):
+        request = self.factory.get(
+            "/api/v1/query_local_layer/?path=a/b.gpkg&exp=0&sig=deadbeef"
+        )
+        response = query_local_layer(request)
+        self.assertEqual(response.status_code, 403)
+
+
+class LocalFallbackAndDataDirTests(SimpleTestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmpdir.name) / "data_root"
+        self.excel_root = Path(self.tmpdir.name) / "legacy_root"
+        self.data_dir.mkdir(parents=True)
+        self.excel_root.mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_stats_excel_prefers_data_dir_and_accepts_json_only(self):
+        stats_dir = self.data_dir / "stats_excel_files" / "BIHAR" / "BANKA"
+        stats_dir.mkdir(parents=True)
+        (stats_dir / "banka_banka.json").write_text(
+            json.dumps({"mws": [{"uid": "12_1001"}]}), encoding="utf-8"
+        )
+        (stats_dir / "banka_banka_KYL_filter_data.json").write_text(
+            json.dumps([{"mws_id": "12_1001", "avg_precipitation": 950.5}]),
+            encoding="utf-8",
+        )
+
+        with patch("public_api.views.DATA_DIR", self.data_dir), patch(
+            "public_api.views.EXCEL_PATH", str(self.excel_root)
+        ):
+            path, exists = excel_file_exists("bihar", "banka", "banka")
+            self.assertTrue(exists)
+            self.assertTrue(path.startswith(str(self.data_dir)))
+
+            kyl = get_mws_json_from_kyl_indicator("bihar", "banka", "banka", "12_1001")
+            self.assertIsInstance(kyl, list)
+            self.assertEqual(len(kyl), 1)
+            self.assertEqual(kyl[0]["avg_precipitation"], 950.5)
+
+            # generate_mws_report_url validates mws_id locally without calling GEE
+            with patch("public_api.views.ee_initialize") as mock_ee:
+                result, err = generate_mws_report_url(
+                    "bihar", "banka", "banka", "12_1001", "https://api.example"
+                )
+                self.assertIsNone(err)
+                self.assertIn("uid=12_1001", result["Mws_report_url"])
+                mock_ee.assert_not_called()
+
+                bad_result, bad_err = generate_mws_report_url(
+                    "bihar", "banka", "banka", "99_9999", "https://api.example"
+                )
+                self.assertIsNone(bad_result)
+                self.assertEqual(bad_err.status_code, 404)
+                mock_ee.assert_not_called()
+
+    @patch("public_api.views.wfs_get_features", side_effect=LayerNotPublished("missing"))
+    @patch("public_api.views.Layer")
+    @patch("public_api.views._get_soi_by_name")
+    def test_get_mws_time_series_falls_back_to_local_gpkg(
+        self, mock_soi, mock_layer_model, _mock_wfs
+    ):
+        mock_soi.side_effect = [
+            SimpleNamespace(state_name="Maharashtra"),
+            SimpleNamespace(district_name="Buldhana"),
+            SimpleNamespace(tehsil_name="Kahamgaon"),
+        ]
+        qs = MagicMock()
+        qs.exclude.return_value = qs
+        qs.exists.return_value = False
+        qs.order_by.return_value = qs
+        qs.first.return_value = None
+        mock_layer_model.objects.filter.return_value = qs
+
+        hydro_dir = (
+            self.data_dir
+            / "layers"
+            / "maharashtra"
+            / "buldhana"
+            / "kahamgaon"
+            / "hydrology"
+        )
+        hydro_dir.mkdir(parents=True)
+        _create_sample_fortnight_gpkg(
+            hydro_dir / "deltaG_fortnight_buldhana_kahamgaon.gpkg"
+        )
+
+        with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
+            result = get_mws_time_series_data(
+                "maharashtra", "buldhana", "kahamgaon", "12_1001"
+            )
+
+        self.assertEqual(result["mws_id"], "12_1001")
+        self.assertEqual(len(result["time_series"]), 2)
+        self.assertEqual(result["time_series"][0]["date"], "2024-01-01")
+        self.assertEqual(result["time_series"][0]["et"], 2.5)
+        self.assertEqual(result["time_series"][0]["runoff"], 1.25)
+        self.assertEqual(result["time_series"][0]["precipitation"], 10.0)
+        self.assertIsNone(result["time_series"][0]["ndvi_crop"])
+
+    @patch("public_api.views.wfs_get_features", side_effect=LayerNotPublished("missing"))
+    def test_mws_and_village_geometries_fall_back_to_local_layers(self, _mock_wfs):
+        mws_dir = (
+            self.data_dir
+            / "base_layers"
+            / "tehsil_mws"
+            / "maharashtra"
+            / "buldhana"
+            / "kahamgaon"
+        )
+        mws_dir.mkdir(parents=True)
+        (mws_dir / "filtered_mws_buldhana_kahamgaon_uid.geojson").write_text(
+            json.dumps(
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {"uid": "12_1001"},
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [
+                                    [[76.0, 20.0], [76.1, 20.0], [76.1, 20.1], [76.0, 20.0]]
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        vil_dir = (
+            self.data_dir
+            / "base_layers"
+            / "admin-boundary"
+            / "output"
+            / "maharashtra"
+            / "buldhana"
+            / "kahamgaon"
+        )
+        vil_dir.mkdir(parents=True)
+        (vil_dir / "buldhana_kahamgaon.geojson").write_text(
+            json.dumps(
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {"vill_ID": "501", "vill_name": "Rampur"},
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [
+                                    [[76.0, 20.0], [76.1, 20.0], [76.1, 20.1], [76.0, 20.0]]
+                                ],
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
+            ok_mws, mws_fc = get_mws_geometries_data(
+                "maharashtra", "buldhana", "kahamgaon"
+            )
+            self.assertTrue(ok_mws)
+            self.assertEqual(len(mws_fc["features"]), 1)
+            self.assertEqual(mws_fc["features"][0]["properties"]["uid"], "12_1001")
+
+            with patch("public_api.views.ee_initialize") as mock_ee:
+                single, err = get_mws_geometry(
+                    "maharashtra", "buldhana", "kahamgaon", mws_id="12_1001"
+                )
+                self.assertIsNone(err)
+                self.assertEqual(single["uid"], "12_1001")
+                self.assertEqual(single["geometry"]["type"], "Polygon")
+                mock_ee.assert_not_called()
+
+            ok_vil, vil_fc = get_village_geometries_data(
+                "maharashtra", "buldhana", "kahamgaon"
+            )
+            self.assertTrue(ok_vil)
+            self.assertEqual(len(vil_fc["features"]), 1)
+            self.assertEqual(vil_fc["features"][0]["properties"]["vill_ID"], "501")
+
+    @patch("public_api.views.wfs_get_features", side_effect=LayerNotPublished("missing"))
+    def test_village_geometries_normalizes_float_vill_id_and_filters(self, _mock_wfs):
+        from public_api.local_layer_serving import query_local_layer_file
+
+        vil_dir = (
+            self.data_dir
+            / "base_layers"
+            / "admin-boundary"
+            / "output"
+            / "uttarakhand"
+            / "almora"
+            / "almora"
+        )
+        vil_dir.mkdir(parents=True)
+        vil_file = vil_dir / "almora_almora.geojson"
+        vil_file.write_text(
+            json.dumps(
+                {
+                    "type": "FeatureCollection",
+                    "features": [
+                        {
+                            "type": "Feature",
+                            "properties": {"vill_ID": 51222.0, "vill_name": "REGARIYA"},
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [
+                                    [[79.6, 29.6], [79.7, 29.6], [79.7, 29.7], [79.6, 29.6]]
+                                ],
+                            },
+                        },
+                        {
+                            "type": "Feature",
+                            "properties": {"vill_ID": 0.0, "vill_name": "FOREST"},
+                            "geometry": {
+                                "type": "Polygon",
+                                "coordinates": [
+                                    [[79.6, 29.6], [79.7, 29.6], [79.7, 29.7], [79.6, 29.6]]
+                                ],
+                            },
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
+            ok_vil, vil_fc = get_village_geometries_data("uttarakhand", "almora", "almora")
+            self.assertTrue(ok_vil)
+            self.assertEqual(vil_fc["features"][0]["properties"]["vill_ID"], "51222")
+
+            filtered = filter_village_feature_collection(vil_fc, "51222")
+            self.assertEqual(len(filtered["features"]), 1)
+            self.assertEqual(filtered["features"][0]["properties"]["vill_name"], "REGARIYA")
+
+            # Also verify raw un-normalized float vill_ID matches directly
+            raw_fc = {"type": "FeatureCollection", "features": [{"properties": {"vill_ID": 51222.0}}]}
+            self.assertEqual(len(filter_village_feature_collection(raw_fc, "51222")["features"]), 1)
+
+            # Direct query_local_layer_file with uid="51222" matches float vill_ID
+            direct_fc = query_local_layer_file(vil_file, uid="51222", include_geom=True)
+            self.assertEqual(len(direct_fc["features"]), 1)
+
+    def test_get_soi_by_name_matches_punctuated_names_via_slug_fallback(self):
+        class FakeDoesNotExist(Exception):
+            pass
+
+        sas_nagar = SimpleNamespace(district_name="Sas Nagar (Sahibzada Ajit Singh Nagar)")
+        firozpur = SimpleNamespace(district_name="Firozpur")
+
+        class FakeQuerySet(list):
+            def first(self):
+                return self[0] if self else None
+
+        class FakeManager:
+            def filter(self, **kwargs):
+                if "district_name__iexact" in kwargs:
+                    return FakeQuerySet([])
+                return FakeQuerySet([firozpur, sas_nagar])
+
+        class FakeDistrictModel:
+            DoesNotExist = FakeDoesNotExist
+            objects = FakeManager()
+
+        matched = _get_soi_by_name(
+            FakeDistrictModel,
+            "district_name",
+            "sas_nagar_sahibzada_ajit_singh_nagar",
+            state=SimpleNamespace(id=1),
+        )
+        self.assertIs(matched, sas_nagar)
