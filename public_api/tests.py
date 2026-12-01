@@ -21,7 +21,7 @@ from utilities.openmeteo_format import (
 
 EXPECTED_FORTNIGHT_UNITS = {
     "time": "iso8601",
-    "time_step": "15_days",
+    "time_step": "14_days",
     "et": "mm",
     "runoff": "mm",
     "precipitation": "mm",

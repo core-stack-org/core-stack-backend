@@ -19,15 +19,23 @@ at the local compute host using ``LOCAL_LAYER_DOWNLOAD_BASE_URL`` and
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
+import re
 import sqlite3
 import time
+import warnings
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 from django.conf import settings
+from urllib3.exceptions import InsecureRequestWarning
+
+logger = logging.getLogger(__name__)
+_ALPHA_EXTENSION_RE = re.compile(r"^\.[a-z][a-z0-9]*$")
+_SIG_REDACT_RE = re.compile(r"(sig=)[^&\s\"'()]+")
 
 ALLOWED_LOCAL_LAYER_EXTENSIONS = frozenset(
     {".tif", ".tiff", ".gpkg", ".geojson", ".fgb", ".zip"}
@@ -95,6 +103,44 @@ class LocalLayerUpstreamError(Exception):
     """Local compute host returned 5xx, invalid JSON, or was unreachable."""
 
 
+def local_layer_tls_verify():
+    """
+    ``requests`` ``verify`` value for calls to the local compute host, from
+    ``LOCAL_LAYER_TLS_VERIFY``: ``true`` (system/certifi CAs), ``false``
+    (no verification), or a path to a CA bundle that includes the host's
+    intermediate certificate.
+    """
+    raw = getattr(settings, "LOCAL_LAYER_TLS_VERIFY", True)
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip()
+    if text.lower() in ("", "1", "true", "yes", "on"):
+        return True
+    if text.lower() in ("0", "false", "no", "off"):
+        return False
+    return text
+
+
+def _describe_request_failure(exc):
+    if isinstance(exc, requests.exceptions.SSLError):
+        return "TLS verification failed for the local layer service."
+    if isinstance(exc, requests.exceptions.Timeout):
+        return "Local layer service timed out."
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return "Could not connect to the local layer service."
+    return "Request to the local layer service failed."
+
+
+def local_layer_url_expires_at(layer_url):
+    """Unix ``exp`` from a signed local-layer URL, or ``None`` when it never expires."""
+    values = parse_qs(urlparse(layer_url).query).get("exp")
+    try:
+        exp = int(values[0]) if values else 0
+    except ValueError:
+        return None
+    return exp if exp > 0 else None
+
+
 def local_layer_serving_configured():
     """Return True when EC2 has both base URL and signing secret configured."""
     base_url = getattr(settings, "LOCAL_LAYER_DOWNLOAD_BASE_URL", "").strip()
@@ -113,7 +159,7 @@ def extract_relative_layer_path(raw_path):
     if not raw_path:
         return None
     raw = str(raw_path).strip().replace("\\", "/")
-    if not raw or raw.startswith("projects/"):
+    if not raw or raw.startswith("projects/") or "://" in raw:
         return None
 
     parts = [p for p in Path(raw).parts if p not in ("", "/")]
@@ -145,7 +191,7 @@ def _normalize_query_rel_path(raw_path):
     if not raw_path:
         return None
     raw = str(raw_path).strip().replace("\\", "/")
-    if not raw or raw.startswith("projects/"):
+    if not raw or raw.startswith("projects/") or "://" in raw:
         return None
 
     parts = [p for p in Path(raw).parts if p not in ("", "/")]
@@ -225,8 +271,16 @@ def build_local_layer_download_url(layer, *, now=None):
     if not rel_path:
         return None
 
-    raw_ttl = getattr(settings, "LOCAL_LAYER_URL_TTL_SECONDS", 21600)
-    ttl = 21600 if raw_ttl is None or raw_ttl == "" else int(raw_ttl)
+    suffix = Path(rel_path).suffix.lower()
+    if (
+        suffix
+        and _ALPHA_EXTENSION_RE.match(suffix)
+        and suffix not in ALLOWED_LOCAL_LAYER_EXTENSIONS
+    ):
+        return None
+
+    raw_ttl = getattr(settings, "LOCAL_LAYER_URL_TTL_SECONDS", 0)
+    ttl = 0 if raw_ttl is None or raw_ttl == "" else int(raw_ttl)
     exp = _compute_exp(ttl, now=now)
 
     dataset = getattr(layer, "dataset", None)
@@ -850,10 +904,19 @@ def fetch_local_layer_features(
     if not url:
         raise LocalLayerNotFound(f"Unable to sign local query URL for '{norm_path}'.")
 
+    verify = local_layer_tls_verify()
     try:
-        response = requests.get(url, timeout=timeout)
+        with warnings.catch_warnings():
+            if verify is False:
+                warnings.simplefilter("ignore", InsecureRequestWarning)
+            response = requests.get(url, timeout=timeout, verify=verify)
     except requests.exceptions.RequestException as exc:
-        raise LocalLayerUpstreamError(str(exc)) from exc
+        logger.warning(
+            "Local layer query failed for %s: %s",
+            norm_path,
+            _SIG_REDACT_RE.sub(r"\1<redacted>", str(exc)),
+        )
+        raise LocalLayerUpstreamError(_describe_request_failure(exc)) from exc
 
     status_code = getattr(response, "status_code", None)
     if isinstance(status_code, int):

@@ -734,7 +734,7 @@ get_mws_data_v2_schema = {
                         },
                         "fortnight_units": {
                             "time": "iso8601",
-                            "time_step": "15_days",
+                            "time_step": "14_days",
                             "et": "mm",
                             "runoff": "mm",
                             "precipitation": "mm",
