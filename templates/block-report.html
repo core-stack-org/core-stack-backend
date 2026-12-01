@@ -1373,7 +1373,7 @@
     <br>
 </div>
 
-            <div id="nrega-section">
+            <!-- <div id="nrega-section">
                 <h3>Poor uptake of MGNREGA works</h3>
                 <p><span id="nrega-villages" class="number-class"></span> villages out of <span id="nrega-villages-1"
                         class="number-class"></span> have had a low (less than 100 NREGA work) number of NREGA works
@@ -1405,7 +1405,7 @@
                 </p>
                 <br>
                 <br>
-            </div>
+            </div> -->
         </section>
 
   <section class="section" id="fishery-section">
@@ -1541,8 +1541,8 @@
        const healthData = {{ health_data_json|default:"{}"|safe }};
         const socioCaste = {{ socio_caste_json| safe}};
         const castePie = {{ caste_pie_json| safe}};
-        const socioNrega = {{ socio_nrega_json| safe}};
-        const nregaPie = {{ nrega_pie_json| safe}};
+        // const socioNrega = {{ socio_nrega_json| safe}};
+        // const nregaPie = {{ nrega_pie_json| safe}};
         const fisheryPotential = {{ fishery_potential_json| safe}};
         const fisheryTimeline = {{ fishery_timeline_json| safe}};
         const HDIncidenceyearRange = highDroughtIncidence.year_range || "";
@@ -1833,7 +1833,7 @@ document.getElementById("health-total-mws").textContent =
         document.getElementById('mining-area').textContent = miningPresence.total_area.toFixed(2);
         document.getElementById('caste-population').textContent = socioCaste.total_population.toLocaleString();
         document.getElementById('caste-villages').textContent = socioCaste.total_villages;
-        document.getElementById('nrega-villages').textContent = socioNrega.total_villages;
+        // document.getElementById('nrega-villages').textContent = socioNrega.total_villages;
         document.getElementById('fishery-area').textContent = fisheryPotential.total_area.toFixed(2);
         document.getElementById('agroforestry-area').textContent = agroforestryTransition.total_area.toFixed(2);
 
@@ -1843,7 +1843,7 @@ document.getElementById("health-total-mws").textContent =
         document.getElementById('yield-area-1').textContent = lowYield.total_all_area.toFixed(2);
         document.getElementById('soil-health-area-1').textContent = soilHealth.total_all_area.toFixed(2);
         document.getElementById('forest-area-1').textContent = forestDegradation.total_all_area.toFixed(2);
-        document.getElementById('nrega-villages-1').textContent = socioNrega.total_all_villages;
+        // document.getElementById('nrega-villages-1').textContent = socioNrega.total_all_villages;
         document.getElementById('fishery-area-1').textContent = fisheryPotential.total_zaid_area.toFixed(2);
         document.getElementById('fishery-area-2').textContent = fisheryPotential.total_swb_area.toFixed(2);
         document.getElementById('agroforestry-area-1').textContent = agroforestryTransition.total_all_area.toFixed(2);
@@ -1863,7 +1863,7 @@ document.getElementById("health-total-mws").textContent =
         document.getElementById("FishryyearRange").innerText = fisheryPotential.year_range;
         document.getElementById("CRPYieldyearRange").innerText = lowYield.year_range;
         document.getElementById("CRPyearRange").innerText = forestDegradation.year_range;
-        document.getElementById("NREGAyearRange").innerText = socioNrega.year_range;
+        // document.getElementById("NREGAyearRange").innerText = socioNrega.year_range;
 
         function getColorForIntensity(intensity) {
 
@@ -2251,7 +2251,7 @@ const ForestDegradMap = new ol.Map({
             ])
         })
 
-        const NREGAMap = new ol.Map({
+        /* const NREGAMap = new ol.Map({
             target: 'nregaMap',
             layers: [
                 new ol.layer.Tile({
@@ -2276,7 +2276,7 @@ const ForestDegradMap = new ol.Map({
                 new ol.interaction.KeyboardPan(),
                 new ol.interaction.KeyboardZoom(),
             ])
-        })
+        }) */
 
         const FisheryMap = new ol.Map({
             target: 'fishingMap',
@@ -2713,7 +2713,7 @@ WaterSecurityMap.addLayer(vectorLayer11);
 
             };
 
-            const nregaVillageStyleFunction = feature => {
+            /* const nregaVillageStyleFunction = feature => {
                 const villageId = feature.get('vill_ID')
 
                 const intensity = socioNrega.village_intensity ? (socioNrega.village_intensity[villageId] || 0.0) : 0.0;
@@ -2736,25 +2736,25 @@ WaterSecurityMap.addLayer(vectorLayer11);
                         color: fillColor,
                     }),
                 });
-            };
+            }; */
 
             const villageLayer = new ol.layer.Vector({
                 source: villageVectorSource,
                 style: villageStyleFunction,
             });
 
-            const nregaVillageLayer = new ol.layer.Vector({
+            /* const nregaVillageLayer = new ol.layer.Vector({
                 source: villageVectorSource,
                 style: nregaVillageStyleFunction,
-            });
+            }); */
 
             CasteMap.addLayer(villageLayer);
-            NREGAMap.addLayer(nregaVillageLayer);
+            // NREGAMap.addLayer(nregaVillageLayer);
 
             const villageExtent = villageVectorSource.getExtent();
             const villageCenter = [(villageExtent[0] + villageExtent[2]) / 2, (villageExtent[1] + villageExtent[3]) / 2];
             CasteMap.getView().setCenter(villageCenter);
-            NREGAMap.getView().setCenter(villageCenter);
+            // NREGAMap.getView().setCenter(villageCenter);
 
         }).catch(error => console.error('Error fetching Village Json for Map:', error));
 
@@ -3298,7 +3298,7 @@ WaterSecurityMap.addLayer(vectorLayer11);
             }
         });
 
-        const nregaPieChart = new Chart(document.getElementById('nregaPieChart'), {
+        /* const nregaPieChart = new Chart(document.getElementById('nregaPieChart'), {
             type: 'pie',
             data: {
                 labels: nregaPie.labels,
@@ -3363,7 +3363,7 @@ WaterSecurityMap.addLayer(vectorLayer11);
                     duration: 1000
                 }
             }
-        });
+        }); */
 
         const fisheryYears = Object.keys(fisheryTimeline.kharif).sort();
         const fisheryKharifValues = fisheryYears.map(year => fisheryTimeline.kharif[year]);
@@ -3582,12 +3582,12 @@ if (!hasHealthData) {
         if (!hasSectionData(socioCaste)) {
             hideSection('caste-section');
         }
-        if (!hasSectionData(socioNrega)) {
-            hideSection('nrega-section');
-        }
+        // if (!hasSectionData(socioNrega)) {
+        //     hideSection('nrega-section');
+        // }
 
         // Check if entire Socio-economic section should be hidden
-        if (!hasSectionData(socioCaste) && !hasSectionData(socioNrega)) {
+        if (!hasSectionData(socioCaste)) {
             hideSection('socioeconomic-section');
         }
 
@@ -3621,7 +3621,7 @@ if (!hasHealthData) {
                 mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
                 AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap,    FodderRiskMap,
  ForestDegradMap, MiningMap, CasteMap,WaterSecurityMap,
-                NREGAMap, FisheryMap, AgroforestryMap, AquiferMap,
+                /* NREGAMap, */ FisheryMap, AgroforestryMap, AquiferMap,
                 SogeMap, wellDepthMap
             ];
 
@@ -3652,7 +3652,7 @@ if (!hasHealthData) {
             const allMaps = [
                 mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
                 AgriYieldMap, ForestDegradMap, MiningMap, CasteMap,WaterSecurityMap,
-                NREGAMap, FisheryMap, AgroforestryMap, AquiferMap,
+                /* NREGAMap, */ FisheryMap, AgroforestryMap, AquiferMap,
                 SogeMap, wellDepthMap,WaterScarcityMap,    FodderRiskMap,
 
             ];

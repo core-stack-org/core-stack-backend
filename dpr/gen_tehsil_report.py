@@ -851,7 +851,7 @@ def get_tehsil_data(state, district, block):
         return "", ""
 
 
-def get_pattern_intensity(state, district, block):
+def get_pattern_intensity(state, district, block, kyl_mws_data=None):
     try:
         file_path = (
             DATA_DIR_TEMP
@@ -1486,7 +1486,11 @@ def get_pattern_intensity(state, district, block):
                                         mws_active_patterns[uid].append(pattern_name)
         # New-format patterns (Production_system): the trigger decides if a pattern is
         # active for an MWS; MWS with a false trigger are not counted
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
         for pattern in production_patterns:
             pattern_name = pattern.get("Name")
             for uid, row in kyl_rows.items():
@@ -1683,7 +1687,7 @@ def get_pattern_intensity(state, district, block):
 #         }
 
 
-def get_agri_water_stress_data(state, district, block):
+def get_agri_water_stress_data(state, district, block, kyl_mws_data=None):
     try:
         pattern = next(
             (
@@ -1696,7 +1700,11 @@ def get_agri_water_stress_data(state, district, block):
         if pattern is None:
             raise ValueError("groundwater_stress not found in block_patterns.json")
 
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
         years = set()
         for kyl_row in kyl_rows.values():
             years.update((kyl_row.get("seasonal_water_yearly") or {}).keys())
@@ -1962,7 +1970,7 @@ def get_agri_water_stress_data(state, district, block):
 #         }, {}
 
 
-def get_agri_water_drought_data(state, district, block):
+def get_agri_water_drought_data(state, district, block, kyl_mws_data=None):
     try:
         pattern = next(
             (
@@ -1975,7 +1983,11 @@ def get_agri_water_drought_data(state, district, block):
         if pattern is None:
             raise ValueError("high_drought_risk not found in block_patterns.json")
 
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
         )
@@ -2307,7 +2319,7 @@ def get_agri_water_drought_data(state, district, block):
 
 
 
-def get_agri_water_irrigation_data(state, district, block):
+def get_agri_water_irrigation_data(state, district, block, kyl_mws_data=None):
     try:
         pattern = next(
             (
@@ -2323,7 +2335,11 @@ def get_agri_water_irrigation_data(state, district, block):
                 "high_irrigation_difficulties not found in block_patterns.json"
             )
 
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -2479,7 +2495,7 @@ def get_agri_water_irrigation_data(state, district, block):
             "zaid": {},
         }
 
-def get_tehsil_soil_health_data(state, district, block):
+def get_tehsil_soil_health_data(state, district, block, kyl_mws_data=None):
     try:
         pattern = next(
             (
@@ -2493,7 +2509,11 @@ def get_tehsil_soil_health_data(state, district, block):
         if pattern is None:
             raise ValueError("soil_health not found in block_patterns.json")
 
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -2750,7 +2770,7 @@ def get_tehsil_soil_health_data(state, district, block):
 #         }, {"nodes": [], "links": []}
 
 
-def get_agri_low_yield_data(state, district, block):
+def get_agri_low_yield_data(state, district, block, kyl_mws_data=None):
     try:
         # Load decreasing productivity pattern from JSON
         pattern = next(
@@ -2768,7 +2788,11 @@ def get_agri_low_yield_data(state, district, block):
             )
 
         # Load per-MWS KYL variables
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -2916,7 +2940,7 @@ def get_agri_low_yield_data(state, district, block):
         }
 
 
-def get_tehsil_siltation_data(state, district, block):
+def get_tehsil_siltation_data(state, district, block, kyl_mws_data=None):
     try:
         # Load siltation pattern from JSON
         pattern = next(
@@ -2932,7 +2956,11 @@ def get_tehsil_siltation_data(state, district, block):
             raise ValueError("siltation not found in block_patterns.json")
 
         # Load per-MWS KYL variables
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -2998,7 +3026,7 @@ def get_tehsil_siltation_data(state, district, block):
         }
 
 
-def get_tehsil_water_scarcity_data(state, district, block):
+def get_tehsil_water_scarcity_data(state, district, block, kyl_mws_data=None):
     try:
         # Load water scarcity pattern from JSON
         pattern = next(
@@ -3014,7 +3042,11 @@ def get_tehsil_water_scarcity_data(state, district, block):
             raise ValueError("water_scarcity not found in block_patterns.json")
 
         # Load per-MWS KYL variables
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -3080,7 +3112,7 @@ def get_tehsil_water_scarcity_data(state, district, block):
         }
 
 
-def get_tehsil_fodder_risk_data(state, district, block):
+def get_tehsil_fodder_risk_data(state, district, block, kyl_mws_data=None):
     try:
         block_patterns = load_block_patterns()
 
@@ -3107,7 +3139,11 @@ def get_tehsil_fodder_risk_data(state, district, block):
         if pattern is None:
             raise ValueError("fodder_risk pattern not found in Livelihood")
 
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -3329,11 +3365,21 @@ def get_tehsil_fodder_risk_data(state, district, block):
 
 
 
-def get_forest_degrad_data(state, district, block):
+def get_forest_degrad_data(
+    state, district, block, kyl_mws_data=None, kyl_village_data=None
+):
     try:
         # Load JSON data
-        mws_data = load_kyl_filter_data(state, district, block)
-        village_data = load_kyl_village_data(state, district, block)
+        mws_data = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
+        village_data = (
+            kyl_village_data
+            if kyl_village_data is not None
+            else load_kyl_village_data(state, district, block)
+        )
 
         if not mws_data:
             raise ValueError("MWS JSON data not found")
@@ -3759,11 +3805,21 @@ def get_mining_presence_data(state, district, block):
 #         }, {"labels": [], "values": []}
 
 
-def get_socio_economic_caste_data(state, district, block):
+def get_socio_economic_caste_data(
+    state, district, block, kyl_mws_data=None, kyl_village_data=None
+):
     try:
         # Load data from KYL JSON instead of Excel
-        mws_data = load_kyl_filter_data(state, district, block)
-        village_data = load_kyl_village_data(state, district, block)
+        mws_data = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
+        village_data = (
+            kyl_village_data
+            if kyl_village_data is not None
+            else load_kyl_village_data(state, district, block)
+        )
 
         # --------------------------------------------------
         # 1. Existing village-level caste pattern
@@ -3986,7 +4042,9 @@ def get_socio_economic_caste_data(state, district, block):
             "description": "",
         }, {"labels": [], "values": []}
 
-def get_water_security_safety_domestic_use_data(state, district, block):
+def get_water_security_safety_domestic_use_data(
+    state, district, block, kyl_mws_data=None
+):
     block_patterns = load_block_patterns()
 
     health_patterns = (
@@ -4008,7 +4066,11 @@ def get_water_security_safety_domestic_use_data(state, district, block):
         logger.warning("Health pattern not found")
         return {}
 
-    mws_data = load_kyl_filter_data(state, district, block)
+    mws_data = (
+        kyl_mws_data
+        if kyl_mws_data is not None
+        else load_kyl_filter_data(state, district, block)
+    )
 
     mws_pattern = {}
     mws_intensity = {}
@@ -4508,7 +4570,7 @@ def get_socio_economic_nrega_data(state, district, block):
 
 
 
-def get_fishery_water_potential_data(state, district, block):
+def get_fishery_water_potential_data(state, district, block, kyl_mws_data=None):
     try:
         block_patterns = load_block_patterns()
 
@@ -4539,7 +4601,11 @@ def get_fishery_water_potential_data(state, district, block):
             )
 
         # Load MWS-level KYL data
-        kyl_rows = load_kyl_filter_data(state, district, block)
+        kyl_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         max_intensity = (
             len(pattern.get("Intensity", {}).get("Intensity_Values", [])) or 1
@@ -4935,7 +5001,7 @@ def get_fishery_water_potential_data(state, district, block):
 #         }
 
 
-def get_agroforestry_transition_data(state, district, block):
+def get_agroforestry_transition_data(state, district, block, kyl_mws_data=None):
     try:
         # Find Agroforestry pattern from block_patterns.json
         block_patterns = load_block_patterns()
@@ -4969,7 +5035,11 @@ def get_agroforestry_transition_data(state, district, block):
             )
 
         # Load MWS-level data (no Excel reads)
-        mws_rows = load_kyl_filter_data(state, district, block)
+        mws_rows = (
+            kyl_mws_data
+            if kyl_mws_data is not None
+            else load_kyl_filter_data(state, district, block)
+        )
 
         if not mws_rows:
             raise ValueError(
