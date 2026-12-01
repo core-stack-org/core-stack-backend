@@ -151,6 +151,7 @@ def ndvi_timeseries(
         cls_description = f"{description}_{cls}"
         if is_gee_asset_exists(cls_asset_id):
             make_asset_public(cls_asset_id)
+
             layer_id = save_layer_info_to_db(
                 state,
                 district,
@@ -162,6 +163,8 @@ def ndvi_timeseries(
                     "start_date": str(start_date.date()),
                     "end_date": last_date,
                 },
+                algorithm="LULC_v4",
+                algorithm_version="1.1",
             )
 
             fc = ee.FeatureCollection(cls_asset_id)
