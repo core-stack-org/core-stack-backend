@@ -36,7 +36,11 @@ from django.db.models import Q
 from shapely.geometry import Point
 from computing.config_loader import DATA_DIR
 from .local_layer_serving import (
+    LocalLayerNotFound,
+    LocalLayerUpstreamError,
     build_local_layer_download_url,
+    extract_relative_layer_path,
+    fetch_local_layer_features,
     local_layer_serving_configured,
 )
 
@@ -65,13 +69,49 @@ def is_valid_mws_id(value):
     return all(c.isdigit() or c == "_" for c in value)
 
 
+def _stats_excel_base_candidates():
+    """
+    Prefer ``{DATA_DIR}/stats_excel_files`` (matches Docker's
+    ``CORESTACK_HOST_DATA_DIR`` mount) and fall back to legacy
+    ``{EXCEL_PATH}/data/stats_excel_files``.
+    """
+    candidates = [
+        os.path.join(str(DATA_DIR), "stats_excel_files"),
+        os.path.join(EXCEL_PATH, "data/stats_excel_files"),
+    ]
+    deduped = []
+    for candidate in candidates:
+        norm = os.path.normpath(candidate)
+        if norm not in deduped:
+            deduped.append(norm)
+    return deduped
+
+
+def _resolve_stats_excel_file(state, district, tehsil, filename):
+    state_folder = state.replace(" ", "_").upper()
+    district_folder = district.replace(" ", "_").upper()
+    first_path = None
+    for base_path in _stats_excel_base_candidates():
+        candidate = os.path.join(base_path, state_folder, district_folder, filename)
+        if first_path is None:
+            first_path = candidate
+        if os.path.exists(candidate):
+            return candidate, True
+    return first_path, False
+
+
 def excel_file_exists(state, district, tehsil):
-    base_path = os.path.join(EXCEL_PATH, "data/stats_excel_files")
-    state_path = os.path.join(base_path, state.upper())
-    district_path = os.path.join(state_path, district.upper())
     filename = f"{district}_{tehsil}.xlsx"
-    file_path = os.path.join(district_path, filename)
-    return file_path, os.path.exists(file_path)
+    file_path, exists = _resolve_stats_excel_file(state, district, tehsil, filename)
+    if exists:
+        return file_path, True
+    # Also accept a pre-synced tehsil JSON cache when the .xlsx is absent
+    json_path, json_exists = _resolve_stats_excel_file(
+        state, district, tehsil, f"{district}_{tehsil}.json"
+    )
+    if json_exists:
+        return json_path[:-5] + ".xlsx", True
+    return file_path, False
 
 
 def raster_tiff_download_url(workspace, layer_name):
@@ -96,6 +136,17 @@ def _get_soi_by_name(model, field_name, name, **filters):
         match = model.objects.filter(**{f"{field_name}__iexact": candidate}, **filters).first()
         if match is not None:
             return match
+
+    # Fallback for SOI names with punctuation/parentheses (e.g.
+    # "Sas Nagar (Sahibzada Ajit Singh Nagar)") whose normalized GEE slug
+    # ("sas_nagar_sahibzada_ajit_singh_nagar") does not match iexact.
+    target_slug = valid_gee_text(str(name or "").strip().lower())
+    if target_slug:
+        for obj in model.objects.filter(**filters):
+            raw_val = getattr(obj, field_name, None)
+            if raw_val and valid_gee_text(str(raw_val).strip().lower()) == target_slug:
+                return obj
+
     raise model.DoesNotExist(
         f"{model.__name__} matching query does not exist for {field_name}={name!r}."
     )
@@ -548,6 +599,7 @@ def get_mws_time_series_data(state, district, tehsil, mws_id):
             }
 
         # Check if water layer exists
+        state_slug = valid_gee_text(state.lower())
         district = valid_gee_text(district.lower())
         tehsil = valid_gee_text(tehsil.lower())
         layer_name = f"deltaG_fortnight_{district}_{tehsil}"
@@ -566,14 +618,58 @@ def get_mws_time_series_data(state, district, tehsil, mws_id):
             .exists()
         )
 
-        # Fetch hydrology data
-        water_data = fetch_geoserver_data(
-            "mws_layers", f"mws_layers:{layer_name}", mws_id
-        )
+        # Fetch hydrology data (GeoServer WFS first, then signed local layer query fallback)
+        used_local_fallback = False
+        try:
+            water_data = fetch_geoserver_data(
+                "mws_layers", f"mws_layers:{layer_name}", mws_id
+            )
+        except LayerNotPublished:
+            local_layer = (
+                Layer.objects.filter(
+                    state=state_obj,
+                    district=district_obj,
+                    block=tehsil_obj,
+                    layer_name=layer_name,
+                )
+                .order_by("-id")
+                .first()
+            )
+            rel_path = (
+                extract_relative_layer_path(
+                    getattr(local_layer, "gee_asset_path", None)
+                )
+                if local_layer is not None
+                else None
+            ) or f"{state_slug}/{district}/{tehsil}/hydrology/{layer_name}.gpkg"
 
-        # Fetch NDVI data only if water layer exists
+            try:
+                local_fc = fetch_local_layer_features(
+                    rel_path,
+                    state=state_obj.state_name,
+                    district=district_obj.district_name,
+                    block=tehsil_obj.tehsil_name,
+                    workspace="mws_layers",
+                    layer_type="vector",
+                    uid=mws_id,
+                    include_geom=False,
+                    timeout=15,
+                )
+            except LocalLayerNotFound as exc:
+                raise LayerNotPublished(str(exc)) from exc
+            except LocalLayerUpstreamError as exc:
+                raise UpstreamUnavailable(str(exc)) from exc
+
+            local_features = local_fc.get("features") or []
+            water_data = (
+                local_features[0].get("properties") or {} if local_features else {}
+            )
+            used_local_fallback = True
+
+        # Fetch NDVI data only if water layer exists on GeoServer
         ndvi_layers = {}
-        if water_layer_exists:
+        fetch_ndvi = water_layer_exists and not used_local_fallback
+        if fetch_ndvi:
             for veg_type in ["crop", "shrub", "tree"]:
                 try:
                     ndvi_layers[veg_type] = fetch_geoserver_data(
@@ -590,7 +686,7 @@ def get_mws_time_series_data(state, district, tehsil, mws_id):
             if "-" in key and key.count("-") == 2:
                 all_dates.add(key)
 
-        if water_layer_exists:
+        if fetch_ndvi:
             for layer_data in ndvi_layers.values():
                 for key in layer_data:
                     if "-" in key and key.count("-") == 2:
@@ -637,7 +733,7 @@ def get_mws_time_series_data(state, district, tehsil, mws_id):
             }
 
             # Add NDVI data if available (None when missing/unparseable, never '')
-            if water_layer_exists:
+            if fetch_ndvi:
                 entry["ndvi_crop"] = _parse_optional_number(
                     ndvi_layers.get("crop", {}).get(date)
                 )
@@ -686,18 +782,11 @@ def get_mws_time_series_data(state, district, tehsil, mws_id):
 
 
 def get_mws_json_from_kyl_indicator(state, district, tehsil, mws_id):
-    state_folder = state.replace(" ", "_").upper()
-    district_folder = district.replace(" ", "_").upper()
-    file_xl_path = os.path.join(
-        EXCEL_PATH,
-        "data/stats_excel_files",
-        state_folder,
-        district_folder,
-        f"{district}_{tehsil}",
+    json_file, exists = _resolve_stats_excel_file(
+        state, district, tehsil, f"{district}_{tehsil}_KYL_filter_data.json"
     )
-    json_file = file_xl_path + "_KYL_filter_data.json"
 
-    if not os.path.exists(json_file):
+    if not exists:
         return {
             "error": "KYL indicator data not generated for this tehsil.",
             "code": "DATA_NOT_GENERATED",
@@ -807,28 +896,31 @@ def get_tehsil_json(state, district, tehsil, regenerate=False):
     return json_data
 
 
+def _extract_mws_uids_from_tehsil_json(json_data):
+    """Extract set of MWS UID strings present in a tehsil stats JSON dict."""
+    if not isinstance(json_data, dict):
+        return set()
+    lower_map = {str(k).strip().lower(): v for k, v in json_data.items()}
+    for sheet in ("mws", "hydrological_annual", "terrain", "dem", "aquifer_vector"):
+        rows = lower_map.get(sheet)
+        if not isinstance(rows, list) or not rows:
+            continue
+        uids = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            uid = row.get("uid") or row.get("UID") or row.get("mws_id")
+            if uid is not None:
+                uid_str = str(uid).strip()
+                if uid_str:
+                    uids.add(uid_str)
+        if uids:
+            return uids
+    return set()
+
+
 def generate_mws_report_url(state, district, tehsil, mws_id, base_url):
-    ee_initialize(GEE_HELPER_ACCOUNT_ID)
-    asset_path = get_gee_asset_path(state, district, tehsil)
-    mws_asset_id = asset_path + f"filtered_mws_{district}_{tehsil}_uid"
-
-    if not is_gee_asset_exists(mws_asset_id):
-        return None, Response(
-            {"error": "Mws Layer not found for the given location."},
-            status=status.HTTP_404_NOT_FOUND,
-        )
-
-    # Filter feature collection by MWS ID
-    mws_fc = ee.FeatureCollection(mws_asset_id)
-    matching_feature = mws_fc.filter(ee.Filter.eq("uid", mws_id)).first()
-
-    if matching_feature is None or matching_feature.getInfo() is None:
-        return None, Response(
-            {"error": "Data not found for the given mws_id"},
-            status=status.HTTP_404_NOT_FOUND,
-        )
-
-    # Check if Excel file exists
+    # Check if Excel/JSON stats file exists first
     _, exists = excel_file_exists(state, district, tehsil)
     if not exists:
         return None, Response(
@@ -839,19 +931,109 @@ def generate_mws_report_url(state, district, tehsil, mws_id, base_url):
             status=status.HTTP_404_NOT_FOUND,
         )
 
+    # Validate mws_id locally against the tehsil stats JSON when available
+    # (works for all pan-India blocks without requiring a GEE asset).
+    validated_locally = False
+    try:
+        tehsil_data = get_tehsil_json(state, district, tehsil, regenerate=False)
+        known_uids = _extract_mws_uids_from_tehsil_json(tehsil_data)
+        if known_uids:
+            if str(mws_id).strip() not in known_uids:
+                return None, Response(
+                    {"error": "Data not found for the given mws_id"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            validated_locally = True
+    except Exception:
+        validated_locally = False
+
+    if not validated_locally:
+        ee_initialize(GEE_HELPER_ACCOUNT_ID)
+        asset_path = get_gee_asset_path(state, district, tehsil)
+        mws_asset_id = asset_path + f"filtered_mws_{district}_{tehsil}_uid"
+
+        if not is_gee_asset_exists(mws_asset_id):
+            return None, Response(
+                {"error": "Mws Layer not found for the given location."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Filter feature collection by MWS ID
+        mws_fc = ee.FeatureCollection(mws_asset_id)
+        matching_feature = mws_fc.filter(ee.Filter.eq("uid", mws_id)).first()
+
+        if matching_feature is None or matching_feature.getInfo() is None:
+            return None, Response(
+                {"error": "Data not found for the given mws_id"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
     # Generate report URL
     report_url = f"{base_url}/api/v1/generate_mws_report/?state={state}&district={district}&block={tehsil}&uid={mws_id}"
 
     return {"Mws_report_url": report_url}, None
 
 
+def _fetch_local_mws_geometries(state, district, tehsil, *, mws_id=None, properties=""):
+    rel_path = (
+        f"base_layers/tehsil_mws/{state}/{district}/{tehsil}/"
+        f"filtered_mws_{district}_{tehsil}_uid.geojson"
+    )
+    return fetch_local_layer_features(
+        rel_path,
+        state=state,
+        district=district,
+        block=tehsil,
+        workspace="mws",
+        layer_type="vector",
+        uid=mws_id or "",
+        include_geom=True,
+        properties=properties,
+        timeout=30,
+    )
+
+
 def get_mws_geometry(state, district, tehsil, mws_id=None):
     """
     Fetch GeoJSON geometry from the generated MWS layer.
 
-    When ``mws_id`` is set, return that one feature. When it is omitted, return
+    Tries local layer serving (in-process or signed ``query_local_layer``) when
+    GEE does not have the layer or GEE initialization is unavailable. When
+    ``mws_id`` is set, return that one feature. When it is omitted, return
     every MWS in the tehsil as a GeoJSON FeatureCollection.
     """
+    try:
+        local_fc = _fetch_local_mws_geometries(
+            state, district, tehsil, mws_id=mws_id
+        )
+        local_features = local_fc.get("features") or []
+        if mws_id:
+            if not local_features:
+                return None, Response(
+                    {"error": "Data not found for the given mws_id"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            return (
+                {
+                    "uid": mws_id,
+                    "state": state,
+                    "district": district,
+                    "tehsil": tehsil,
+                    "geometry": json_safe_geojson(local_features[0].get("geometry")),
+                },
+                None,
+            )
+        if local_features:
+            return (
+                {
+                    "type": "FeatureCollection",
+                    "features": json_safe_geojson(local_features),
+                },
+                None,
+            )
+    except (LocalLayerNotFound, LocalLayerUpstreamError):
+        pass
+
     ee_initialize(GEE_HELPER_ACCOUNT_ID)
     asset_path = get_gee_asset_path(state, district, tehsil)
     mws_asset_id = asset_path + f"filtered_mws_{district}_{tehsil}_uid"
@@ -954,20 +1136,63 @@ def village_rows_to_feature_collection(rows):
     return {"type": "FeatureCollection", "features": features}
 
 
+def _normalize_id_str(value):
+    """Normalize integer-valued numeric IDs (e.g. 51222.0 -> '51222') to clean strings."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        return str(int(value)) if value.is_integer() else str(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith(".0"):
+        head = text[:-2]
+        if head.lstrip("+-").isdigit():
+            return head
+    return text
+
+
 def _village_feature_id(feature):
     props = feature.get("properties") if isinstance(feature, dict) else None
     if not isinstance(props, dict):
         return None
     for key in ("vill_ID", "vill_id", "village_id", "id"):
         if props.get(key) is not None:
-            return str(props.get(key))
+            normalized = _normalize_id_str(props.get(key))
+            if normalized is not None:
+                return normalized
     return None
+
+
+def _normalize_village_feature_ids(geojson):
+    """Normalize float vill_ID properties (from local admin-boundary GeoJSON) to strings."""
+    if not isinstance(geojson, dict):
+        return geojson
+    features = geojson.get("features")
+    if not isinstance(features, list):
+        return geojson
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        props = feature.get("properties")
+        if not isinstance(props, dict):
+            continue
+        for key in ("vill_ID", "vill_id", "village_id"):
+            if key in props and props[key] is not None:
+                normalized = _normalize_id_str(props[key])
+                if normalized is not None:
+                    props[key] = normalized
+    return geojson
 
 
 def filter_village_feature_collection(geojson, village_id):
     if village_id is None or not isinstance(geojson, dict):
         return geojson
-    wanted = str(village_id)
+    wanted = _normalize_id_str(village_id)
     features = [
         feature
         for feature in (geojson.get("features") or [])
@@ -1065,7 +1290,17 @@ def get_mws_geometries_data(state, district, tehsil):
         return True, geojson_data
 
     except LayerNotPublished:
-        return False, "MWS layer is not published for this tehsil."
+        try:
+            local_fc = _fetch_local_mws_geometries(
+                state, district, tehsil, properties="uid"
+            )
+            if local_fc.get("features"):
+                return True, json_safe_geojson(local_fc)
+            return False, "No features found in layer"
+        except LocalLayerNotFound:
+            return False, "MWS layer is not published for this tehsil."
+        except LocalLayerUpstreamError as e:
+            return False, f"Local layer service unavailable: {str(e)}"
     except UpstreamUnavailable as e:
         return False, f"GeoServer unavailable: {str(e)}"
     except Exception as e:
@@ -1127,7 +1362,29 @@ def get_village_geometries_data(state, district, tehsil):
         return True, json_safe_geojson(geojson_data)
 
     except LayerNotPublished:
-        return False, "Village boundary layer is not published for this tehsil."
+        rel_path = (
+            f"base_layers/admin-boundary/output/{state}/{district}/{tehsil}/"
+            f"{district}_{tehsil}.geojson"
+        )
+        try:
+            local_fc = fetch_local_layer_features(
+                rel_path,
+                state=state,
+                district=district,
+                block=tehsil,
+                workspace="panchayat_boundaries",
+                layer_type="vector",
+                include_geom=True,
+                properties="vill_ID,vill_name",
+                timeout=30,
+            )
+            if local_fc.get("features"):
+                return True, _normalize_village_feature_ids(json_safe_geojson(local_fc))
+            return False, "No features found in layer"
+        except LocalLayerNotFound:
+            return False, "Village boundary layer is not published for this tehsil."
+        except LocalLayerUpstreamError as e:
+            return False, f"Local layer service unavailable: {str(e)}"
     except UpstreamUnavailable as e:
         return False, f"GeoServer unavailable: {str(e)}"
     except Exception as e:

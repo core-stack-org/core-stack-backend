@@ -880,17 +880,159 @@ def _is_geoserver_missing_layer_response(status_code, body_text):
     return any(marker in lower_body for marker in missing_markers)
 
 
+def resolve_waterbody_merged_path(state_norm, district_l, block_l):
+    """
+    Resolve the cached ``{district}_{block}_merged_data.json`` path.
+
+    Prefers ``{DATA_DIR}/stats_excel_files`` (matching Docker's
+    ``CORESTACK_HOST_DATA_DIR`` mount) and falls back to ``MEDIA_ROOT``.
+    When ``settings.MEDIA_ROOT`` has been explicitly overridden away from the
+    default (e.g. in tests), that override takes priority.
+    """
+    from computing.config_loader import DATA_DIR
+
+    configured_media = getattr(settings, "MEDIA_ROOT", None) or MEDIA_ROOT
+    fname = f"{district_l}_{block_l}_merged_data.json"
+    rel_parts = ("stats_excel_files", state_norm, district_l.upper(), fname)
+
+    media_path = os.path.normpath(os.path.join(str(configured_media), *rel_parts))
+    data_path = os.path.normpath(os.path.join(str(DATA_DIR), *rel_parts))
+
+    if os.path.normpath(str(configured_media)) != os.path.normpath(str(MEDIA_ROOT)):
+        candidates = [media_path, data_path]
+    else:
+        candidates = [data_path, media_path]
+
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return candidates[0]
+
+
+def _extract_feature_uid(props):
+    """Extract and normalize a waterbody UID from feature properties."""
+    if not isinstance(props, dict):
+        return None
+    raw_uid = None
+    for candidate in ("UID", "uid", "Uid", "ID", "id", "Id"):
+        if candidate in props and props[candidate] not in (None, ""):
+            raw_uid = props[candidate]
+            break
+    if raw_uid is None:
+        for k, v in props.items():
+            lk = str(k).strip().lower()
+            if (lk.endswith("uid") or lk == "wb_id") and v not in (None, ""):
+                raw_uid = v
+                break
+    if raw_uid is None:
+        return None
+
+    mws_uid = props.get("MWS_UID") or props.get("mws_uid")
+    formatted_uid, _ = format_waterbody_uid_value(mws_uid, raw_uid)
+    return formatted_uid or id_text(raw_uid)
+
+
+def _fetch_wfs_geojson(wfs_url, timeout=60):
+    """Fetch a GeoServer WFS GeoJSON FeatureCollection and classify errors."""
+    try:
+        resp = requests.get(wfs_url, timeout=timeout)
+    except requests.exceptions.RequestException as exc:
+        return "upstream_error", str(exc)
+
+    status_code = getattr(resp, "status_code", None)
+    body_text = getattr(resp, "text", "") or ""
+    if status_code is not None and status_code >= 500:
+        return "upstream_error", f"GeoServer HTTP {status_code}"
+    if status_code is not None and status_code >= 400:
+        if _is_geoserver_missing_layer_response(status_code, body_text):
+            return "not_found", None
+        return "upstream_error", f"GeoServer HTTP {status_code}"
+
+    try:
+        data = resp.json()
+    except Exception as exc:
+        if _is_geoserver_missing_layer_response(status_code, body_text):
+            return "not_found", None
+        return "upstream_error", f"Invalid GeoServer response: {exc}"
+
+    if not isinstance(data, dict):
+        return "upstream_error", "Unexpected non-object GeoServer JSON response."
+
+    return "ok", data
+
+
+def _fetch_waterbody_layer_geojson(
+    *,
+    state_slug,
+    district_l,
+    block_l,
+    layer_name,
+    local_rel_path,
+    max_features=50000,
+    uid="",
+    include_geom=False,
+):
+    """
+    Fetch a waterbody/ZOI layer from GeoServer WFS, falling back to local
+    layer serving (in-process or signed ``/api/v1/query_local_layer/``) when
+    the layer is not published on GeoServer.
+    """
+    from public_api.local_layer_serving import (
+        LocalLayerNotFound,
+        LocalLayerUpstreamError,
+        fetch_local_layer_features,
+    )
+
+    geoserver_base = (
+        getattr(settings, "GEOSERVER_URL", "") or GEOSERVER_URL or ""
+    ).rstrip("/")
+
+    wfs_status = "not_found"
+    wfs_result = None
+    if geoserver_base:
+        wfs_url = (
+            f"{geoserver_base}/swb/ows"
+            f"?service=WFS&version=1.0.0&request=GetFeature"
+            f"&typeName=swb:{layer_name}"
+            f"&maxFeatures={max_features}&outputFormat=application/json"
+        )
+        wfs_status, wfs_result = _fetch_wfs_geojson(wfs_url, timeout=60)
+        if wfs_status == "ok":
+            return "ok", wfs_result
+
+    if wfs_status == "not_found":
+        try:
+            local_fc = fetch_local_layer_features(
+                local_rel_path,
+                state=state_slug,
+                district=district_l,
+                block=block_l,
+                workspace="swb",
+                layer_type="vector",
+                uid=uid or "",
+                include_geom=include_geom,
+                timeout=60,
+            )
+            return "ok", local_fc
+        except LocalLayerNotFound:
+            return "not_found", None
+        except LocalLayerUpstreamError as exc:
+            return "upstream_error", str(exc)
+
+    return wfs_status, wfs_result
+
+
 def get_merged_waterbodies_with_zoi(
     state=None, district=None, block=None, max_features=50000, regenerate=False
 ):
     """
-    Fetch standard and ZOI waterbodies layers, merge by UID and save single JSON.
+    Fetch standard and ZOI waterbodies layers, merge by normalized UID, and
+    save a single cached JSON.
 
-    - standard layer: workspace `swb`, layer `surface_waterbodies_{district}_{block}`
-    - zoi layer:       workspace `swb`, layer `waterbodies_zoi_{district}_{block}`
-
-    Output file:
-      {MEDIA_ROOT}/stats_excel_files/{STATE}/{DISTRICT}/{district}_{block}_merged_data.json
+    - standard layer: ``swb:surface_waterbodies_{district}_{block}``
+      (local fallback: ``{DATA_DIR}/layers/{state}/{district}/{block}/surface_water_bodies/surface_waterbodies_{district}_{block}.gpkg``)
+    - zoi layer: ``swb:waterbodies_zoi_{district}_{block}``
+      (local fallback: ``{DATA_DIR}/layers/{state}/{district}/{block}/zoi/waterbodies_zoi_{district}_{block}.gpkg``)
 
     Returns:
       merged_dict  (UID -> { ...waterbody props..., "zoi_properties": {...} })
@@ -898,94 +1040,14 @@ def get_merged_waterbodies_with_zoi(
     if not district or not block:
         raise ValueError("district and block are required!")
 
-    # normalize with valid_gee_text so multi-word names match GeoServer layers
-    state = valid_gee_text(str(state or "UNKNOWN_STATE").strip().lower()).upper()
+    # normalize with valid_gee_text so multi-word names match GeoServer & local layers
+    state_slug = valid_gee_text(str(state or "UNKNOWN_STATE").strip().lower())
+    state = state_slug.upper()
     district_l = valid_gee_text(str(district).strip().lower())
     block_l = valid_gee_text(str(block).strip().lower())
 
-    media_root = getattr(settings, "MEDIA_ROOT", None) or MEDIA_ROOT
-    base_dir = os.path.join(media_root, "stats_excel_files")
-    out_dir = os.path.join(base_dir, state, district_l.upper())
-    os.makedirs(out_dir, exist_ok=True)
-
-    merged_fname = f"{district_l}_{block_l}_merged_data.json"
-    merged_path = os.path.join(out_dir, merged_fname)
-
-    geoserver_base = (
-        getattr(settings, "GEOSERVER_URL", "") or GEOSERVER_URL or ""
-    ).rstrip("/")
-    if not geoserver_base:
-        raise WaterbodyGeoServerError("GEOSERVER_URL is not configured.")
-
-    # helper: build WFS url
-    def build_wfs(workspace, layer, maxf):
-        return (
-            f"{geoserver_base}/{workspace}/ows"
-            f"?service=WFS&version=1.0.0&request=GetFeature"
-            f"&typeName={workspace}:{layer}"
-            f"&maxFeatures={maxf}&outputFormat=application/json"
-        )
-
-    standard_layer = f"surface_waterbodies_{district_l}_{block_l}"
-    zoi_layer = f"waterbodies_zoi_{district_l}_{block_l}"
-    standard_qualified = f"swb:{standard_layer}"
-    zoi_qualified = f"swb:{zoi_layer}"
-
-    standard_wfs = build_wfs("swb", standard_layer, max_features)
-    zoi_wfs = build_wfs("swb", zoi_layer, max_features)
-
-    # fetch and return (status, uid_map_or_error)
-    def fetch_uid_props(wfs_url, generate_from_props=False):
-        try:
-            resp = requests.get(wfs_url, timeout=60)
-        except requests.exceptions.RequestException as exc:
-            return "upstream_error", str(exc)
-
-        status_code = getattr(resp, "status_code", None)
-        body_text = getattr(resp, "text", "") or ""
-        if status_code is not None and status_code >= 500:
-            return "upstream_error", f"GeoServer HTTP {status_code}"
-        if status_code is not None and status_code >= 400:
-            if _is_geoserver_missing_layer_response(status_code, body_text):
-                return "not_found", None
-            return "upstream_error", f"GeoServer HTTP {status_code}"
-
-        try:
-            data = resp.json()
-        except Exception as exc:
-            if _is_geoserver_missing_layer_response(status_code, body_text):
-                return "not_found", None
-            return "upstream_error", f"Invalid GeoServer response: {exc}"
-
-        if not isinstance(data, dict):
-            return "upstream_error", "Unexpected non-object GeoServer JSON response."
-
-        uid_map = {}
-        for feat in data.get("features", []):
-            props = feat.get("properties", {}) or {}
-
-            # find UID (case-insensitive)
-            uid = None
-            for candidate in ("UID", "uid", "Uid", "ID", "id", "Id"):
-                if candidate in props and props[candidate] not in (None, ""):
-                    uid = props[candidate]
-                    break
-            # fallback: any key that endswith 'uid' or 'wb_id'
-            if not uid:
-                for k, v in props.items():
-                    if k.lower().endswith("uid") and v not in (None, ""):
-                        uid = v
-                        break
-
-            if not uid:
-                # optionally skip - we don't generate synthetic IDs here
-                continue
-
-            # store original properties (do not remove uid from ZOI properties;
-            # for waterbody props we'll keep the original keys as-is)
-            uid_map[str(uid)] = props
-
-        return "ok", uid_map
+    merged_path = resolve_waterbody_merged_path(state, district_l, block_l)
+    os.makedirs(os.path.dirname(merged_path), exist_ok=True)
 
     # Try to use cached merged if exists
     if not regenerate and os.path.exists(merged_path):
@@ -997,15 +1059,48 @@ def get_merged_waterbodies_with_zoi(
             # fallthrough and re-generate
             pass
 
-    # Fetch both layers
-    print(f"Attempting standard layer: {standard_wfs}")
-    standard_status, standard_result = fetch_uid_props(standard_wfs)
+    standard_layer = f"surface_waterbodies_{district_l}_{block_l}"
+    zoi_layer = f"waterbodies_zoi_{district_l}_{block_l}"
+    standard_qualified = f"swb:{standard_layer}"
+    zoi_qualified = f"swb:{zoi_layer}"
 
-    print(f"Attempting ZOI layer: {zoi_wfs}")
-    zoi_status, zoi_result = fetch_uid_props(zoi_wfs)
+    standard_local = (
+        f"{state_slug}/{district_l}/{block_l}/surface_water_bodies/{standard_layer}.gpkg"
+    )
+    zoi_local = f"{state_slug}/{district_l}/{block_l}/zoi/{zoi_layer}.gpkg"
 
-    standard_map = standard_result if standard_status == "ok" else None
-    zoi_map = zoi_result if zoi_status == "ok" else None
+    def _to_uid_map(fc):
+        uid_map = {}
+        for feat in (fc or {}).get("features", []):
+            props = feat.get("properties", {}) or {}
+            uid = _extract_feature_uid(props)
+            if not uid:
+                continue
+            uid_map[str(uid)] = props
+        return uid_map
+
+    # Fetch both layers (GeoServer WFS first, local .gpkg fallback)
+    standard_status, standard_fc = _fetch_waterbody_layer_geojson(
+        state_slug=state_slug,
+        district_l=district_l,
+        block_l=block_l,
+        layer_name=standard_layer,
+        local_rel_path=standard_local,
+        max_features=max_features,
+        include_geom=False,
+    )
+    zoi_status, zoi_fc = _fetch_waterbody_layer_geojson(
+        state_slug=state_slug,
+        district_l=district_l,
+        block_l=block_l,
+        layer_name=zoi_layer,
+        local_rel_path=zoi_local,
+        max_features=max_features,
+        include_geom=False,
+    )
+
+    standard_map = _to_uid_map(standard_fc) if standard_status == "ok" else None
+    zoi_map = _to_uid_map(zoi_fc) if zoi_status == "ok" else None
 
     # If both failed, distinguish missing layer (404) from upstream failure (502)
     if standard_map is None and zoi_map is None:
@@ -1015,8 +1110,8 @@ def get_merged_waterbodies_with_zoi(
         errors = [
             err
             for st, err in (
-                (standard_status, standard_result),
-                (zoi_status, zoi_result),
+                (standard_status, standard_fc),
+                (zoi_status, zoi_fc),
             )
             if st == "upstream_error" and err
         ]
@@ -1024,7 +1119,8 @@ def get_merged_waterbodies_with_zoi(
             "; ".join(errors) or "GeoServer request failed for waterbody layers."
         )
 
-    # Merge: union of UIDs from both maps
+    # Merge: union of normalized UIDs from both maps so every waterbody ID is
+    # returned (with zoi_properties attached when a ZOI exists, else None).
     merged = {}
     uids = set()
     if standard_map:
@@ -1037,22 +1133,15 @@ def get_merged_waterbodies_with_zoi(
         zoi_props = zoi_map.get(uid) if zoi_map else None
 
         if wb_props is None:
-            # If waterbody does not exist but ZOI does, create entry with only zoi_properties
-            merged[uid] = {}
-            # you may wish to preserve original uid inside properties; optional
+            merged[uid] = {"UID": uid}
         else:
-            # copy waterbody properties (shallow copy)
             merged[uid] = dict(wb_props)
+            if "UID" not in merged[uid] or merged[uid]["UID"] in (None, ""):
+                merged[uid]["UID"] = uid
 
-        # attach zoi_properties: if exists attach object, else None
         merged[uid]["zoi_properties"] = (
             dict(zoi_props) if zoi_props is not None else None
         )
-
-        # Optionally remove UID key from inside properties to avoid duplication:
-        # for k in list(merged[uid].keys()):
-        #     if k.lower() == "uid":
-        #         merged[uid].pop(k, None)
 
     # Save merged file
     with open(merged_path, "w", encoding="utf-8") as f:
@@ -1060,6 +1149,114 @@ def get_merged_waterbodies_with_zoi(
 
     print(f"Saved merged → {merged_path} ({len(merged)} UIDs)")
     return merged
+
+
+def get_waterbody_geometries_data(
+    state, district, block, *, uid=None, layer="waterbody", max_features=50000
+):
+    """
+    Fetch waterbody polygon geometries (``layer='waterbody'``) or ZOI buffer
+    ring geometries (``layer='zoi'``) as a GeoJSON FeatureCollection.
+
+    Checks GeoServer WFS first and falls back to local layer serving
+    (in-process or signed ``/api/v1/query_local_layer/``).
+    """
+    from public_api.views import json_safe_geojson
+
+    layer_norm = str(layer or "waterbody").strip().lower()
+    if layer_norm not in ("waterbody", "zoi"):
+        raise ValueError("Invalid 'layer' parameter. Use 'waterbody' or 'zoi'.")
+
+    state_slug = valid_gee_text(str(state or "").strip().lower())
+    district_l = valid_gee_text(str(district or "").strip().lower())
+    block_l = valid_gee_text(str(block or "").strip().lower())
+
+    if layer_norm == "zoi":
+        layer_name = f"waterbodies_zoi_{district_l}_{block_l}"
+        local_rel_path = f"{state_slug}/{district_l}/{block_l}/zoi/{layer_name}.gpkg"
+    else:
+        layer_name = f"surface_waterbodies_{district_l}_{block_l}"
+        local_rel_path = (
+            f"{state_slug}/{district_l}/{block_l}/surface_water_bodies/{layer_name}.gpkg"
+        )
+
+    qualified_layer = f"swb:{layer_name}"
+    fetch_status, fc = _fetch_waterbody_layer_geojson(
+        state_slug=state_slug,
+        district_l=district_l,
+        block_l=block_l,
+        layer_name=layer_name,
+        local_rel_path=local_rel_path,
+        max_features=max_features,
+        uid=uid or "",
+        include_geom=True,
+    )
+    if fetch_status == "not_found":
+        raise WaterbodyLayerNotFoundError([qualified_layer])
+    if fetch_status != "ok":
+        raise WaterbodyGeoServerError(
+            fc or f"GeoServer request failed for {qualified_layer}."
+        )
+
+    wanted_uid = id_text(uid) if uid else None
+    wanted_digits = wanted_uid.replace("_", "") if wanted_uid else None
+
+    features = []
+    for feat in (fc or {}).get("features", []):
+        if not isinstance(feat, dict):
+            continue
+        props = dict(feat.get("properties") or {})
+        feat_uid = _extract_feature_uid(props)
+        if wanted_uid is not None:
+            if feat_uid is None:
+                continue
+            if (
+                feat_uid != wanted_uid
+                and feat_uid.replace("_", "") != wanted_digits
+            ):
+                continue
+
+        clean_props = {}
+        if feat_uid is not None:
+            clean_props["UID"] = feat_uid
+        if layer_norm == "zoi":
+            zoi_val = props.get("zoi_radius")
+            if zoi_val is None:
+                zoi_val = props.get("zoi")
+            if zoi_val is None:
+                zoi_val = props.get("zoi_wb")
+            if zoi_val is not None:
+                clean_props["zoi_radius"] = zoi_val
+            if props.get("zoi_area") is not None:
+                clean_props["zoi_area"] = props.get("zoi_area")
+            if props.get("waterbody_name") is not None:
+                clean_props["waterbody_name"] = props.get("waterbody_name")
+        else:
+            if props.get("MWS_UID") is not None:
+                clean_props["MWS_UID"] = props.get("MWS_UID")
+            elif props.get("mws_uid") is not None:
+                clean_props["MWS_UID"] = props.get("mws_uid")
+            if props.get("mws_uid_list") is not None:
+                clean_props["mws_uid_list"] = props.get("mws_uid_list")
+            if props.get("waterbody_name") is not None:
+                clean_props["waterbody_name"] = props.get("waterbody_name")
+            if props.get("area_ored") is not None:
+                clean_props["area_ored"] = props.get("area_ored")
+
+        features.append(
+            {
+                "type": "Feature",
+                "properties": clean_props,
+                "geometry": feat.get("geometry"),
+            }
+        )
+
+    return json_safe_geojson(
+        {
+            "type": "FeatureCollection",
+            "features": features,
+        }
+    )
 
 
 def validate_excel_headers(file_obj, expected_headers):

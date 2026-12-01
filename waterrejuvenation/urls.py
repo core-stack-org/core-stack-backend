@@ -12,6 +12,7 @@ from .api import (
     get_merged_waterbodies_with_zoi,
     get_waterbodies_by_admin_and_uid,
     get_waterbodies_by_uid,
+    get_waterbody_geometries,
     generate_result_excel,
 )
 
@@ -38,7 +39,12 @@ urlpatterns = [
     path(
         "get_waterbody_data/",
         get_waterbodies_by_uid,
-        name="generate_waterbodies_data",
+        name="generate_waterbody_data",
+    ),
+    path(
+        "get_waterbody_geometries/",
+        get_waterbody_geometries,
+        name="get-waterbody-geometries",
     ),
     path(
         "get_uploaded_result/",

@@ -3,59 +3,47 @@ import json
 import os
 from datetime import datetime, timezone
 
-from rest_framework import status
-from rest_framework.response import Response
+import pandas as pd
+from django.http import HttpResponse
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
+from rest_framework.decorators import schema
+from rest_framework.response import Response
 
 from nrm_app.settings import (
-    MEDIA_ROOT,
     MONGODB_DB_NAME,
     MONGODB_URI,
     MONGODB_WATERBODIES_COLLECTION,
 )
+from utilities.auth_check_decorator import api_security_check
+from utilities.gee_utils import valid_gee_text
 from utilities.openmeteo_format import (
     error_envelope,
     success_envelope,
     waterbody_structure_from_dict,
 )
-from django.conf import settings
-from utilities.gee_utils import valid_gee_text
 from utilities.renderers import round_floats
-from utilities.auth_check_decorator import api_security_check
-from .swagger_schemas import (
-    waterbodies_by_admin_schema,
-    waterbodies_by_admin_schema_v2,
-    waterbodies_by_uuid,
-    waterbodies_by_uuid_schema_v2,
-)
-from .utils import (
-    WaterbodyGeoServerError,
-    WaterbodyLayerNotFoundError,
-    get_merged_waterbodies_with_zoi,
-)
-
-try:
-    from pymongo import MongoClient
-except Exception:
-    MongoClient = None
-from nrm_app.settings import MEDIA_ROOT
 from .models import WaterbodiesDesiltingLog
 from .swagger_schemas import (
     waterbodies_by_admin_schema,
     waterbodies_by_admin_schema_v2,
     waterbodies_by_uuid,
     waterbodies_by_uuid_schema_v2,
+    waterbody_geometries_schema,
+    waterbody_geometries_schema_v2,
 )
-from .utils import get_merged_waterbodies_with_zoi
+from .utils import (
+    WaterbodyGeoServerError,
+    WaterbodyLayerNotFoundError,
+    get_merged_waterbodies_with_zoi,
+    get_waterbody_geometries_data,
+    resolve_waterbody_merged_path,
+)
 
-from utilities.auth_check_decorator import api_security_check
-from drf_yasg.utils import swagger_auto_schema
-from rest_framework.decorators import api_view, schema
-import io
-import pandas as pd
-from django.http import HttpResponse
-from rest_framework import status
-from rest_framework.response import Response
+try:
+    from pymongo import MongoClient
+except Exception:
+    MongoClient = None
 
 _MONGO_CACHE_STATUS_LOGGED = False
 
@@ -190,10 +178,7 @@ def _load_or_generate_merged_data(state_norm, district_l, block_l, regenerate=Fa
         if mongo_data is not None:
             return mongo_data
 
-    media_root = getattr(settings, "MEDIA_ROOT", None) or MEDIA_ROOT
-    base_dir = os.path.join(media_root, "stats_excel_files")
-    out_dir = os.path.join(base_dir, state_norm, district_l.upper())
-    merged_path = os.path.join(out_dir, f"{district_l}_{block_l}_merged_data.json")
+    merged_path = resolve_waterbody_merged_path(state_norm, district_l, block_l)
 
     merged_data = None
     if not regenerate and os.path.exists(merged_path):
@@ -377,6 +362,97 @@ def get_waterbodies_by_uid_v2(request):
         print(f"Unexpected error in get_waterbodies_by_uid_v2: {exc}")
         return _error_response(
             "Internal server error while retrieving waterbody data.",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+def _handle_waterbody_geometries_request(request, *, wrap_v2=False):
+    state, district, block, uid = _extract_admin_params(request)
+    layer = (request.query_params.get("layer") or "waterbody").strip().lower()
+
+    if not state or not district or not block:
+        msg = "'state', 'district' and 'tehsil' (or 'block') parameters are required."
+        if wrap_v2:
+            return _error_response(msg, status.HTTP_400_BAD_REQUEST)
+        return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+    if layer not in ("waterbody", "zoi"):
+        msg = "Invalid 'layer' parameter. Allowed values: 'waterbody', 'zoi'."
+        if wrap_v2:
+            return _error_response(msg, status.HTTP_400_BAD_REQUEST)
+        return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        geojson = get_waterbody_geometries_data(
+            state=state,
+            district=district,
+            block=block,
+            uid=uid,
+            layer=layer,
+        )
+    except WaterbodyLayerNotFoundError as exc:
+        primary_layer = exc.layers[0] if exc.layers else None
+        if wrap_v2:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                details={
+                    "code": "DATA_NOT_GENERATED",
+                    "layer": primary_layer,
+                    "layers": exc.layers,
+                },
+                code="DATA_NOT_GENERATED",
+                layer=primary_layer,
+            )
+        return Response({"error": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+    except WaterbodyGeoServerError as exc:
+        msg = "Failed to fetch waterbody geometries from upstream layer service."
+        if wrap_v2:
+            return _error_response(
+                msg, status.HTTP_502_BAD_GATEWAY, details=str(exc)
+            )
+        return Response({"error": f"{msg} ({exc})"}, status=status.HTTP_502_BAD_GATEWAY)
+
+    if not geojson.get("features"):
+        msg = (
+            f"UID '{uid}' not found for layer='{layer}'."
+            if uid
+            else f"No {layer} geometries found for the given location."
+        )
+        if wrap_v2:
+            return _error_response(msg, status.HTTP_404_NOT_FOUND)
+        return Response({"error": msg}, status=status.HTTP_404_NOT_FOUND)
+
+    if wrap_v2:
+        return Response(success_envelope(geojson), status=status.HTTP_200_OK)
+    return Response(geojson, status=status.HTTP_200_OK)
+
+
+@swagger_auto_schema(**waterbody_geometries_schema)
+@api_security_check(auth_type="API_key")
+def get_waterbody_geometries(request):
+    """v1: raw GeoJSON FeatureCollection for waterbody or ZOI polygons."""
+    try:
+        return _handle_waterbody_geometries_request(request, wrap_v2=False)
+    except Exception as exc:
+        print(f"Unexpected error in get_waterbody_geometries: {exc}")
+        return Response(
+            {"error": f"Internal server error: {exc}"},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
+@swagger_auto_schema(**waterbody_geometries_schema_v2)
+@api_security_check(auth_type="API_key")
+def get_waterbody_geometries_v2(request):
+    """v2: Open-Meteo envelope around GeoJSON FeatureCollection (full coordinate precision)."""
+    try:
+        return _handle_waterbody_geometries_request(request, wrap_v2=True)
+    except Exception as exc:
+        print(f"Unexpected error in get_waterbody_geometries_v2: {exc}")
+        return _error_response(
+            "Internal server error while fetching waterbody geometries.",
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(exc),
         )

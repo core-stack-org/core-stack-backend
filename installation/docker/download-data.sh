@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Download admin-boundary data and local-compute base layers inside the
-# container onto DATA_DIR (same volume used at runtime).
+# Download admin-boundary data, tehsil_mws, and local-compute base layers
+# inside the container onto DATA_DIR (same volume used at runtime).
 set -euo pipefail
 
 DATA_DIR="${DATA_DIR:-/var/tmp/core-stack-data}"
@@ -9,13 +9,43 @@ APP_ENV_FILE="${APP_ENV_FILE:-$BACKEND_DIR/nrm_app/.env}"
 ENV_TEMPLATE="${ENV_TEMPLATE:-$BACKEND_DIR/installation/docker/env.template}"
 ADMIN_DIR="$DATA_DIR/base_layers/admin-boundary"
 LEGACY_ADMIN_DIR="$DATA_DIR/admin-boundary"
-ARCHIVE="$DATA_DIR/dataset.7z"
+ARCHIVE="$DATA_DIR/admin-boundary.zip"
+LEGACY_ARCHIVE="$DATA_DIR/dataset.7z"
 EXTRACT="$DATA_DIR/.admin-boundary-extract"
-FILE_ID="${ADMIN_BOUNDARY_GDRIVE_ID:-1VqIhB6HrKFDkDnlk1vedcEHhh5fk4f1d}"
+FILE_ID="${ADMIN_BOUNDARY_GDRIVE_ID:-1nwImymR86Zl7gFauD_EtqTiD9txSQxLo}"
+TEHSIL_MWS_DIR="$DATA_DIR/base_layers/tehsil_mws"
+TEHSIL_MWS_FOLDER_ID="${TEHSIL_MWS_GDRIVE_FOLDER_ID:-1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I}"
 
 admin_boundary_ready() {
     [ -f "$ADMIN_DIR/input/soi_tehsil.geojson" ] \
         && find "$ADMIN_DIR/input" -mindepth 2 -name '*.geojson' -print -quit 2>/dev/null | grep -q .
+}
+
+tehsil_mws_ready() {
+    [ -d "$TEHSIL_MWS_DIR" ] \
+        && find "$TEHSIL_MWS_DIR" -type f \( -name '*.geojson' -o -name '*.gpkg' \) -print -quit 2>/dev/null | grep -q .
+}
+
+ensure_gdown() {
+    python -c "import gdown" 2>/dev/null || python -m pip install --quiet --user gdown
+}
+
+extract_archive() {
+    local archive_file="$1"
+    local dest_dir="$2"
+    mkdir -p "$dest_dir"
+    case "${archive_file,,}" in
+        *.zip)
+            if command -v unzip >/dev/null 2>&1; then
+                unzip -oq "$archive_file" -d "$dest_dir"
+            else
+                7z x -y "$archive_file" -o"$dest_dir"
+            fi
+            ;;
+        *)
+            7z x -y "$archive_file" -o"$dest_dir"
+            ;;
+    esac
 }
 
 # Older releases kept the dataset at $DATA_DIR/admin-boundary.
@@ -33,7 +63,7 @@ migrate_legacy_layout() {
 
 normalize_nested_layout() {
     local nested="$ADMIN_DIR/admin-boundary"
-    if [ -f "$nested/input/soi_tehsil.geojson" ]; then
+    if [ -d "$nested" ] && { [ -d "$nested/input" ] || [ -d "$nested/output" ]; }; then
         echo "Normalizing nested admin-boundary layout..."
         mkdir -p "$ADMIN_DIR/input" "$ADMIN_DIR/output"
         if [ -d "$nested/input" ]; then
@@ -48,12 +78,28 @@ normalize_nested_layout() {
 
 place_extraction() {
     local candidate=""
-    if [ -d "$EXTRACT/admin-boundary" ]; then
+    local child=""
+    rm -rf "$EXTRACT/__MACOSX"
+
+    if [ -d "$EXTRACT/admin-boundary" ] && { [ -d "$EXTRACT/admin-boundary/input" ] || [ -d "$EXTRACT/admin-boundary/output" ]; }; then
         candidate="$EXTRACT/admin-boundary"
     elif [ -d "$EXTRACT/input" ] || [ -d "$EXTRACT/output" ]; then
         candidate="$EXTRACT"
     else
-        candidate="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+        while IFS= read -r child; do
+            [ -n "$child" ] || continue
+            if [ -d "$child/admin-boundary/input" ] || [ -d "$child/admin-boundary/output" ]; then
+                candidate="$child/admin-boundary"
+                break
+            fi
+            if [ -d "$child/input" ] || [ -d "$child/output" ]; then
+                candidate="$child"
+                break
+            fi
+        done < <(find "$EXTRACT" -mindepth 1 -maxdepth 1 -type d ! -name '__MACOSX' | sort)
+        if [ -z "$candidate" ]; then
+            candidate="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 -type d ! -name '__MACOSX' | sort | head -n 1 || true)"
+        fi
     fi
 
     rm -rf "$ADMIN_DIR"
@@ -64,11 +110,12 @@ place_extraction() {
     fi
     if [ "$candidate" = "$EXTRACT" ]; then
         mkdir -p "$ADMIN_DIR"
-        find "$candidate" -mindepth 1 -maxdepth 1 -exec mv -t "$ADMIN_DIR" {} +
+        find "$candidate" -mindepth 1 -maxdepth 1 ! -name '__MACOSX' -exec mv -t "$ADMIN_DIR" {} +
     else
         mv "$candidate" "$ADMIN_DIR"
     fi
     normalize_nested_layout
+    mkdir -p "$ADMIN_DIR/input" "$ADMIN_DIR/output"
 }
 
 upsert_env() {
@@ -127,22 +174,27 @@ download_admin_boundary() {
 
     rm -rf "$EXTRACT"
     mkdir -p "$EXTRACT"
-    # A browser download saved as data/dataset.7z is used as is. gdown writes to
-    # a .part file first, so an interrupted download is never mistaken for one.
+    # A browser download saved as data/admin-boundary.zip (or legacy data/dataset.7z)
+    # is used as is. gdown writes to a .part file first, so an interrupted download
+    # is never mistaken for one.
+    local active_archive="$ARCHIVE"
     if [ "${FORCE_DATA_DOWNLOAD:-0}" != "1" ] && [ -f "$ARCHIVE" ]; then
         echo "Using existing archive $ARCHIVE"
+    elif [ "${FORCE_DATA_DOWNLOAD:-0}" != "1" ] && [ -f "$LEGACY_ARCHIVE" ]; then
+        active_archive="$LEGACY_ARCHIVE"
+        echo "Using existing legacy archive $LEGACY_ARCHIVE"
     else
-        echo "Downloading admin-boundary dataset (~8 GB extracted, first run only)..."
-        python -c "import gdown" 2>/dev/null || python -m pip install --quiet --user gdown
+        echo "Downloading zipped admin-boundary dataset (first run only)..."
+        ensure_gdown
         rm -f "$ARCHIVE" "$ARCHIVE.part"
         gdown "$FILE_ID" -O "$ARCHIVE.part"
         mv "$ARCHIVE.part" "$ARCHIVE"
     fi
-    if ! 7z x -y "$ARCHIVE" -o"$EXTRACT"; then
-        echo "ERROR: could not extract $ARCHIVE. Delete it and start again to re-download."
+    if ! extract_archive "$active_archive" "$EXTRACT"; then
+        echo "ERROR: could not extract $active_archive. Delete it and start again to re-download."
         return 1
     fi
-    rm -f "$ARCHIVE"
+    rm -f "$active_archive"
     place_extraction
     rm -rf "$EXTRACT"
 
@@ -152,6 +204,45 @@ download_admin_boundary() {
     fi
 
     echo "Admin-boundary data ready at $ADMIN_DIR"
+}
+
+download_tehsil_mws() {
+    if [ "${SKIP_TEHSIL_MWS_DOWNLOAD:-0}" = "1" ] || [ "${SKIP_LAYER_SETUP:-0}" = "1" ]; then
+        echo "Skipping tehsil_mws download (SKIP_TEHSIL_MWS_DOWNLOAD=1)."
+        return 0
+    fi
+
+    mkdir -p "$TEHSIL_MWS_DIR"
+
+    if [ "${FORCE_DATA_DOWNLOAD:-0}" != "1" ] && tehsil_mws_ready; then
+        echo "Tehsil MWS data already present at $TEHSIL_MWS_DIR"
+        return 0
+    fi
+
+    echo "Downloading tehsil_mws base layers from Google Drive into $TEHSIL_MWS_DIR ..."
+    ensure_gdown
+    gdown --folder "https://drive.google.com/drive/folders/${TEHSIL_MWS_FOLDER_ID}" -O "$TEHSIL_MWS_DIR" --remaining-ok
+
+    if [ -d "$TEHSIL_MWS_DIR/tehsil_mws" ]; then
+        find "$TEHSIL_MWS_DIR/tehsil_mws" -mindepth 1 -maxdepth 1 -exec mv -t "$TEHSIL_MWS_DIR" {} +
+        rm -rf "$TEHSIL_MWS_DIR/tehsil_mws"
+    fi
+
+    local archive_file=""
+    while IFS= read -r archive_file; do
+        [ -n "$archive_file" ] || continue
+        echo "Extracting $(basename "$archive_file") into $TEHSIL_MWS_DIR ..."
+        extract_archive "$archive_file" "$TEHSIL_MWS_DIR"
+        rm -f "$archive_file"
+    done < <(find "$TEHSIL_MWS_DIR" -maxdepth 1 -type f \( -iname '*.zip' -o -iname '*.7z' \) | sort)
+
+    if [ -d "$TEHSIL_MWS_DIR/tehsil_mws" ]; then
+        find "$TEHSIL_MWS_DIR/tehsil_mws" -mindepth 1 -maxdepth 1 -exec mv -t "$TEHSIL_MWS_DIR" {} +
+        rm -rf "$TEHSIL_MWS_DIR/tehsil_mws"
+    fi
+    rm -rf "$TEHSIL_MWS_DIR/__MACOSX"
+
+    echo "Tehsil MWS data ready at $TEHSIL_MWS_DIR"
 }
 
 run_layer_setup() {
@@ -189,34 +280,10 @@ download_local_compute_layers() {
     echo "Local compute layers ready under $DATA_DIR"
 }
 
-download_tehsil_watersheds() {
-    if [ "${SKIP_TEHSIL_WATERSHEDS:-0}" = "1" ] || [ "${SKIP_LAYER_SETUP:-0}" = "1" ]; then
-        echo "Skipping GeoServer tehsil watershed setup."
-        return 0
-    fi
-
-    ensure_django_env
-    mkdir -p "$DATA_DIR/base_layers/tehsil_watersheds"
-    cd "$BACKEND_DIR"
-    export DATA_DIR
-
-    echo "Downloading active tehsil watershed layers from GeoServer into $DATA_DIR ..."
-    echo "This path does not generate or clip watersheds from the local pan-India MWS file."
-    if ! python manage.py local_compute_layer_setup --ensure-tehsil-watersheds --geoserver --skip-checks; then
-        echo "WARNING: tehsil watershed download from GeoServer failed."
-        echo "Local GeoServer may not have mws layers yet; files that already exist were kept."
-        return 0
-    fi
-}
-
 mkdir -p "$DATA_DIR"
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-    if [ "${DOWNLOAD_TEHSIL_WATERSHEDS_ONLY:-0}" = "1" ]; then
-        download_tehsil_watersheds
-        exit 0
-    fi
-
     download_admin_boundary
+    download_tehsil_mws
     download_local_compute_layers
 fi

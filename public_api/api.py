@@ -57,7 +57,10 @@ from geoadmin.utils import (
 )
 from .local_layer_serving import (
     content_type_for_path,
+    query_local_layer_file,
     resolve_downloadable_local_file,
+    resolve_queryable_local_file,
+    verify_local_layer_query_signature,
     verify_local_layer_signature,
 )
 from .dataset_filters import (
@@ -1571,3 +1574,57 @@ def download_local_layer(request):
         content_type=content_type,
     )
     return response
+
+
+def query_local_layer(request):
+    """
+    Query features/attributes from a locally generated vector layer using an
+    HMAC-signed URL produced by ``build_local_layer_query_url``.
+
+    Returns a compact GeoServer-WFS-shaped GeoJSON FeatureCollection so the
+    EC2 API server can serve ``get_mws_data``, ``get_mws_geometries``, and
+    ``get_village_geometries`` without streaming entire GeoPackage files.
+    """
+    if request.method != "GET":
+        return JsonResponse(
+            {"error": "Method not allowed."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+    secret = getattr(settings, "LOCAL_LAYER_SIGNING_SECRET", "").strip()
+    if not secret:
+        return JsonResponse(
+            {"error": "Local layer serving is not configured on this server."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    ok, err = verify_local_layer_query_signature(request.GET, secret)
+    if not ok:
+        return JsonResponse({"error": err}, status=status.HTTP_403_FORBIDDEN)
+
+    resolved_path, _ = resolve_queryable_local_file(request.GET)
+    if resolved_path is None:
+        return JsonResponse(
+            {"error": "Requested local layer file was not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    uid = (request.GET.get("uid") or "").strip()
+    include_geom = _parse_bool_flag(request.GET.get("include_geom", ""))
+    properties = (request.GET.get("properties") or "").strip()
+
+    try:
+        geojson = query_local_layer_file(
+            resolved_path,
+            uid=uid,
+            include_geom=include_geom,
+            properties=properties,
+        )
+    except Exception as exc:
+        print(f"Error querying local layer {resolved_path}: {exc}")
+        return JsonResponse(
+            {"error": f"Failed to query local layer: {exc}"},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+    return JsonResponse(geojson, status=status.HTTP_200_OK)
