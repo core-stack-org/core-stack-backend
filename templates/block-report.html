@@ -1268,6 +1268,7 @@
 
         <section class="section" id="health-section">
             <h2>Patterns linked to environmental pollution</h2>
+            <div id="mining-section">
             <h3>Mining Presence</h3>
             <p class="pattern-summary">
                 <span id="mining-area" class="number-class"></span> hectares could be at risk of air, water, or soil
@@ -1299,44 +1300,78 @@
             </p>
             <br>
             <br>
+            </div>
+
+            <div id="water-security-section">
+    <h3>Water Security and Safety for Domestic Use</h3>
+
+    <p class="pattern-summary">
+        <span id="health-matched-mws" class="number-class"></span>
+        out of
+        <span id="health-total-mws" class="number-class"></span>
+        microwatersheds are identified under this pattern.
+    </p>
+
+    <div class="pattern-info-container">
+        <div class="pattern-conditions">
+            <h4>Stress Pattern identified where:</h4>
+            <ul id="health-conditions"></ul>
+        </div>
+    </div>
+
+    <p id="health-description"></p>
+
+    <div id="waterSecurityMap" class="map"></div>
+</div>
+
         </section>
 
         <section class="section" id="socioeconomic-section">
             <h2>Socio-economic patterns</h2>
 
-            <div id="caste-section">
-                <h3>High density of marginalized caste communities</h3>
-                <p><span id="caste-population" class="number-class"></span> population in <span id="caste-villages"
-                        class="number-class"></span> villages are from marginalized groups.</p>
-                <div class="pattern-info-container">
-                    <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
-                        <ul>
-                            <li>SC population is <strong>&gt; 17%</strong></li>
-                            <li>ST population is <strong>&gt; 33%</strong></li>
-                        </ul>
-                    </div>
-                    <div class="pattern-recommendations">
+        <div id="caste-section">
+    <h3>Multi-sector Vulnerability</h3>
+
+    <!-- Preserve IDs required by existing JavaScript -->
+    <div style="display: none;">
+        <span id="caste-population"></span>
+        <span id="caste-villages"></span>
+    </div>
+
+    <div class="pattern-info-container">
+        <div class="pattern-conditions">
+            <h4>Stress Pattern identified where:</h4>
+            <ul id="caste-conditions">
+            </ul>
+        </div>
+
+         <div class="pattern-recommendations">
                         <h4>Suggestions:</h4>
                         <ul>
                             <li>Examine access to social entitlements</li>
                             <li>Address any incidence of discrimination</li>
                         </ul>
                     </div>
-                </div>
+    </div>
+<div class="pattern-description">
+    <p id="caste-description"></p>
+</div>
+    <div class="map-chart-container">
+        <div id="casteMap" class="map"></div>
 
-                <div class="map-chart-container">
-                    <div id="casteMap" class="map"></div>
-                    <div class="chart-container">
-                        <canvas id="castePieChart"></canvas>
-                    </div>
-                </div>
-                <p class="legend-note">Note: The demographic details on caste based population density is taken from
-                    Census 2011.
-                </p>
-                <br>
-                <br>
-            </div>
+        <div class="chart-container">
+            <canvas id="castePieChart"></canvas>
+        </div>
+    </div>
+
+    <p class="legend-note">
+        Note: Caste-based demographic details are taken from Census 2011.
+    </p>
+    
+
+    <br>
+    <br>
+</div>
 
             <div id="nrega-section">
                 <h3>Poor uptake of MGNREGA works</h3>
@@ -1503,6 +1538,7 @@
         const forestSankey = {{ forest_sankey_json| safe}};
         const miningPresence = {{ mining_presence_json| safe}};
         const miningPie = {{ mining_pie_json| safe}};
+       const healthData = {{ health_data_json|default:"{}"|safe }};
         const socioCaste = {{ socio_caste_json| safe}};
         const castePie = {{ caste_pie_json| safe}};
         const socioNrega = {{ socio_nrega_json| safe}};
@@ -1741,6 +1777,47 @@ const forestDescription = document.getElementById("forest-description");
 if (forestDescription) {
     forestDescription.textContent = forestDegradation.description || "";
 }
+
+// Multi-sector Vulnerability - Dynamic Conditions
+const casteConditionsList = document.getElementById("caste-conditions");
+
+if (casteConditionsList && Array.isArray(socioCaste.conditions)) {
+    casteConditionsList.innerHTML = "";
+
+    socioCaste.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        casteConditionsList.appendChild(li);
+    });
+}
+
+// Multi-sector Vulnerability - Dynamic Description
+const casteDescription = document.getElementById("caste-description");
+
+if (casteDescription) {
+    casteDescription.textContent = socioCaste.description || "";
+}
+
+const healthConditions = document.getElementById("health-conditions");
+
+if (healthConditions && Array.isArray(healthData.conditions)) {
+    healthConditions.innerHTML = "";
+
+    healthData.conditions.forEach(condition => {
+        const li = document.createElement("li");
+        li.textContent = condition;
+        healthConditions.appendChild(li);
+    });
+}
+
+document.getElementById("health-description").textContent =
+    healthData.description || "";
+
+document.getElementById("health-matched-mws").textContent =
+    healthData.matched_mws ?? 0;
+
+document.getElementById("health-total-mws").textContent =
+    healthData.total_mws ?? 0;
 
         const intensityValues = Object.values(mwsPatternIntensity);
         const minIntensity = Math.min(...intensityValues);
@@ -2120,6 +2197,33 @@ const ForestDegradMap = new ol.Map({
             ])
         })
 
+        const WaterSecurityMap = new ol.Map({
+    target: 'waterSecurityMap',
+    layers: [
+        new ol.layer.Tile({
+            source: new ol.source.XYZ({
+                url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
+                maxZoom: 30,
+                transition: 500,
+            }),
+            preload: 4,
+        })
+    ],
+    view: new ol.View({
+        center: [78.9, 23.6],
+        zoom: 10,
+        projection: "EPSG:4326",
+        constrainResolution: true,
+        smoothExtentConstraint: true,
+        smoothResolutionConstraint: true,
+    }),
+    interactions: new ol.Collection([
+        new ol.interaction.DragPan(),
+        new ol.interaction.KeyboardPan(),
+        new ol.interaction.KeyboardZoom(),
+    ])
+});
+
         const CasteMap = new ol.Map({
             target: 'casteMap',
             layers: [
@@ -2485,6 +2589,11 @@ const fodderRiskVectorLayer = new ol.layer.Vector({
                 style: createStyleFunction(miningPresence),
             });
 
+            const vectorLayer11 = new ol.layer.Vector({
+    source: vectorSource,
+    style: createStyleFunction(healthData),
+});
+
             const vectorLayer9 = new ol.layer.Vector({
                 source: vectorSource,
                 style: createStyleFunction(fisheryPotential, "fishery"),
@@ -2510,7 +2619,7 @@ const fodderRiskVectorLayer = new ol.layer.Vector({
             MiningMap.addLayer(vectorLayer6);
             FisheryMap.addLayer(vectorLayer9)
             AgroforestryMap.addLayer(vectorLayer10)
-
+WaterSecurityMap.addLayer(vectorLayer11);
             AgricultureMap.getView().setCenter(mapcenter);
             AgriDroughtMap.getView().setCenter(mapcenter);
             AgriIrrigationMap.getView().setCenter(mapcenter);
@@ -2523,6 +2632,7 @@ const fodderRiskVectorLayer = new ol.layer.Vector({
             MiningMap.getView().setCenter(mapcenter);
             FisheryMap.getView().setCenter(mapcenter);
             AgroforestryMap.getView().setCenter(mapcenter);
+            WaterSecurityMap.getView().setCenter(mapcenter);
         }).catch(error => console.error('Error fetching GeoJSON for Groundwater:', error));
 
 
@@ -3454,11 +3564,19 @@ if (!hasWaterScarcityData && !hasFodderRiskData) {
 if (!hasForestPattern && !hasSectionData(forestDegradation)) {
     hideSection('forest-section');
 }
+const hasMiningData = hasSectionData(miningPresence);
+const hasHealthData = healthData && healthData.matched_mws > 0;
+if (!hasMiningData) {
+    hideSection('mining-section');
+}
 
-        // Health/Mining section
-        if (!hasSectionData(miningPresence)) {
-            hideSection('health-section');
-        }
+if (!hasHealthData) {
+    hideSection('water-security-section');
+}
+
+// if (!hasMiningData && !hasHealthData) {
+//     hideSection('health-section');
+// }
 
         // Socio-economic subsections
         if (!hasSectionData(socioCaste)) {
@@ -3502,7 +3620,7 @@ if (!hasForestPattern && !hasSectionData(forestDegradation)) {
             const allMaps = [
                 mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
                 AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap,    FodderRiskMap,
- ForestDegradMap, MiningMap, CasteMap,
+ ForestDegradMap, MiningMap, CasteMap,WaterSecurityMap,
                 NREGAMap, FisheryMap, AgroforestryMap, AquiferMap,
                 SogeMap, wellDepthMap
             ];
@@ -3533,7 +3651,7 @@ if (!hasForestPattern && !hasSectionData(forestDegradation)) {
             // Force maps to restore to normal size
             const allMaps = [
                 mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap, ForestDegradMap, MiningMap, CasteMap,
+                AgriYieldMap, ForestDegradMap, MiningMap, CasteMap,WaterSecurityMap,
                 NREGAMap, FisheryMap, AgroforestryMap, AquiferMap,
                 SogeMap, wellDepthMap,WaterScarcityMap,    FodderRiskMap,
 
@@ -3777,7 +3895,7 @@ if (!hasForestPattern && !hasSectionData(forestDegradation)) {
             initPopupForMap(mainMap, true);
             const sectionMaps = [
                 AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap, FodderRiskMap,ForestDegradMap, MiningMap, FisheryMap
+                AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap, FodderRiskMap,ForestDegradMap, MiningMap, WaterSecurityMap,FisheryMap
             ];
             sectionMaps.forEach(map => initPopupForMap(map, false));
             console.log('Popups initialized for all maps');

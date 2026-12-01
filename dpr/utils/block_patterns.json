@@ -1499,7 +1499,7 @@
                                 "Key": "shg_penetration",
                                 "value": {
                                     "lower": 0,
-                                    "upper": 50
+                                    "upper": 0.5
                                 },
                                 "template": "SHG penetration is low, indicating low levels of collectivization.",
                                 "description": "Self-help group (SHG) penetration is below 50%"

@@ -1499,7 +1499,7 @@ def get_pattern_intensity(state, district, block):
                     mws_active_patterns[uid].append(pattern_name)
         PATTERN_DISPLAY_MAPPING = {
             # Agriculture patterns
-            "caste": "High density of marginalized caste communities",
+"multi_sector_vulnerability": "Multi-sector Vulnerability",
             "groundwater_stress": "Groundwater Stress",
             "high_drought_risk": "High drought risk",
             "high_irrigation_risk": "High irrigation risk",
@@ -3629,104 +3629,217 @@ def get_mining_presence_data(state, district, block):
         return {"mws_pattern": {}, "total_area": 0.0}, {"labels": [], "values": []}
 
 
+# def get_socio_economic_caste_data(state, district, block):
+#     try:
+#         file_path = (
+#             DATA_DIR_TEMP
+#             + state.upper()
+#             + "/"
+#             + district.upper()
+#             + "/"
+#             + district.lower()
+#             + "_"
+#             + block.lower()
+#             + ".xlsx"
+#         )
+
+#         df_social = read_sheet(file_path, "social_economic_indicator")
+
+#         village_pattern = {}
+#         village_intensity = {}
+
+#         # Initialize all village IDs with False and 0 intensity
+#         for village_id in df_social["village_id"]:
+#             village_pattern[village_id] = False
+#             village_intensity[village_id] = 0.0
+
+#         # Define weights for each indicator
+#         indicator_weights = {
+#             "indicator1": 0.5,  # SC_percent > 17
+#             "indicator2": 0.5,  # ST_percent > 33
+#         }
+
+#         # Process each village
+#         indicator1_villages = set()
+#         indicator2_villages = set()
+
+#         for index, row in df_social.iterrows():
+#             village_id = row["village_id"]
+#             sc_percent = row.get("SC_percent", 0)
+#             st_percent = row.get("ST_percent", 0)
+
+#             # Indicator 1: SC_percent > 17
+#             if pd.notna(sc_percent) and float(sc_percent) > 17:
+#                 indicator1_villages.add(village_id)
+
+#             # Indicator 2: ST_percent > 33
+#             if pd.notna(st_percent) and float(st_percent) > 33:
+#                 indicator2_villages.add(village_id)
+
+#         # Calculate intensity for each village
+#         for village_id in village_intensity.keys():
+#             intensity = 0.0
+
+#             # Add weight if indicator 1 passed
+#             if village_id in indicator1_villages:
+#                 intensity += indicator_weights["indicator1"]
+
+#             # Add weight if indicator 2 passed
+#             if village_id in indicator2_villages:
+#                 intensity += indicator_weights["indicator2"]
+
+#             village_intensity[village_id] = round(intensity, 2)
+
+#             # Mark as True if ALL indicators passed
+#             if intensity >= 1.0:
+#                 village_pattern[village_id] = True
+
+#         # Find villages that passed BOTH indicators (for population calculation)
+#         matched_villages = indicator1_villages.intersection(indicator2_villages)
+
+#         # Calculate total population and SC/ST populations for matched villages
+#         total_population = 0
+#         sc_population = 0
+#         st_population = 0
+
+#         for index, row in df_social.iterrows():
+#             village_id = row["village_id"]
+
+#             if village_id in matched_villages:
+#                 population = row.get("total_population_count", 0)
+
+#                 if pd.notna(population):
+#                     pop_value = float(population)
+#                     total_population += pop_value
+
+#                     # Calculate SC and ST populations
+#                     sc_percent = row.get("SC_percent", 0)
+#                     st_percent = row.get("ST_percent", 0)
+
+#                     if pd.notna(sc_percent):
+#                         sc_population += (float(sc_percent) / 100) * pop_value
+#                     if pd.notna(st_percent):
+#                         st_population += (float(st_percent) / 100) * pop_value
+
+#         # Calculate Others population
+#         others_population = total_population - sc_population - st_population
+
+#         # Prepare pie chart data
+#         caste_pie_chart = {
+#             "labels": ["SC (Scheduled Caste)", "ST (Scheduled Tribe)", "Others"],
+#             "values": [
+#                 round(sc_population, 0),
+#                 round(st_population, 0),
+#                 round(others_population, 0),
+#             ],
+#         }
+
+#         result = {
+#             "village_pattern": village_pattern,
+#             "village_intensity": village_intensity,
+#             "total_population": round(total_population, 0),
+#             "total_villages": len(matched_villages),
+#         }
+
+#         return result, caste_pie_chart
+
+#     except Exception as e:
+#         logger.info(
+#             "Not able to access excel for %s district, %s block for Socio Caste Data: %s",
+#             district,
+#             block,
+#             e,
+#         )
+
+#         return {
+#             "village_pattern": {},
+#             "village_intensity": {},
+#             "total_population": 0,
+#             "total_villages": 0,
+#         }, {"labels": [], "values": []}
+
+
 def get_socio_economic_caste_data(state, district, block):
     try:
-        file_path = (
-            DATA_DIR_TEMP
-            + state.upper()
-            + "/"
-            + district.upper()
-            + "/"
-            + district.lower()
-            + "_"
-            + block.lower()
-            + ".xlsx"
-        )
+        # Load data from KYL JSON instead of Excel
+        mws_data = load_kyl_filter_data(state, district, block)
+        village_data = load_kyl_village_data(state, district, block)
 
-        df_social = read_sheet(file_path, "social_economic_indicator")
-
+        # --------------------------------------------------
+        # 1. Existing village-level caste pattern
+        # --------------------------------------------------
         village_pattern = {}
         village_intensity = {}
 
-        # Initialize all village IDs with False and 0 intensity
-        for village_id in df_social["village_id"]:
-            village_pattern[village_id] = False
-            village_intensity[village_id] = 0.0
-
-        # Define weights for each indicator
-        indicator_weights = {
-            "indicator1": 0.5,  # SC_percent > 17
-            "indicator2": 0.5,  # ST_percent > 33
-        }
-
-        # Process each village
         indicator1_villages = set()
         indicator2_villages = set()
 
-        for index, row in df_social.iterrows():
-            village_id = row["village_id"]
-            sc_percent = row.get("SC_percent", 0)
-            st_percent = row.get("ST_percent", 0)
+        for village_key, village in village_data.items():
+            village_id = village.get("village_id", village_key)
 
-            # Indicator 1: SC_percent > 17
-            if pd.notna(sc_percent) and float(sc_percent) > 17:
-                indicator1_villages.add(village_id)
+            try:
+                sc_percent = float(village.get("percent_sc_population", -9999))
+                st_percent = float(village.get("percent_st_population", -9999))
+            except (TypeError, ValueError):
+                sc_percent = -9999
+                st_percent = -9999
 
-            # Indicator 2: ST_percent > 33
-            if pd.notna(st_percent) and float(st_percent) > 33:
-                indicator2_villages.add(village_id)
+            indicator1 = sc_percent != -9999 and sc_percent > 17
+            indicator2 = st_percent != -9999 and st_percent > 33
 
-        # Calculate intensity for each village
-        for village_id in village_intensity.keys():
-            intensity = 0.0
+            village_pattern[village_id] = indicator1 and indicator2
 
-            # Add weight if indicator 1 passed
-            if village_id in indicator1_villages:
-                intensity += indicator_weights["indicator1"]
-
-            # Add weight if indicator 2 passed
-            if village_id in indicator2_villages:
-                intensity += indicator_weights["indicator2"]
-
+            intensity = (0.5 if indicator1 else 0) + (
+                0.5 if indicator2 else 0
+            )
             village_intensity[village_id] = round(intensity, 2)
 
-            # Mark as True if ALL indicators passed
-            if intensity >= 1.0:
-                village_pattern[village_id] = True
+            if indicator1:
+                indicator1_villages.add(village_key)
 
-        # Find villages that passed BOTH indicators (for population calculation)
-        matched_villages = indicator1_villages.intersection(indicator2_villages)
+            if indicator2:
+                indicator2_villages.add(village_key)
 
-        # Calculate total population and SC/ST populations for matched villages
+        # Villages passing both existing indicators
+        matched_villages = indicator1_villages.intersection(
+            indicator2_villages
+        )
+
+        # --------------------------------------------------
+        # 2. Existing caste population and pie chart
+        # --------------------------------------------------
         total_population = 0
         sc_population = 0
         st_population = 0
 
-        for index, row in df_social.iterrows():
-            village_id = row["village_id"]
+        for village_key in matched_villages:
+            village = village_data.get(village_key, {})
 
-            if village_id in matched_villages:
-                population = row.get("total_population_count", 0)
+            try:
+                population = float(village.get("total_population", 0))
+                sc_percent = float(village.get("percent_sc_population", 0))
+                st_percent = float(village.get("percent_st_population", 0))
 
-                if pd.notna(population):
-                    pop_value = float(population)
-                    total_population += pop_value
+                if population <= 0:
+                    continue
 
-                    # Calculate SC and ST populations
-                    sc_percent = row.get("SC_percent", 0)
-                    st_percent = row.get("ST_percent", 0)
+                total_population += population
+                sc_population += (sc_percent / 100) * population
+                st_population += (st_percent / 100) * population
 
-                    if pd.notna(sc_percent):
-                        sc_population += (float(sc_percent) / 100) * pop_value
-                    if pd.notna(st_percent):
-                        st_population += (float(st_percent) / 100) * pop_value
+            except (TypeError, ValueError):
+                continue
 
-        # Calculate Others population
-        others_population = total_population - sc_population - st_population
+        others_population = (
+            total_population - sc_population - st_population
+        )
 
-        # Prepare pie chart data
         caste_pie_chart = {
-            "labels": ["SC (Scheduled Caste)", "ST (Scheduled Tribe)", "Others"],
+            "labels": [
+                "SC (Scheduled Caste)",
+                "ST (Scheduled Tribe)",
+                "Others",
+            ],
             "values": [
                 round(sc_population, 0),
                 round(st_population, 0),
@@ -3734,18 +3847,129 @@ def get_socio_economic_caste_data(state, district, block):
             ],
         }
 
+        # --------------------------------------------------
+        # 3. Load Multi-sector Vulnerability pattern
+        # --------------------------------------------------
+        block_patterns = load_block_patterns()
+
+        caste_patterns = (
+            block_patterns
+            .get("Production_system", {})
+            .get("Socio_economic", {})
+            .get("observed_stresses", {})
+            .get("Socio-economic", [])
+        )
+
+        caste_pattern = next(
+            (
+                pattern for pattern in caste_patterns
+                if pattern.get("Name") == "multi_sector_vulnerability"
+            ),
+            None
+        )
+
+        if not caste_pattern:
+            raise ValueError(
+                "Multi-sector Vulnerability pattern not found"
+            )
+
+        # --------------------------------------------------
+        # 4. MWS-level indicator calculation and evaluation
+        # --------------------------------------------------
+        mws_pattern = {}
+        mws_intensity = {}
+
+        for mws_id, mws_row in mws_data.items():
+            row = dict(mws_row)
+
+            village_ids = row.get("mws_intersect_villages", [])
+            valid_villages = []
+
+            for village_id in village_ids:
+                village = village_data.get(str(village_id))
+
+                if not village:
+                    continue
+
+                try:
+                    population = float(
+                        village.get("total_population", 0)
+                    )
+                    sc_st_percent = float(
+                        village.get("percent_sc_st_population", -9999)
+                    )
+                    literacy = float(
+                        village.get("literacy_level", -9999)
+                    )
+
+                    if (
+                        population > 0
+                        and sc_st_percent != -9999
+                        and literacy != -9999
+                    ):
+                        valid_villages.append(
+                            (population, sc_st_percent, literacy)
+                        )
+
+                except (TypeError, ValueError):
+                    continue
+
+            total_pop = sum(
+                population
+                for population, _, _ in valid_villages
+            )
+
+            if total_pop > 0:
+                row["st_sc_percent"] = sum(
+                    population * sc_st_percent
+                    for population, sc_st_percent, _ in valid_villages
+                ) / total_pop
+
+                row["literacy_rate"] = sum(
+                    population * literacy
+                    for population, _, literacy in valid_villages
+                ) / total_pop
+            else:
+                row["st_sc_percent"] = -9999
+                row["literacy_rate"] = -9999
+
+            trigger, intensity = evaluate_pattern(
+                caste_pattern, row
+            )
+
+            mws_pattern[mws_id] = trigger
+            mws_intensity[mws_id] = intensity
+
+        # --------------------------------------------------
+        # 5. Pattern description and conditions
+        # --------------------------------------------------
+        conditions = [
+            signal.get("description") or signal.get("template")
+            for signal in caste_pattern.get("Signals", [])
+        ]
+
+        comment = caste_pattern.get("Comment", "")
+        description = comment.split("Further validation")[0].strip()
+
+        # --------------------------------------------------
+        # 6. Final response
+        # --------------------------------------------------
         result = {
             "village_pattern": village_pattern,
             "village_intensity": village_intensity,
             "total_population": round(total_population, 0),
             "total_villages": len(matched_villages),
+            "mws_pattern": mws_pattern,
+            "mws_intensity": mws_intensity,
+            "conditions": conditions,
+            "description": description,
         }
 
         return result, caste_pie_chart
 
     except Exception as e:
-        logger.info(
-            "Not able to access excel for %s district, %s block for Socio Caste Data: %s",
+        logger.exception(
+            "Not able to generate Socio Caste Data for %s district, %s block: %s",
             district,
             block,
             e,
@@ -3756,9 +3980,74 @@ def get_socio_economic_caste_data(state, district, block):
             "village_intensity": {},
             "total_population": 0,
             "total_villages": 0,
+            "mws_pattern": {},
+            "mws_intensity": {},
+            "conditions": [],
+            "description": "",
         }, {"labels": [], "values": []}
 
+def get_water_security_safety_domestic_use_data(state, district, block):
+    block_patterns = load_block_patterns()
 
+    health_patterns = (
+        block_patterns.get("Production_system", {})
+        .get("Socio_economic", {})
+        .get("observed_stresses", {})
+        .get("Health", [])
+    )
+
+    pattern = next(
+        (
+            p for p in health_patterns
+            if p.get("Name") == "water_security_safety_domestic_use"
+        ),
+        None
+    )
+
+    if not pattern:
+        logger.warning("Health pattern not found")
+        return {}
+
+    mws_data = load_kyl_filter_data(state, district, block)
+
+    mws_pattern = {}
+    mws_intensity = {}
+
+    for mws_id, row in mws_data.items():
+        row = row.copy()
+
+        terrain_id = row.get("terrainCluster_ID")
+
+        if terrain_id == 1:
+            row["terrain_cluster"] = "plain"
+        elif terrain_id == 3:
+            row["terrain_cluster"] = "non_plain"
+
+        triggered, intensity = evaluate_pattern(pattern, row)
+
+        mws_pattern[mws_id] = triggered
+        mws_intensity[mws_id] = intensity
+
+    conditions = [
+        signal.get("description") or signal.get("template")
+        for signal in pattern.get("Signals", [])
+    ]
+
+    description = (
+        pattern.get("Comment", "")
+        .split("Further validation")[0]
+        .strip()
+    )
+
+    return {
+        "mws_pattern": mws_pattern,
+        "mws_intensity": mws_intensity,
+        "total_mws": len(mws_data),
+        "matched_mws": sum(mws_pattern.values()),
+        "conditions": conditions,
+        "description": description,
+    }
+    
 def get_socio_economic_nrega_data(state, district, block):
     try:
         file_path = (

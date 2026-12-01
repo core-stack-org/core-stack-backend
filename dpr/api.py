@@ -96,6 +96,7 @@ from .gen_tehsil_report import (
     get_socio_economic_nrega_data,
     get_fishery_water_potential_data,
     get_agroforestry_transition_data,
+    get_water_security_safety_domestic_use_data,
 )
 from .gen_village_report import (
     load_block_sheets,
@@ -669,6 +670,9 @@ def generate_tehsil_report(request):
         socio_caste, caste_pie = get_socio_economic_caste_data(
             result["state"], result["district"], result["block"]
         )
+        health_data = get_water_security_safety_domestic_use_data(
+    result["state"], result["district"], result["block"]
+)
         socio_nrega, nrega_pie = get_socio_economic_nrega_data(
             result["state"], result["district"], result["block"]
         )
@@ -716,6 +720,7 @@ def generate_tehsil_report(request):
             "mining_presence_json": json.dumps(mining_presence),
             "mining_pie_json": json.dumps(mining_pie),
             "socio_caste_json": json.dumps(socio_caste),
+            "health_data_json": json.dumps(health_data),
             "caste_pie_json": json.dumps(caste_pie),
             "socio_nrega_json": json.dumps(socio_nrega),
             "nrega_pie_json": json.dumps(nrega_pie),
@@ -791,6 +796,9 @@ def generate_tehsil_patterns_data(request):
         socio_caste, caste_pie = get_socio_economic_caste_data(
             result["state"], result["district"], result["block"]
         )
+        health_data = get_water_security_safety_domestic_use_data(
+    result["state"], result["district"], result["block"]
+)
         socio_nrega, nrega_pie = get_socio_economic_nrega_data(
             result["state"], result["district"], result["block"]
         )
@@ -834,6 +842,7 @@ def generate_tehsil_patterns_data(request):
             "mining_presence_json": json.dumps(mining_presence),
             "mining_pie_json": json.dumps(mining_pie),
             "socio_caste_json": json.dumps(socio_caste),
+            "health_data_json": json.dumps(health_data),
             "caste_pie_json": json.dumps(caste_pie),
             "socio_nrega_json": json.dumps(socio_nrega),
             "nrega_pie_json": json.dumps(nrega_pie),
