@@ -53,13 +53,30 @@ regenerate_param = openapi.Parameter(
     required=False,
 )
 
-# MWS Parameters
+# MWS / Waterbody Parameters
 uuid_id_param = openapi.Parameter(
     "uid",
     openapi.IN_QUERY,
-    description="Unique waterbodies identifier (e.g. '12_100174_104')",
+    description="Unique waterbody identifier (e.g. '12_100174_104')",
     type=openapi.TYPE_STRING,
     required=True,
+)
+
+optional_uid_param = openapi.Parameter(
+    "uid",
+    openapi.IN_QUERY,
+    description="Optional unique waterbody identifier to filter to one feature (e.g. '12_100174_104')",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+waterbody_layer_param = openapi.Parameter(
+    "layer",
+    openapi.IN_QUERY,
+    description="Geometry layer to return: 'waterbody' (default, waterbody polygons) or 'zoi' (zone-of-influence buffer rings)",
+    type=openapi.TYPE_STRING,
+    enum=["waterbody", "zoi"],
+    required=False,
 )
 
 # File Type Parameters
@@ -109,8 +126,8 @@ waterbodies_success_example = {
             "waterbody_name": "Talab",
             "water": 1,
             "sum": 2.56,
-            "zoi": 3,
-            "zoi_area": 10.13,
+            "zoi_radius": 385.0,
+            "zoi_area": 46.57,
             "zoi_properties": {
                 "cropping_intensity_2017": 1.23,
                 "total_cropable_area_ever_hydroyear_2017_2024": 50.02,
@@ -157,8 +174,8 @@ waterbodies_by_admin_schema = {
     **Returns**
     The full inventory. Each record includes ``UID``, ``MWS_UID``,
     ``waterbody_name``, detected-water flag, area (``sum``), zone of
-    influence (``zoi``, ``zoi_area``), and ``zoi_properties`` such as
-    cropping intensity and cropable area.
+    influence (``zoi_radius`` in meters, ``zoi_area`` in hectares), and
+    ZOI cropping intensity and cropable area metrics.
 
     **Related**
     Retrieve a waterbody
@@ -306,7 +323,8 @@ Delhi students and implemented by the Core Stack team.
 **Returns**
 ``{status, error_message, data}``. ``data`` is the full inventory with
 field units. Each record includes ``UID``, ``MWS_UID``,
-``waterbody_name``, area, ``zoi``, and ``zoi_properties``.
+``waterbody_name``, area, ``zoi_radius`` (m), ``zoi_area`` (ha), and
+annual cropping metrics.
 
 **Related**
 Retrieve a waterbody
@@ -327,3 +345,71 @@ Retrieves one remotely sensed waterbody by ``uid``.
 **Related**
 List remotely sensed waterbodies
 """
+
+waterbody_geometries_example = {
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "properties": {
+                "UID": "12_100174_104",
+                "MWS_UID": "12_100174",
+                "waterbody_name": "Talab",
+                "area_ored": 2.56,
+            },
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[75.1, 25.2], [75.11, 25.2], [75.11, 25.21], [75.1, 25.2]]],
+            },
+        }
+    ],
+}
+
+waterbody_geometries_schema = {
+    "method": "get",
+    "operation_id": "get_waterbody_geometries",
+    "operation_summary": "Get waterbody or ZOI geometries",
+    "operation_description": """
+    Returns GeoJSON polygon geometries for surface waterbodies (``layer=waterbody``,
+    default) or their Zone of Influence buffer rings (``layer=zoi``) in a tehsil.
+    Optionally pass ``uid`` to return a single feature.
+    """,
+    "manual_parameters": [
+        state_param,
+        district_param,
+        tehsil_param,
+        optional_uid_param,
+        waterbody_layer_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - GeoJSON FeatureCollection of waterbody or ZOI geometries.",
+            examples={"application/json": waterbody_geometries_example},
+        ),
+        400: bad_request_response,
+        401: unauthorized_response,
+        404: not_found_response,
+        500: internal_error_response,
+        502: openapi.Response(description="Bad Gateway - Upstream GeoServer/local layer error"),
+    },
+    "tags": ["Waterbody APIs v1"],
+}
+
+waterbody_geometries_schema_v2 = v2_waterbodies_schema_from(
+    waterbody_geometries_schema,
+    "get_waterbody_geometries_v2",
+    "get_waterbody_geometries/",
+)
+waterbody_geometries_schema_v2["responses"] = {
+    **waterbody_geometries_schema["responses"],
+    200: openapi.Response(
+        description="Success - GeoJSON FeatureCollection wrapped in v2 envelope.",
+        examples={
+            "application/json": {
+                "status": "success",
+                "error_message": None,
+                "data": waterbody_geometries_example,
+            }
+        },
+    ),
+}

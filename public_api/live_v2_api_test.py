@@ -47,9 +47,10 @@ EXPECTED_MWS_FORTNIGHT_UNITS = {
 
 EXPECTED_WATERBODY_METADATA_UNITS = {
     "UID": "id",
+    "MWS_UID": "id",
     "sum": "ha",
     "total_cropable_area_ever_hydroyear": "ha",
-    "zoi": "count",
+    "zoi_radius": "m",
     "zoi_area": "ha",
 }
 
