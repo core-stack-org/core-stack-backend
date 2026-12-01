@@ -1,4 +1,38 @@
 {
+  "agroecological": {
+    "description": "Dataset created by the Consortium of Agroecological Transformation (CAT) of organisations actively engaged in agroecological practices, representing civil society organisations, non-profits, and grassroots groups working across rural blocks and districts. Contains information about the organisation's operational location and includes attributes such as organisation name, type, the agroecological domains they work in (e.g. cultivation practices, soil conservation, livestock management, seed management, watershed management), contact details, and the date of registration. Suitable for mapping civil society presence, identifying agroecological practice coverage, and supporting planning of landscape restoration initiatives.",
+    "type": "vector",
+    "variables": {
+      "contact_person": {
+        "type": "string",
+        "description":"name of the primary contact person at the organisation"
+      },
+      "created_at": {
+        "type": "string",
+        "description":"date the organisation record was registered in the system"
+      },
+      "domains": {
+        "type": "string",
+        "description":"array of agroecological practice domains the organisation works in ( Agroforestry, Cultivation practices, Extension services, Fisheries, Livelihoods, Livestock management, Pasture lands, Seed management, Soil conservation, Watershed management)"
+      },
+      "email": {
+        "type": "string",
+        "description":"contact email address of the organisation or representative"
+      },
+      "organization_name": {
+        "type": "string",
+        "description":"name of the organisation engaged in agroecological practices"
+      },
+      "organization_type": {
+        "type": "string",
+        "description":"category of organisation"
+      },
+      "UID": {
+        "type": "string",
+        "description":"unique identifier of micro watershed"
+      }
+    }
+  },
   "antyodaya": {
     "description": "These metrics are derived from the Government of India-led Mission Antyodaya Survey, carried out across India between 2018-2020, collecting village-level data on a wide range of indicators related to areas like health, education, infrastructure, economic activity, etc.",
     "type": "vector",
@@ -2243,6 +2277,28 @@
       }
     }
   },
+  "factory_csr": {
+    "description": "The dataset is derived from the Annual Survey of Industries (ASI) 2018 data frame by the Ministry of Statistics and Programme Implementation (MOSPI), Government of India. It contains information on registered industrial units across Indian districts, including details like state, district, industry code (NIC 2008), total persons engaged, and factory name. Geographic coordinates were obtained by geocoding the address. Suitable for spatial analysis of industrial presence, workforce distribution, proximity-based assessments, and binary filtering of villages or planning units by factory presence.",
+    "type": "vector",
+    "variables": {
+      "ADDRESS": {
+        "type": "string",
+        "description": "full registered address of the company including phone, fax, and email contact details"
+      },
+      "Company_Name": {
+        "type": "string",
+        "description": "registered name of the industrial unit or factory."
+      },
+      "LOCATION T": {
+        "type": "string",
+        "description": "type of office location (Registered office, Branch office)."
+      },
+      "UID": {
+        "type": "string",
+        "description": "unique identifier of micro watershed."
+      }
+    }
+  },
   "forest_fire": {
     "description": "Detection and monitoring of forest fires is critical for understanding ecosystem disturbances, carbon emissions, and risks to forest-dependent livelihoods. To characterize the spatial and temporal variability of fire activity, the analysis uses satellite-derived Fire Radiative Power (FRP) and fire-day observations. Fire intensity and fire frequency are summarized at the microwatershed level using annualized and multi-year fire indicators.",
     "type": "vector",
@@ -2310,6 +2366,29 @@
         "description": "unique identifier for the micro watershed"
       }
     }
+  },
+  "green_credit": {
+    "description": "Dataset of land parcels registered under India's Green Credit Programme (GCP) sourced from the MoEFCC Green Credit Registry - [Land Inventory Portal](https://www.moefcc-gcp.in/registry/land-inventory).\nEach feature represents a land parcel available for afforestation or ecosystem restoration, administered by forest departments at the state and district level. Parcel boundaries are derived from KML files published on the registry and are suitable for restoration planning, ecological indicator computation (tree cover gain, soil type, proximity to settlements), and integration into landscape restoration applications.",
+    "type": "vector",
+    "variables": {
+      "division": {
+        "type": "string",
+        "description": "division name."
+      },
+      "kml_url": {
+        "type": "string",
+        "description": "path."
+      },
+      "land_info": {
+        "type": "string",
+        "description": "land information."
+      },
+      "UID": {
+        "type": "string",
+        "description": "unique identifier of micro watershed."
+      }
+    }
+
   },
   "hydrological_annual": {
     "description": "Annual water balance map for India. Data to compute the water balance for each microwatershed as rainfall - evapotranspiration - runoff, along with the specific yield obtained from aquifer data are used to estimate the change in depth to water. Note that this only takes the vertical flux into account and hence is likely to suffer from accuracy issues in the absence of accounting for lateral flow through the underlying aquifer. \n\nThe vector data contains timeseries of annual mean precipitation (in mm), runoff (in mm), evapotranspiration (in mm), water balance (in mm), and cumulative water balance since 2017 as an indicator of cumulative surplus or deficit, for each microwatershed.\n\nDetails of methodology can be found in the technical manual and the codebase on [github](https://github.com/core-stack-org/core-stack-backend/blob/main/computing/mws/well_depth.py).",
@@ -3003,6 +3082,25 @@
       }
     }
   },
+  "lcw_conflict": {
+    "description": "Land Conflict Watch is an independent network of researchers studying land, climate change and natural resource disputes in India to facilitate better decision-making on investments and governance. The map has been generated from data accessed from their [platform](https://www.landconflictwatch.org/) in August 2025.",
+    "type": "vector",
+    "variables": {
+      "link_to_conflict": {
+        "type": "string",
+        "description":"URL link to the conflict"
+      },
+      "title_of_conflict": {
+        "type": "string",
+        "description":"title / headline of the conflict"
+      },
+      "UID": {
+        "type": "string",
+        "description":"unique identifier of micro watershed"
+      }
+    }
+
+  },
   "livestock": {
     "description": "Livestock are a central part of the rural economy -- a store of savings, insurance against crop failure, a daily income through milk, and a livelihood base for landless and marginal households. The Livestock Census, conducted periodically by the Department of Animal Husbandry and Dairying together with the State Governments and Union Territories, is the principal source of livestock data in the country. This layer publishes village-level headcounts from the 20th Livestock Census (reference year 2019) for the five major species groups -- cattle, buffalo, sheep, goat, and pig. It complements the land, water, and facilities layers, since grazing pressure bears on commons and watershed health, livestock water demand matters for water budgeting, and dairy and meat production potential depends on the local livestock mix.",
     "type": "vector",
@@ -3477,6 +3575,32 @@
       "UID": {
         "type": "string",
         "description": "unique identifier"
+      }
+    }
+  },
+  "mining": {
+    "description": "Map of mining projects data as accompanied in the [report](https://www.3ieimpact.org/sites/default/files/2019-03/IE92-India-Environmental-clearance.pdf): “Harnessing transparency initiatives to improve India’s environmental clearance process for the mineral mining sector” by Pande et al (2019).",
+    "type": "vector",
+    "variables": {
+      "division": {
+        "type": "string",
+        "description": "divison name"
+      },
+      "proposal": {
+        "type": "string",
+        "description": "description of proposal"
+      },
+      "sector_moefcc": {
+        "type": "string",
+        "description": "sector category"
+      },
+      "UID": {
+        "type": "string",
+        "description": "unique identifier of micro watershed"
+      },
+      "village": {
+        "type": "string",
+        "description": "village name "
       }
     }
   },
@@ -4977,18 +5101,317 @@
         "description": "area in hectares",
         "unit": "hectares"
       },
-      "class_code": {
-        "type": "integer",
-        "description": "code of the class(Safe=1, Semi-Critical=2, Critical=3, Over-Exploited=4, Saline=5)"
-      },
-      "class_name": {
+      "class_name_2011": {
         "type": "string",
-        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline)"
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2011."
       },
-      "soge_dev_percent": {
+      "class_name_2013": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2013."
+      },
+      "class_name_2017": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2017."
+      },
+      "class_name_2020": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2020."
+      },
+      "class_name_2022": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2022."
+      },
+      "class_name_2023": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2023."
+      },
+      "class_name_224": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2024."
+      },
+      "class_name_2025": {
+        "type": "string",
+        "description": "ground water resource categorization(Safe, Semi-Critical, Critical, Over-Exploited, Saline, Lake, Hilly Area) for year 2025."
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2011": {
         "type": "float",
-        "description": "stage of ground water development in percentage",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2011",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2013": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2013",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2017": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2017",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2020": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2020",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2022": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2022",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2023": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2023",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2024": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2024",
+        "unit": "bcm"
+      },
+      "extraction_for_domestic_and_industrial_in_bcm_2025": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for domestic and industrial (in bcm) in year 2025",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2011": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2011",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2013": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2013",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2017": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2017",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2020": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2020",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2022": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2022",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2023": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2023",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2024": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2024",
+        "unit": "bcm"
+      },
+      "extraction_for_irrigation_in_bcm_2025": {
+        "type": "float",
+        "description": "groundwater withdrawal or extraction for irrigation in year 2025",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2011": {
+        "type": "float",
+        "description": "groundwater availability in year 2011",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2013": {
+        "type": "float",
+        "description": "groundwater availability in year 2013",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2017": {
+        "type": "float",
+        "description": "groundwater availability in year 2017",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2020": {
+        "type": "float",
+        "description": "groundwater availability in year 2020",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2022": {
+        "type": "float",
+        "description": "groundwater availability in year 2022",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2023": {
+        "type": "float",
+        "description": "groundwater availability in year 2023",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2024": {
+        "type": "float",
+        "description": "groundwater availability in year 2024",
+        "unit": "bcm"
+      },
+      "groundwater_availability_in_bcm_2025": {
+        "type": "float",
+        "description": "groundwater availability in year 2025",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2011": {
+        "type": "float",
+        "description": "groundwater recharge in year 2011",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2013": {
+        "type": "float",
+        "description": "groundwater recharge in year 2013",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2017": {
+        "type": "float",
+        "description": "groundwater recharge in year 2017",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2020": {
+        "type": "float",
+        "description": "groundwater recharge in year 2020",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2022": {
+        "type": "float",
+        "description": "groundwater recharge in year 2022",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2023": {
+        "type": "float",
+        "description": "groundwater recharge in year 2023",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2024": {
+        "type": "float",
+        "description": "groundwater recharge in year 2024",
+        "unit": "bcm"
+      },
+      "groundwater_recharge_in_bcm_2025": {
+        "type": "float",
+        "description": "groundwater recharge in year 2025",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2011": {
+        "type": "float",
+        "description": "natural discharge in year 2011",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2013": {
+        "type": "float",
+        "description": "natural discharge in year 2013",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2017": {
+        "type": "float",
+        "description": "natural discharge in year 2017",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2020": {
+        "type": "float",
+        "description": "natural discharge in year 2020",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2022": {
+        "type": "float",
+        "description": "natural discharge in year 2022",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2023": {
+        "type": "float",
+        "description": "natural discharge in year 2023",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2024": {
+        "type": "float",
+        "description": "natural discharge in year 2024",
+        "unit": "bcm"
+      },
+      "natural_discharge_in_bcm_2025": {
+        "type": "float",
+        "description": "natural discharge in year 2025",
+        "unit": "bcm"
+      },
+      "soge_dev_percent_2011": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2011",
         "unit": "percent"
+      },
+      "soge_dev_percent_2013": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2013",
+        "unit": "percent"
+      },
+      "soge_dev_percent_2017": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2017",
+        "unit": "percent"
+      },
+      "soge_dev_percent_2020": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2020",
+        "unit": "percent"
+      },
+      "soge_dev_percent_2022": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2022",
+        "unit": "percent"
+      },
+      "soge_dev_percent_2023": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2023",
+        "unit": "percent"
+      },
+      "soge_dev_percent_2024": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2024",
+        "unit": "percent"
+      },
+      "soge_dev_percent_2025": {
+        "type": "float",
+        "description": "stage of ground water development in percentage in year 2025",
+        "unit": "percent"
+      },
+      "total_extraction_in_bcm_2011": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2011",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2013": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2013",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2017": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2017",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2020": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2020",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2022": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2022",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2023": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2023",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2024": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2024",
+        "unit": "bcm"
+      },
+      "total_extraction_in_bcm_2025": {
+        "type": "float",
+        "description": "groundwater withdrawal or total extraction in year 2025",
+        "unit": "bcm"
       },
       "UID": {
         "type": "string",
@@ -5395,107 +5818,107 @@
     }
   },
   "solar_power": {
-  "description": "Solar power project vector (point locations of solar projects, with capacity, technology, status and ownership details). This Dataset downloaded form globalenergymonitor.org at India level",
+  "description": "Utility-scale solar power projects in India (operating, under construction and proposed), from the Global Energy Monitor Global Solar Power Tracker. Published by Global Energy Monitor; re-published here.",
   "type": "vector",
   "variables": {
     "Associated Storage": {
       "type": "string",
-      "description": "energy storage associated with the project"
+      "description": "True if a project phase has existing or planned co-located storage"
     },
     "Capacity (MW)": {
       "type": "float",
-      "description": "installed capacity of the project",
+      "description": "Nameplate capacity, or best available data, of the phase in megawatts rounded to its nearest tenth.",
       "unit": "MW"
     },
     "Capacity Rating": {
       "type": "string",
-      "description": "basis on which the capacity is rated (e.g. MWac = megawatts alternating current)"
+      "description": "The reported capacity rating, unknown selected if not provided"
     },
     "City": {
       "type": "string",
-      "description": "city where the project is located"
+      "description": "City, town, village, or township where project is located"
     },
     "Date Last Researched": {
       "type": "string",
-      "description": "date (YYYY-MM-DD) on which the project record was last researched or updated"
+      "description": "Date that this project was last researched by the researcher"
     },
     "GEM location ID": {
       "type": "string",
-      "description": "GEM (Global Energy Monitor) identifier of the project location"
+      "description": "GEM generated ID unique for each project"
     },
     "GEM phase ID": {
       "type": "string",
-      "description": "GEM (Global Energy Monitor) identifier of the project unit/phase"
+      "description": "GEM generated ID unique for each phase"
     },
     "Hydrogen": {
       "type": "string",
-      "description": "indicates whether the project is associated with hydrogen production"
+      "description": "True if a project phase is dedicated for green hydrogen production"
     },
     "Local area (taluk, county)": {
       "type": "string",
-      "description": "local administrative area of the project (taluk, county)"
+      "description": "County, taluk, or district where project is located"
     },
     "Location accuracy": {
       "type": "string",
-      "description": "accuracy of the recorded project location (e.g. exact, approximate)"
+      "description": "Location is Approximate based on using nearest city or other information in data sources, or Location is Exact when explicitly provided in data source"
     },
     "Major area (prefecture, district)": {
       "type": "string",
-      "description": "major administrative area of the project (prefecture, district)"
+      "description": "Prefecture, district, or municipality where project is located"
     },
     "Operator": {
       "type": "string",
-      "description": "company operating the project"
+      "description": "The company that operates the project"
     },
     "Other IDs (location)": {
       "type": "string",
-      "description": "location identifiers from other data sources"
+      "description": "Location identifier from external datasets"
     },
     "Other IDs (unit/phase)": {
       "type": "string",
-      "description": "unit/phase identifiers from other data sources (e.g. OpenStreetMap, TZ, WKSL, GVP)"
+      "description": "Unit or Phase identifier from external datasets"
     },
     "Other Name(s)": {
       "type": "string",
-      "description": "alternative names by which the project is known"
+      "description": "Alternative names, including the name in local script"
     },
     "Owner": {
       "type": "string",
-      "description": "company or companies owning the project"
+      "description": "The company that directly owns the plant"
     },
     "Phase Name": {
       "type": "string",
-      "description": "name of the project phase"
+      "description": "Common name of the project phase"
     },
     "Project Name": {
       "type": "string",
-      "description": "name of the solar project"
+      "description": "Commonly used name"
     },
     "Region": {
       "type": "string",
-      "description": "geographic region of the project (e.g. Asia)"
+      "description": "Region location based on United Nations definition"
     },
     "Retired year": {
       "type": "integer",
-      "description": "year the project was retired",
+      "description": "Year the plant is or is expected to be taken offline",
       "unit": "year"
     },
     "Start year": {
       "type": "integer",
-      "description": "year the project started operating",
+      "description": "Year the project is or is expected to be commissioned",
       "unit": "year"
     },
     "Status": {
       "type": "string",
-      "description": "current status of the project (e.g. operating, construction)"
+      "description": "Status of the project (operating, construction, pre-construction, announced, shelved, mothballed, retired, cancelled)"
     },
     "Subregion": {
       "type": "string",
-      "description": "geographic subregion of the project (e.g. Southern Asia)"
+      "description": "Subregion location based on United Nations definition"
     },
     "Technology Type": {
       "type": "string",
-      "description": "solar technology used (e.g. Assumed PV)"
+      "description": "If the solar installation uses PV (Photovoltaic) technology to create a current or uses heat from the sun to run a turbine"
     },
     "UID": {
       "type": "string",
@@ -5994,103 +6417,103 @@
     }
   },
   "wind_power": {
-  "description": "Wind power project vector (point locations of wind farms, with capacity, installation type, status and ownership details). This Dataset downloaded form globalenergymonitor.org at India level",
+  "description": "Utility-scale wind power projects in India (operating, under construction and proposed), from the Global Energy Monitor Global Wind Power Tracker. Published by Global Energy Monitor; re-published here.",
   "type": "vector",
   "variables": {
     "Associated Storage": {
       "type": "string",
-      "description": "energy storage associated with the project"
+      "description": "True if storage is associated with a project phase"
     },
     "Capacity (MW)": {
       "type": "float",
-      "description": "installed capacity of the project",
+      "description": "Nameplate capacity, or best available data, of the phase in megawatts",
       "unit": "MW"
     },
     "City": {
       "type": "string",
-      "description": "city where the project is located"
+      "description": "City, town, village, or township where project is located"
     },
     "Date Last Researched": {
       "type": "string",
-      "description": "date (YYYY-MM-DD) on which the project record was last researched or updated"
+      "description": "Date that this project was last researched by the researcher"
     },
     "GEM location ID": {
       "type": "string",
-      "description": "GEM (Global Energy Monitor) identifier of the project location"
+      "description": "GEM generated ID unique for each project"
     },
     "GEM phase ID": {
       "type": "string",
-      "description": "GEM (Global Energy Monitor) identifier of the project unit/phase"
+      "description": "GEM generated ID unique for each phase"
     },
     "Hydrogen": {
       "type": "string",
-      "description": "indicates whether the project is associated with hydrogen production"
+      "description": "True if a project phase is dedicated for green hydrogen production"
     },
     "Installation Type": {
       "type": "string",
-      "description": "type of installation (e.g. Onshore, Offshore)"
+      "description": "How the wind turbines are installed"
     },
     "Local area (taluk, county)": {
       "type": "string",
-      "description": "local administrative area of the project (taluk, county)"
+      "description": "County, taluk, or district where project is located"
     },
     "Location accuracy": {
       "type": "string",
-      "description": "accuracy of the recorded project location (e.g. exact, approximate)"
+      "description": "Location is Approximate based on using nearest city or other information in data sources, or Location is Exact when explicitly provided in data source"
     },
     "Major area (prefecture, district)": {
       "type": "string",
-      "description": "major administrative area of the project (prefecture, district)"
+      "description": "Prefecture, district, or municipality where project is located"
     },
     "Operator": {
       "type": "string",
-      "description": "company operating the project"
+      "description": "The company that operates the project"
     },
     "Other IDs (location)": {
       "type": "string",
-      "description": "location identifiers from other data sources"
+      "description": "Location identifier from external dataset"
     },
     "Other IDs (unit/phase)": {
       "type": "string",
-      "description": "unit/phase identifiers from other data sources"
+      "description": "Unit or Phase identifier from external dataset"
     },
     "Other Name(s)": {
       "type": "string",
-      "description": "alternative names by which the project is known"
+      "description": "Alternative names, including the name in local script"
     },
     "Owner": {
       "type": "string",
-      "description": "company or companies owning the project"
+      "description": "The company that directly owns the plant"
     },
     "Phase Name": {
       "type": "string",
-      "description": "name of the project phase"
+      "description": "Common name of the project phase"
     },
     "Project Name": {
       "type": "string",
-      "description": "name of the wind project"
+      "description": "Commonly used name"
     },
     "Region": {
       "type": "string",
-      "description": "geographic region of the project (e.g. Asia)"
+      "description": "Region location based on United Nations definition"
     },
     "Retired year": {
       "type": "integer",
-      "description": "year the project was retired",
+      "description": "Year the plant is taken offline",
       "unit": "year"
     },
     "Start year": {
       "type": "integer",
-      "description": "year the project started operating",
+      "description": "Year the project is or is expected to be commissioned",
       "unit": "year"
     },
     "Status": {
       "type": "string",
-      "description": "current status of the project (e.g. operating, construction)"
+      "description": "Status of the project (operating, construction, pre-construction, announced, shelved, mothballed, retired, cancelled)"
     },
     "Subregion": {
       "type": "string",
-      "description": "geographic subregion of the project (e.g. Southern Asia)"
+      "description": "Subregion location based on United Nations definition"
     },
     "UID": {
       "type": "string",
