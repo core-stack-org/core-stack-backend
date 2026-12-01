@@ -248,6 +248,9 @@ GDRIVE_ADMIN_BOUNDARY_FILE_ID: str = _base_layer("admin boundaries").get(
     "gdrive_id", ""
 )
 
+_tehsil_mws_layer = _base_layer("tehsil_mws", required=False) or {}
+GDRIVE_TEHSIL_MWS_FOLDER_ID: str = _tehsil_mws_layer.get("gdrive_folder_id", "")
+
 # MWS boundaries are now sourced from S3 (see config.yaml); no Google Drive
 # file ID is configured for it anymore.
 _mws_layer = _base_layer("mws", required=False) or {}

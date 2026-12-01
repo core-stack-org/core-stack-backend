@@ -35,7 +35,7 @@
                             "MWS_UID": {
                                 "type": "string",
                                 "description": "Identifier of the micro-watershed associated with the waterbody.",
-                                "unit": "value"
+                                "unit": "id"
                             },
                             "State Name": {
                                 "type": "string",
@@ -60,7 +60,7 @@
                             "area_encroached_percentage": {
                                 "type": "number",
                                 "description": "Area encroached percentage/area field as supplied by the source.",
-                                "unit": "ha"
+                                "unit": "%"
                             },
                             "area_ored": {
                                 "type": "number",
@@ -135,12 +135,12 @@
                             "latitude_dec": {
                                 "type": "number",
                                 "description": "Latitude in decimal degrees, when available.",
-                                "unit": "value"
+                                "unit": "degrees"
                             },
                             "longitude_dec": {
                                 "type": "number",
                                 "description": "Longitude in decimal degrees, when available.",
-                                "unit": "value"
+                                "unit": "degrees"
                             },
                             "manmade_water_body_type_name": {
                                 "type": "string",
@@ -155,7 +155,7 @@
                             "max_depth_water_body_fully_filled": {
                                 "type": "number",
                                 "description": "Value of max depth water body fully filled for the waterbody, when available.",
-                                "unit": "value"
+                                "unit": "m"
                             },
                             "max_stream_order": {
                                 "type": "number",
@@ -325,7 +325,7 @@
                             "water_body_name": {
                                 "type": "string",
                                 "description": "Value of water body name for the waterbody, when available.",
-                                "unit": "value"
+                                "unit": "name"
                             },
                             "water_body_nature_name": {
                                 "type": "string",
@@ -357,15 +357,15 @@
                                 "description": "Total cropable area ever observed across hydroyears.",
                                 "unit": "ha"
                             },
-                            "zoi": {
-                                "type": "number",
-                                "description": "Zone-of-influence value returned by the API.",
-                                "unit": "count"
-                            },
                             "zoi_area": {
                                 "type": "number",
                                 "description": "Area of the zone of influence.",
                                 "unit": "ha"
+                            },
+                            "zoi_radius": {
+                                "type": "number",
+                                "description": "Radius of the zone-of-influence buffer around the waterbody, in meters.",
+                                "unit": "m"
                             }
                         }
                     },
@@ -386,7 +386,7 @@
                             "MWS_UID": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field MWS_UID.",
-                                "unit": ""
+                                "unit": "id"
                             },
                             "State Name": {
                                 "type": "string",
@@ -411,7 +411,7 @@
                             "area_encroached_percentage": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field area_encroached_percentage.",
-                                "unit": ""
+                                "unit": "%"
                             },
                             "area_ored": {
                                 "type": "string",
@@ -486,12 +486,12 @@
                             "latitude_dec": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field latitude_dec.",
-                                "unit": ""
+                                "unit": "degrees"
                             },
                             "longitude_dec": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field longitude_dec.",
-                                "unit": ""
+                                "unit": "degrees"
                             },
                             "manmade_water_body_type_name": {
                                 "type": "string",
@@ -506,7 +506,7 @@
                             "max_depth_water_body_fully_filled": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field max_depth_water_body_fully_filled.",
-                                "unit": ""
+                                "unit": "m"
                             },
                             "max_stream_order": {
                                 "type": "string",
@@ -676,7 +676,7 @@
                             "water_body_name": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field water_body_name.",
-                                "unit": ""
+                                "unit": "name"
                             },
                             "water_body_nature_name": {
                                 "type": "string",
@@ -708,15 +708,15 @@
                                 "description": "Unit or value label for metadata field total_cropable_area_ever_hydroyear.",
                                 "unit": ""
                             },
-                            "zoi": {
-                                "type": "string",
-                                "description": "Unit or value label for metadata field zoi.",
-                                "unit": ""
-                            },
                             "zoi_area": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field zoi_area.",
                                 "unit": ""
+                            },
+                            "zoi_radius": {
+                                "type": "string",
+                                "description": "Unit or value label for metadata field zoi_radius.",
+                                "unit": "m"
                             }
                         }
                     },
@@ -872,7 +872,7 @@
                             "MWS_UID": {
                                 "type": "string",
                                 "description": "Identifier of the micro-watershed associated with the waterbody.",
-                                "unit": "value"
+                                "unit": "id"
                             },
                             "State Name": {
                                 "type": "string",
@@ -897,7 +897,7 @@
                             "area_encroached_percentage": {
                                 "type": "number",
                                 "description": "Area encroached percentage/area field as supplied by the source.",
-                                "unit": "ha"
+                                "unit": "%"
                             },
                             "area_ored": {
                                 "type": "number",
@@ -972,12 +972,12 @@
                             "latitude_dec": {
                                 "type": "number",
                                 "description": "Latitude in decimal degrees, when available.",
-                                "unit": "value"
+                                "unit": "degrees"
                             },
                             "longitude_dec": {
                                 "type": "number",
                                 "description": "Longitude in decimal degrees, when available.",
-                                "unit": "value"
+                                "unit": "degrees"
                             },
                             "manmade_water_body_type_name": {
                                 "type": "string",
@@ -992,7 +992,7 @@
                             "max_depth_water_body_fully_filled": {
                                 "type": "number",
                                 "description": "Value of max depth water body fully filled for the waterbody, when available.",
-                                "unit": "value"
+                                "unit": "m"
                             },
                             "max_stream_order": {
                                 "type": "number",
@@ -1162,7 +1162,7 @@
                             "water_body_name": {
                                 "type": "string",
                                 "description": "Value of water body name for the waterbody, when available.",
-                                "unit": "value"
+                                "unit": "name"
                             },
                             "water_body_nature_name": {
                                 "type": "string",
@@ -1194,15 +1194,15 @@
                                 "description": "Total cropable area ever observed across hydroyears.",
                                 "unit": "ha"
                             },
-                            "zoi": {
-                                "type": "number",
-                                "description": "Zone-of-influence value returned by the API.",
-                                "unit": "count"
-                            },
                             "zoi_area": {
                                 "type": "number",
                                 "description": "Area of the zone of influence.",
                                 "unit": "ha"
+                            },
+                            "zoi_radius": {
+                                "type": "number",
+                                "description": "Radius of the zone-of-influence buffer around the waterbody, in meters.",
+                                "unit": "m"
                             }
                         }
                     },
@@ -1223,7 +1223,7 @@
                             "MWS_UID": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field MWS_UID.",
-                                "unit": ""
+                                "unit": "id"
                             },
                             "State Name": {
                                 "type": "string",
@@ -1248,7 +1248,7 @@
                             "area_encroached_percentage": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field area_encroached_percentage.",
-                                "unit": ""
+                                "unit": "%"
                             },
                             "area_ored": {
                                 "type": "string",
@@ -1323,12 +1323,12 @@
                             "latitude_dec": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field latitude_dec.",
-                                "unit": ""
+                                "unit": "degrees"
                             },
                             "longitude_dec": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field longitude_dec.",
-                                "unit": ""
+                                "unit": "degrees"
                             },
                             "manmade_water_body_type_name": {
                                 "type": "string",
@@ -1343,7 +1343,7 @@
                             "max_depth_water_body_fully_filled": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field max_depth_water_body_fully_filled.",
-                                "unit": ""
+                                "unit": "m"
                             },
                             "max_stream_order": {
                                 "type": "string",
@@ -1513,7 +1513,7 @@
                             "water_body_name": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field water_body_name.",
-                                "unit": ""
+                                "unit": "name"
                             },
                             "water_body_nature_name": {
                                 "type": "string",
@@ -1545,15 +1545,15 @@
                                 "description": "Unit or value label for metadata field total_cropable_area_ever_hydroyear.",
                                 "unit": ""
                             },
-                            "zoi": {
-                                "type": "string",
-                                "description": "Unit or value label for metadata field zoi.",
-                                "unit": ""
-                            },
                             "zoi_area": {
                                 "type": "string",
                                 "description": "Unit or value label for metadata field zoi_area.",
                                 "unit": ""
+                            },
+                            "zoi_radius": {
+                                "type": "string",
+                                "description": "Unit or value label for metadata field zoi_radius.",
+                                "unit": "m"
                             }
                         }
                     },
@@ -1716,6 +1716,38 @@
                 "type": "string",
                 "description": "Error details when the request fails; otherwise null.",
                 "unit": ""
+            }
+        }
+    },
+    "get_waterbody_geometries": {
+        "name": "get_waterbody_geometries",
+        "description": "Returns GeoJSON polygon geometries for surface waterbodies (layer=waterbody, default) or their Zone of Influence buffer rings (layer=zoi) in a tehsil, optionally filtered to a single waterbody UID.",
+        "type": "object",
+        "variables": {
+            "status": {
+                "type": "string",
+                "description": "Indicates whether the request succeeded (v2 envelope).",
+                "unit": ""
+            },
+            "error_message": {
+                "type": "string",
+                "description": "Error details when the request fails; otherwise null (v2 envelope).",
+                "unit": ""
+            },
+            "data": {
+                "type": "object",
+                "description": "GeoJSON FeatureCollection of waterbody polygons or ZOI buffer rings.",
+                "variables": {
+                    "type": {
+                        "type": "string",
+                        "description": "GeoJSON type (FeatureCollection).",
+                        "unit": ""
+                    },
+                    "features": {
+                        "type": "array",
+                        "description": "List of GeoJSON Feature objects with UID, metadata properties (MWS_UID, waterbody_name, area_ored for waterbodies; zoi_radius in m and zoi_area in ha for ZOI), and full-precision polygon geometry."
+                    }
+                }
             }
         }
     }
