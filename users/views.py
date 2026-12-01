@@ -31,12 +31,56 @@ from .serializers import (
     ForgotPasswordSerializer,
     GroupSerializer,
     PasswordChangeSerializer,
+    ResendVerificationEmailSerializer,
     UserProjectGroupSerializer,
     UserRegistrationSerializer,
     UserSerializer,
 )
 
 logger = logging.getLogger(__name__)
+
+
+class EmailVerificationTokenGenerator(PasswordResetTokenGenerator):
+    """Generates one-time signed tokens tied to user email verification state."""
+
+    def _make_hash_value(self, user, timestamp):
+        return f"{user.pk}{timestamp}{user.is_email_verified}{user.email}"
+
+
+email_verification_token_generator = EmailVerificationTokenGenerator()
+
+
+def send_verification_email(request, user):
+    """Build signed verification link and send verification email via SMTP."""
+    token = email_verification_token_generator.make_token(user)
+    uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+    verify_url = request.build_absolute_uri(
+        f"/api/v1/auth/verify-email/{uidb64}/{token}/"
+    )
+
+    html_body = render(
+        request,
+        "email_verification_email.html",
+        {"user": user, "verify_url": verify_url},
+    ).content.decode()
+
+    send_email(
+        subject="Verify Your Email Address - CoRE Stack",
+        text_body=(
+            f"Hi {user.first_name or user.username},\n\n"
+            f"Please verify your email address by clicking the link below:\n"
+            f"{verify_url}\n\n"
+            f"If you did not create an account on CoRE Stack, you can safely ignore this email."
+        ),
+        to_emails=[user.email],
+        html_body=html_body,
+    )
+    logger.info(
+        "Verification email sent for User ID: %s Username: %s",
+        user.id,
+        user.username,
+    )
+    return verify_url
 
 # def verify_recaptcha(token):
 #         try:
@@ -124,20 +168,32 @@ class RegisterView(viewsets.GenericViewSet, generics.CreateAPIView):
 
         return Response(organization_data)
 
-    def post(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+    def create(self, request, *args, **kwargs):
+        source = request.query_params.get("source", "").strip().lower()
+        context = self.get_serializer_context()
+        context["source"] = source
+
+        serializer = self.get_serializer(data=request.data, context=context)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
 
-        refresh = RefreshToken.for_user(user)
+        if source == "dashboard":
+            send_verification_email(request, user)
+            return Response(
+                {
+                    "id": user.id,
+                    "user": UserSerializer(user).data,
+                    "email_verification_required": True,
+                    "message": "Registration successful. Please check your email to verify your account.",
+                },
+                status=status.HTTP_201_CREATED,
+            )
 
+        headers = self.get_success_headers(serializer.data)
         return Response(
-            {
-                "user": UserSerializer(user).data,
-                "token": str(refresh.access_token),
-                "refresh_token": str(refresh),
-            },
+            serializer.data,
             status=status.HTTP_201_CREATED,
+            headers=headers,
         )
     
     
@@ -215,6 +271,21 @@ class LoginView(TokenObtainPairView):
         jwt_auth = JWTAuthentication()
         validated_token = jwt_auth.get_validated_token(token)
         user = jwt_auth.get_user(validated_token)
+
+        if not user.is_email_verified:
+            logger.warning(
+                "Login blocked for unverified email. User ID: %s Username: %s",
+                user.id,
+                user.username,
+            )
+            return Response(
+                {
+                    "detail": "Please verify your email address before logging in.",
+                    "email_not_verified": True,
+                    "email": user.email,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         response.data["user"] = UserSerializer(user).data
 
@@ -772,3 +843,60 @@ class ResetPasswordView(View):
         OutstandingToken.objects.filter(user=user).delete()
 
         return render(request, "password_reset_done.html")
+
+
+class VerifyEmailView(View):
+    """Verify a user's email address via signed one-time link."""
+
+    def _get_user(self, uidb64):
+        try:
+            uid = force_str(urlsafe_base64_decode(uidb64))
+            return User.objects.get(pk=uid)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            return None
+
+    def get(self, request, uidb64, token):
+        user = self._get_user(uidb64)
+        if user is None or not email_verification_token_generator.check_token(
+            user, token
+        ):
+            return render(request, "email_verified_invalid.html", status=400)
+
+        user.is_email_verified = True
+        user.save(update_fields=["is_email_verified"])
+        logger.info(
+            "Email verified successfully. User ID: %s Username: %s",
+            user.id,
+            user.username,
+        )
+        return render(request, "email_verified_done.html")
+
+
+class ResendVerificationEmailView(APIView):
+    """Resend verification email for an unverified user account."""
+
+    permission_classes = [permissions.AllowAny]
+    schema = None
+
+    GENERIC_MSG = (
+        "If an unverified account matches the provided details, "
+        "a verification email has been sent."
+    )
+
+    def post(self, request):
+        serializer = ResendVerificationEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data.get("email")
+        username = serializer.validated_data.get("username")
+
+        user = None
+        if email:
+            user = User.objects.filter(email__iexact=email).first()
+        elif username:
+            user = User.objects.filter(username=username).first()
+
+        if user and not user.is_email_verified and user.email:
+            send_verification_email(request, user)
+
+        return Response({"detail": self.GENERIC_MSG}, status=status.HTTP_200_OK)
