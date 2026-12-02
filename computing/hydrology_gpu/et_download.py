@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 from urllib.parse import urlencode, urlparse
 
 import requests
@@ -128,7 +128,7 @@ class SourceManifest:
     collection: str | None = None
 
 
-def _coerce_date(value, field_name):
+def _coerce_date(value: Any, field_name: str) -> dt.date:
     if isinstance(value, dt.date):
         return value
     if value is None or str(value).strip().lower() in {"", "none", "null"}:
@@ -170,7 +170,6 @@ def _index_range(centres: np.ndarray, low: float, high: float, name: str):
     if inside.size == 0:
         raise ValueError(f"no {name} cell centre lies in [{low}, {high}]")
     return int(inside.min()), int(inside.max())
-
 
 def grid_subset(lat: np.ndarray, lon: np.ndarray, bbox: str) -> GridSubset:
     """The cells whose centres lie inside the bbox: the cells the old service returned."""
@@ -244,8 +243,7 @@ def _fetch_grid(session, product: FldasProduct, stamp: str, bbox: str) -> GridSu
             ) from exc
     return grid_subset(lat, lon, bbox)
 
-
-def _gesdisc_auth():
+def _gesdisc_auth() -> tuple[str, str]:
     username = getattr(settings, "USERNAME_GESDISC", None)
     password = getattr(settings, "PASSWORD_GESDISC", None)
     if not username or not password:
@@ -265,7 +263,7 @@ class _EarthdataSession(requests.Session):
     happens to provide them.
     """
 
-    def rebuild_auth(self, prepared_request, response):
+    def rebuild_auth(self, prepared_request: requests.PreparedRequest, response: requests.Response) -> None:
         headers = prepared_request.headers
         if "Authorization" in headers:
             original_host = urlparse(response.request.url).hostname
@@ -277,7 +275,7 @@ class _EarthdataSession(requests.Session):
                 del headers["Authorization"]
 
 
-def _raise_if_html_response(response, first_chunk: bytes, url: str):
+def _raise_if_html_response(response: requests.Response, first_chunk: bytes, url: str) -> None:
     content_type = response.headers.get("Content-Type", "").lower()
     stripped = first_chunk.lstrip().lower()
     if "text/html" not in content_type and not stripped.startswith((b"<html", b"<!doctype")):
@@ -385,7 +383,7 @@ def _download_file(session, url: str, output_path: Path, overwrite: bool, logger
         tmp_netcdf.unlink(missing_ok=True)
 
 
-def _write_json(path: Path, payload):
+def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle, indent=2, sort_keys=True)
@@ -469,7 +467,7 @@ def _download_records(auth, records, overwrite, logger, max_attempts, retry_dela
     return downloaded_count, skipped_count, failed_count
 
 
-def _invalid_pixel_mask(values: np.ndarray, nodata) -> np.ndarray:
+def _invalid_pixel_mask(values: np.ndarray, nodata: float | None) -> np.ndarray:
     invalid = ~np.isfinite(values)
     if nodata is not None:
         invalid |= values == nodata
@@ -479,11 +477,11 @@ def _invalid_pixel_mask(values: np.ndarray, nodata) -> np.ndarray:
 
 def _fill_raster_band(
     values: np.ndarray,
-    nodata,
+    nodata: float | None,
     *,
     max_search_distance: float,
     smoothing_iterations: int,
-):
+) -> tuple[np.ndarray, int]:
     invalid = _invalid_pixel_mask(values, nodata)
     invalid_count = int(invalid.sum())
     if invalid_count == 0:
@@ -512,7 +510,7 @@ def _patch_fill_raster(
     overwrite: bool,
     max_search_distance: float | None,
     smoothing_iterations: int,
-):
+) -> tuple[str, int, float | None]:
     if output_path.exists() and output_path.stat().st_size > 0 and not overwrite:
         return "skipped", 0, None
 
@@ -559,12 +557,12 @@ def _patch_fill_raster(
 
 
 def _patch_fill_record(
-    record,
-    output_root,
-    overwrite,
-    max_search_distance,
-    smoothing_iterations,
-):
+    record: dict[str, Any],
+    output_root: str | Path,
+    overwrite: bool,
+    max_search_distance: float | None,
+    smoothing_iterations: int,
+) -> tuple[str, dict[str, Any]]:
     input_path = Path(record["path"])
     output_path = Path(output_root) / input_path.name
     patch_record = {
@@ -602,16 +600,16 @@ def _patch_fill_record(
 
 
 def _patch_fill_records(
-    source_name,
-    records,
-    output_root,
+    source_name: str,
+    records: list[dict[str, Any]],
+    output_root: str | Path,
     *,
-    overwrite,
-    logger,
-    max_workers,
-    max_search_distance=None,
-    smoothing_iterations=0,
-):
+    overwrite: bool,
+    logger: logging.Logger,
+    max_workers: int,
+    max_search_distance: float | None = None,
+    smoothing_iterations: int = 0,
+) -> tuple[list[dict[str, Any]], int, int, int, int]:
     patched_count = 0
     skipped_count = 0
     failed_count = 0
@@ -662,22 +660,22 @@ def _patch_fill_records(
 
 
 def download_pan_india_et_assets(
-    output_root,
-    start_date,
-    end_date,
+    output_root: str | Path,
+    start_date: dt.date | str,
+    end_date: dt.date | str,
     *,
-    et_root=None,
-    overwrite=False,
-    fldas_ca_daily_bbox=FLDAS_CA_DAILY_BBOX,
-    fldas_global_monthly_bbox=PAN_INDIA_BBOX,
-    max_attempts=5,
-    retry_delay_seconds=5,
-    max_workers=DEFAULT_MAX_WORKERS,
-    patch_fill=True,
-    patch_fill_max_search_distance=None,
-    patch_fill_smoothing_iterations=0,
-    logger=None,
-):
+    et_root: str | Path | None = None,
+    overwrite: bool = False,
+    fldas_ca_daily_bbox: str = FLDAS_CA_DAILY_BBOX,
+    fldas_global_monthly_bbox: str = PAN_INDIA_BBOX,
+    max_attempts: int = 5,
+    retry_delay_seconds: float = 5,
+    max_workers: int = DEFAULT_MAX_WORKERS,
+    patch_fill: bool = True,
+    patch_fill_max_search_distance: float | None = None,
+    patch_fill_smoothing_iterations: int = 0,
+    logger: logging.Logger | None = None,
+) -> dict[str, Any]:
     """
     Download source ET rasters used by the GEE hydrology flow.
 

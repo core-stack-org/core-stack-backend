@@ -4,6 +4,7 @@ from pathlib import Path
 from logging import Logger
 from dataclasses import dataclass
 import ee
+from typing import Any
 import geedim
 import geopandas as gpd
 import requests
@@ -16,7 +17,7 @@ from .. import utils
 from ..utils import GeoTIFFHandler
 
 
-def _initialize_earth_engine():
+def _initialize_earth_engine() -> None:
     project = getattr(cfg, "GEE_PROJECT_NAME", "")
     try:
         if project:
@@ -51,7 +52,7 @@ class GenericDownloader:
         drive: GoogleDrive = None
     _init_structs = None
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = utils.tif_handler.logger
         self.tif_loader = utils.tif_handler
 
@@ -61,7 +62,7 @@ class GenericDownloader:
         self.gauth = GenericDownloader._init_structs.gauth
         self.drive = GenericDownloader._init_structs.drive
 
-    def download_gdrive_file(self, file_id, path):
+    def download_gdrive_file(self, file_id: str, path: str) -> str:
         if GenericDownloader._init_structs.gauth is None:
             settings_path = Path(__file__).resolve().parents[1] / "pydrive_settings.yaml"
             GenericDownloader._init_structs.gauth = GoogleAuth(settings_file=str(settings_path))
@@ -78,11 +79,11 @@ class GenericDownloader:
 
 
     @staticmethod
-    def empty_folder(folder):
+    def empty_folder(folder: str) -> None:
         shutil.rmtree(folder)
         os.mkdir(folder)
 
-    def load_region(self):
+    def load_region(self) -> ee.Geometry:
         # Load the file - GeoPandas handles FeatureCollection vs Feature automatically
         gdf = gpd.read_file(cfg.BOUNDARY_GEOJSON_PATH)
 
@@ -97,7 +98,8 @@ class GenericDownloader:
         return region
 
     @staticmethod
-    def save_from_gee(collection, region, tif_file_path):
+    # `collection` is an ee.Image that also has the geedim `.gd` accessor (added at runtime), so it is typed Any
+    def save_from_gee(collection: Any, region: ee.Geometry, tif_file_path: str) -> None:
         logger = utils.tif_handler.logger if utils.tif_handler else None
         os.makedirs(os.path.dirname(tif_file_path) or ".", exist_ok=True)
 
@@ -162,5 +164,5 @@ class GenericDownloader:
             else:
                 print(f"Downloaded {tif_file_path} with tiled Earth Engine download")
 
-    def main(self):
+    def main(self) -> Any:
         pass
