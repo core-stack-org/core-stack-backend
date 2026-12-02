@@ -358,17 +358,29 @@ GENERATED_LAYER_FIELD_UNITS = {
     "layer_name": "name",
     "dataset_name": "name",
     "layer_type": "vector|raster|point|custom",
-    "layer_url": "geoserver_wfs_or_wcs_url",
+    "layer_url": "geoserver_wfs_or_wcs_url_or_signed_download_url",
     "layer_version": "version_label",
     "style_url": "style_url_or_empty",
     "gee_asset_path": "earth_engine_asset_id_or_null",
+    "source": "geoserver|local",
+    "delivery": "wfs|wcs|download",
+    "format": "file_format_or_null",
+    "expires_at": "iso8601_or_null_if_never",
 }
+
+
+def _public_layer_entry(layer):
+    if not isinstance(layer, dict):
+        return layer
+    asset = str(layer.get("gee_asset_path") or "")
+    return {**layer, "gee_asset_path": asset if asset.startswith("projects/") else None}
 
 
 def flat_generated_layers_payload(layers):
     """Flat catalog of generated layers with field semantics (not annual/hourly bundles)."""
     if not isinstance(layers, list):
         layers = []
+    layers = [_public_layer_entry(layer) for layer in layers]
     return round_floats(
         {
             "layers": layers,
@@ -807,7 +819,7 @@ def annual_structure_from_dict(item):
     annual = {"time": periods}
     annual_units = {"time": "agricultural_year"}
     fortnight = {"time": []}
-    fortnight_units = {"time": "iso8601", "time_step": "15_days"}
+    fortnight_units = {"time": "iso8601", "time_step": "14_days"}
 
     for metric in metric_names:
         values = [grouped[period].get(metric) for period in periods]
@@ -1115,13 +1127,13 @@ def tehsil_structure_from_dict(payload):
 
 
 def fortnight_structure_from_mws(payload):
-    """GeoServer MWS JSON (15-day / fortnightly steps) -> aligned arrays (Open-Meteo-style keys).
+    """GeoServer MWS JSON (14-day / fortnightly steps) -> aligned arrays (Open-Meteo-style keys).
 
-    Each ``time_series`` row is one period (~15 days); ``date`` is the period start (ISO).
+    Each ``time_series`` row is one period (14 days); ``date`` is the period start (ISO).
     """
     fortnight_units = {
         "time": "iso8601",
-        "time_step": "15_days",
+        "time_step": "14_days",
         "et": "mm",
         "runoff": "mm",
         "precipitation": "mm",

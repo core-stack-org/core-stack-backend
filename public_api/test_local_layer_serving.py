@@ -6,16 +6,22 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
+import requests
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from computing.models import LayerType
 from public_api.api import download_local_layer, query_local_layer
 from public_api.local_layer_serving import (
+    LocalLayerUpstreamError,
     build_local_layer_download_url,
     build_local_layer_query_url,
+    compute_signature,
     extract_relative_layer_path,
+    fetch_local_layer_features,
+    local_layer_tls_verify,
+    local_layer_url_expires_at,
     verify_local_layer_query_signature,
     verify_local_layer_signature,
 )
@@ -303,8 +309,22 @@ class DownloadLocalLayerViewTests(SimpleTestCase):
         env_layer = _fake_layer(
             gee_asset_path="/storage/ssd2tb-01/cs-data/data/layers/maharashtra/buldhana/kahamgaon/drought/secret.env"
         )
-        qs = self._signed_query_string(env_layer)
-        request = self.factory.get(f"/api/v1/download_local_layer/?{qs}")
+        # Signer itself refuses to generate a download URL for disallowed extensions
+        self.assertIsNone(build_local_layer_download_url(env_layer))
+        # Defense-in-depth: even with a valid signature, download_local_layer returns 404
+        env_params = {
+            "path": "maharashtra/buldhana/kahamgaon/drought/secret.env",
+            "state": "Maharashtra",
+            "district": "Buldhana",
+            "block": "Kahamgaon",
+            "workspace": "drought",
+            "layer_type": LayerType.VECTOR,
+            "exp": "0",
+        }
+        env_params["sig"] = compute_signature(env_params, "test-secret")
+        request = self.factory.get(
+            f"/api/v1/download_local_layer/?{urlencode(env_params)}"
+        )
         with patch("computing.config_loader.DATA_DIR", str(self.data_dir)):
             response = download_local_layer(request)
         self.assertEqual(response.status_code, 404)
@@ -385,6 +405,134 @@ class FetchGeneratedLayerUrlsRoutingTests(SimpleTestCase):
             by_name["dup_layer"]["layer_url"],
             "https://geoserver.example/wfs/synced",
         )
+        self.assertEqual(by_name["synced_vec"]["source"], "geoserver")
+        self.assertEqual(by_name["synced_vec"]["delivery"], "wfs")
+        self.assertEqual(by_name["local_only_drought"]["source"], "local")
+        self.assertEqual(by_name["local_only_drought"]["delivery"], "download")
+        # Host filesystem paths must be scrubbed from gee_asset_path
+        self.assertIsNone(by_name["local_only_drought"]["gee_asset_path"])
+
+    @override_settings(
+        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://www.cse.iitd.ac.in/act4dws6",
+        LOCAL_LAYER_SIGNING_SECRET="test-secret",
+        LOCAL_LAYER_URL_TTL_SECONDS=3600,
+    )
+    @patch("public_api.views.Layer")
+    @patch("public_api.views._get_soi_by_name")
+    def test_remote_s3_layer_is_skipped_and_local_reports_expiry_and_format(
+        self, mock_soi, mock_layer_model
+    ):
+        mock_soi.side_effect = [
+            SimpleNamespace(state_name="Uttar Pradesh"),
+            SimpleNamespace(district_name="Jaunpur"),
+            SimpleNamespace(tehsil_name="Badlapur"),
+        ]
+        s3_url = "https://corestack-farm-dataset.s3.ap-south-1.amazonaws.com/uttar pradesh/jaunpur/badlapur.pmtiles"
+        farm = _fake_layer(
+            layer_name="farm_boundaries",
+            gee_asset_path=s3_url,
+            is_sync_to_geoserver=False,
+            is_generated_locally=True,
+        )
+        local = _fake_layer(
+            layer_name="local_only_drought",
+            gee_asset_path="/storage/ssd2tb-01/cs-data/layers/uttar_pradesh/jaunpur/badlapur/drought/drought.gpkg",
+            is_sync_to_geoserver=False,
+            is_generated_locally=True,
+        )
+        versioned = _fake_layer(
+            layer_name="local_versioned",
+            gee_asset_path="/storage/ssd2tb-01/cs-data/layers/uttar_pradesh/jaunpur/badlapur/drought/layer_v1.0",
+            is_sync_to_geoserver=False,
+            is_generated_locally=True,
+        )
+        mock_layer_model.objects.filter.return_value = self._mock_queryset(
+            [farm, local, versioned]
+        )
+
+        by_name = {
+            item["layer_name"]: item
+            for item in fetch_generated_layer_urls("Uttar Pradesh", "Jaunpur", "Badlapur")
+        }
+
+        self.assertNotIn("farm_boundaries", by_name)
+        self.assertEqual(by_name["local_only_drought"]["format"], "gpkg")
+        self.assertIsNotNone(by_name["local_only_drought"]["expires_at"])
+        self.assertIsNone(by_name["local_only_drought"]["gee_asset_path"])
+        self.assertIsNone(by_name["local_versioned"]["format"])
+
+
+class LocalLayerTlsAndErrorTests(SimpleTestCase):
+    def test_tls_verify_setting_parsing(self):
+        for raw, expected in (
+            ("true", True),
+            ("", True),
+            ("false", False),
+            ("0", False),
+            (False, False),
+            ("/etc/core-stack/iitd-ca.pem", "/etc/core-stack/iitd-ca.pem"),
+        ):
+            with self.subTest(raw=raw), override_settings(LOCAL_LAYER_TLS_VERIFY=raw):
+                self.assertEqual(local_layer_tls_verify(), expected)
+
+    def test_expires_at_from_signed_url(self):
+        self.assertIsNone(local_layer_url_expires_at("https://h/x?exp=0&sig=a"))
+        self.assertEqual(
+            local_layer_url_expires_at("https://h/x?exp=1796127379&sig=a"),
+            1796127379,
+        )
+
+    def test_remote_url_and_disallowed_extension_rejected(self):
+        self.assertIsNone(
+            extract_relative_layer_path(
+                "https://corestack-farm-dataset.s3.amazonaws.com/a/b.pmtiles"
+            )
+        )
+        self.assertIsNone(extract_relative_layer_path("s3://bucket/a/b.gpkg"))
+        with override_settings(
+            LOCAL_LAYER_DOWNLOAD_BASE_URL="https://www.cse.iitd.ac.in/act4dws6",
+            LOCAL_LAYER_SIGNING_SECRET="test-secret",
+        ):
+            self.assertIsNone(
+                build_local_layer_download_url(
+                    _fake_layer(
+                        gee_asset_path="/storage/ssd2tb-01/cs-data/layers/a/b/c.pmtiles"
+                    )
+                )
+            )
+
+    @override_settings(
+        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://www.cse.iitd.ac.in/act4dws6",
+        LOCAL_LAYER_SIGNING_SECRET="test-secret",
+        LOCAL_LAYER_TLS_VERIFY="/etc/core-stack/iitd-ca.pem",
+    )
+    @patch(
+        "public_api.local_layer_serving.resolve_queryable_local_file",
+        return_value=(None, None),
+    )
+    @patch("public_api.local_layer_serving.requests.get")
+    def test_upstream_tls_failure_uses_bundle_and_hides_signed_url(
+        self, mock_get, _mock_resolve
+    ):
+        mock_get.side_effect = requests.exceptions.SSLError(
+            "HTTPSConnectionPool(host='www.cse.iitd.ac.in'): /act4dws6/api/v1/query_local_layer/?sig=deadbeef"
+        )
+        with self.assertLogs("public_api.local_layer_serving", level="WARNING") as cm:
+            with self.assertRaises(LocalLayerUpstreamError) as ctx:
+                fetch_local_layer_features(
+                    "maharashtra/buldhana/lonar/hydrology/x.gpkg", uid="4_106034"
+                )
+
+        self.assertEqual(
+            mock_get.call_args.kwargs["verify"], "/etc/core-stack/iitd-ca.pem"
+        )
+        message = str(ctx.exception)
+        self.assertEqual(message, "TLS verification failed for the local layer service.")
+        self.assertNotIn("sig=", message)
+        self.assertNotIn("query_local_layer", message)
+        # Signature must also be redacted in server warning logs
+        self.assertTrue(any("sig=<redacted>" in line for line in cm.output))
+        self.assertFalse(any("deadbeef" in line for line in cm.output))
 
 
 def _create_sample_fortnight_gpkg(path: Path):

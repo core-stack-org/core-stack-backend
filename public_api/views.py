@@ -1,6 +1,8 @@
 import difflib
 import ee
 import os
+from datetime import datetime, timezone
+from pathlib import Path
 import json
 import math
 import tempfile
@@ -42,6 +44,7 @@ from .local_layer_serving import (
     extract_relative_layer_path,
     fetch_local_layer_features,
     local_layer_serving_configured,
+    local_layer_url_expires_at,
 )
 
 # Create your views here.
@@ -319,15 +322,30 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
         if layer_type not in [LayerType.VECTOR, LayerType.POINT, LayerType.RASTER]:
             continue  # Skip unknown types
 
+        expires_at = None
         if layer.is_sync_to_geoserver:
+            source = "geoserver"
             if layer_type in [LayerType.VECTOR, LayerType.POINT]:
                 layer_url = get_url(workspace, layer_name)
+                delivery, layer_format = "wfs", "geojson"
             else:
                 layer_url = raster_tiff_download_url(workspace, layer_name)
+                delivery, layer_format = "wcs", "geotiff"
         else:
             layer_url = build_local_layer_download_url(layer)
             if not layer_url:
                 continue
+            source, delivery = "local", "download"
+            layer_format = _asset_file_format(gee_asset_path)
+            exp = local_layer_url_expires_at(layer_url)
+            if exp:
+                expires_at = datetime.fromtimestamp(exp, tz=timezone.utc).isoformat()
+
+        public_asset_path = (
+            gee_asset_path
+            if str(gee_asset_path or "").startswith("projects/")
+            else None
+        )
 
         layer_data.append(
             (
@@ -339,7 +357,11 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
                     "layer_url": layer_url,
                     "layer_version": layer.layer_version,
                     "style_url": style_url,
-                    "gee_asset_path": gee_asset_path,
+                    "gee_asset_path": public_asset_path,
+                    "source": source,
+                    "delivery": delivery,
+                    "format": layer_format,
+                    "expires_at": expires_at,
                 },
             )
         )
@@ -359,6 +381,13 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
                 latest_layers[name] = (is_synced, entry)
 
     return [entry for _, entry in latest_layers.values()]
+
+
+def _asset_file_format(path_or_url):
+    suffix = Path(str(path_or_url or "").split("?", 1)[0]).suffix.lower().lstrip(".")
+    if not suffix or not suffix[0].isalpha():
+        return None
+    return suffix
 
 
 def get_location_info_by_lat_lon(lat, lon):
@@ -772,7 +801,7 @@ def get_mws_time_series_data(state, district, tehsil, mws_id):
         }
     except UpstreamUnavailable as e:
         return {
-            "error": "GeoServer is temporarily unavailable.",
+            "error": "Layer service is temporarily unavailable.",
             "code": "UPSTREAM_UNAVAILABLE",
             "http_status": status.HTTP_502_BAD_GATEWAY,
             "details": str(e),
