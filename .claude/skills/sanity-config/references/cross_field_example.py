@@ -1,10 +1,11 @@
 """Example cross-field check (cropping intensity). Copy and adapt per pipeline.
 
-The sanity framework checks one field at a time, so relationships between
-fields need an ad hoc script. Derive the relationships from the pipeline code
-(here computing/cropping_intensity/cropping_intensity_local.py), then test them
-on fetched prod data. Findings either reveal a pipeline bug or justify a future
-cross-field rule type in computing/sanity/rules.py.
+Derive the relationships from the pipeline code (here
+computing/cropping_intensity/cropping_intensity_local.py), then test them on
+fetched prod data with a script like this before encoding them as
+`expression` table rules (computing/sanity/GRAMMAR.md). A relationship that
+fails on prod is either a pipeline bug or a wrong assumption; find out which
+before writing the rule.
 
   python -I cross_field_example.py ~/.cache/core-stack-sanity
 """

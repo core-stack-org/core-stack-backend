@@ -1,30 +1,38 @@
-"""Prove each sanity rule can fail: break real data once per rule and re-run it.
+"""Prove each sanity check can fail: break real data once per check and re-run.
 
-A rule that passes on good data proves little; it may be checking nothing. For
-every rule that matches fields in the fetched data, this makes a copy of the
-data violating that rule (value below min, above max, a null, a wrong type, an
-unknown category, or the required fields removed) and checks the rule now fails.
+A check that passes on good data proves little; it may be checking nothing.
+For every check in every rule that applies to the fetched data, this makes a
+copy of the data that violates that check (a value below min_value, a null, a
+wrong type, a repeated key, a dropped required column, a copied column, a row
+that makes an expression false, ...) and checks that the same check now fails
+for the same column, entry or suffix.
 
-  FIRES      the rule caught the injected problem in every field it matches
-  SILENT     the rule passed broken data in at least one field: its fields,
-             pattern or value are wrong for those (they are listed)
-  NO FIELDS  the rule matched nothing in this data, so it can't be tested here
+  FIRES     the check caught the injected problem everywhere it was tried
+  SILENT    the check passed broken data for the listed columns or suffixes
+  NO ROWS   too few usable rows to break this check here (e.g. every key is an
+            ignored placeholder); try another tehsil
+  NOTHING   the check matched nothing in this data, so it couldn't be tried
 
-Each matched field is broken separately, so one good field can't hide others
-that a broad pattern matches by accident. For required_fields, each field is
-dropped on its own; for required_any_field_pattern, all matches are dropped
-together (one match is enough to pass, by design).
+An expression that real data already breaks counts as FIRES (the failure
+proves it can fail); its trial is shown as ALREADY FAILS in the count.
+
+Each matched column is broken separately, so one good column can't hide
+others that a broad glob matches by accident.
 
 Run inside the conda env, from the repo root:
   conda run -n corestackenv python .claude/skills/sanity-config/scripts/mutation_check.py \
-      --configs cropping_intensity [--tehsils jharkhand__dumka__masalia]
+      --configs cropping_intensity [--tehsils jharkhand__dumka__masalia] [--cache DIR]
 """
 
 import argparse
+import dataclasses
 import logging
 import sys
+import traceback
 from pathlib import Path
+from typing import Callable, Iterable, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -35,104 +43,230 @@ DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity"
 sys.path.insert(0, str(REPO_DIR / "computing" / "sanity"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 logging.disable(logging.CRITICAL)
-from run_validation import _load_config, _resolve_sheet_name  # noqa: E402
-from validator import VectorValidator  # noqa: E402
-from validate import expression_groups, rule_fields  # noqa: E402
+from engine import NULL, STRING, match_entry, validate_frame, value_kinds  # noqa: E402
+from schema import ConfigError, Rule, load_config  # noqa: E402
+from validate import load_frames  # noqa: E402
+
+FIRES, SILENT, NO_ROWS, NOTHING = "FIRES", "SILENT", "NO ROWS", "NOTHING"
+ALREADY_FAILS = "ALREADY FAILS"
 
 
-def usable_rows(df: pd.DataFrame, cfg: dict, fields: list) -> pd.Index:
-    """Rows where every field holds a real value (not null, blank or ignored)."""
+def only(config, rule: Rule):
+    """The config reduced to one rule, so a trial re-runs just that rule."""
+    if rule.kind == "table":
+        return dataclasses.replace(config, table_rules=(rule,), column_rules=())
+    return dataclasses.replace(config, table_rules=(), column_rules=(rule,))
+
+
+def fails(report: dict, rule: str, check: str, field: Optional[str] = None) -> bool:
+    return any(
+        not r["passed"] and r["rule"] == rule and r["check"] == check and (field is None or r["field"] == field)
+        for r in report["results"]
+    )
+
+
+def usable_rows(df: pd.DataFrame, columns: Iterable[str], ignore: Iterable) -> pd.Index:
+    """Rows where every column holds a value that isn't null, blank or ignored."""
     ok = pd.Series(True, index=df.index)
-    for f in fields:
-        ok &= df[f].notna() & (df[f].astype(str).str.strip() != "")
-        ok &= ~df[f].isin(cfg.get("ignore_values") or [])
+    ignore = list(ignore or [])
+    for col in columns:
+        kinds = value_kinds(df[col])
+        ok &= kinds != NULL
+        ok &= ~df[col].astype(str).str.strip().eq("")
+        if ignore:
+            ok &= ~df[col].isin(ignore)
     return df.index[ok]
 
 
-def mutate(df: pd.DataFrame, cfg: dict, fields: list) -> pd.DataFrame:
-    """Return a copy of df that should violate the rule for fields."""
-    # Keep geometry so rules see the same columns as in validate.py.
+def as_object(df: pd.DataFrame, col: str) -> None:
+    df[col] = df[col].astype(object)
+
+
+# --- column checks -------------------------------------------------------------
+
+
+def break_column(df: pd.DataFrame, rule: Rule, check: str, col: str) -> Optional[pd.DataFrame]:
+    """A copy of df where check fails for col, or None when there are too few rows."""
+    if df.empty:
+        return None
     broken = df.copy()
-    field, kind = fields[0], cfg["type"]
-    if kind in ("required_fields", "required_any_field_pattern"):
-        return broken.drop(columns=fields)
-    if kind == "unique":
-        rows = usable_rows(broken, cfg, fields)
-        broken.loc[rows[1], fields] = broken.loc[rows[0], fields].values
-        return broken
-    if kind == "max_null_fraction":
-        broken[field] = None
-        return broken
-    if kind == "distinct_columns":
-        broken[fields[1]] = broken[fields[0]]
-        return broken
-    if kind == "expression":
-        # Break the relation in one row where it is checkable: scale the
-        # first referenced number, or relabel the first referenced string.
-        row = usable_rows(broken, cfg, fields)[0]
-        value = broken.loc[row, field]
-        numeric = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
-        if pd.isna(numeric):
-            broken[field] = broken[field].astype(object)
-            broken.loc[row, field] = "__mutated__"
-        else:
-            broken[field] = pd.to_numeric(broken[field], errors="coerce").astype(float)
-            broken.loc[row, field] = float(numeric) * 10 + 1000
-        return broken
+    value = rule.checks[check]
     row = broken.index[0]
-    if kind == "min_value":
-        broken[field] = pd.to_numeric(broken[field], errors="coerce").astype(float)
-        broken.loc[row, field] = float(cfg["value"]) - 1
-    elif kind == "max_value":
-        broken[field] = pd.to_numeric(broken[field], errors="coerce").astype(float)
-        broken.loc[row, field] = float(cfg["value"]) + 1
-    elif kind == "not_null":
-        broken[field] = broken[field].astype(object)
-        broken.loc[row, field] = None
-    elif kind == "allowed_values":
-        broken[field] = broken[field].astype(object)
-        broken.loc[row, field] = "__not_an_allowed_value__"
-    elif kind == "data_type":
-        if str(cfg.get("expected_type", "")).lower() == "string":
-            broken[field] = range(len(broken))
+    if check == "data_type":
+        as_object(broken, col)
+        broken.loc[row, col] = 12345 if value == "string" else ("yes" if value == "boolean" else "not_a_number")
+        if value == "integer":
+            broken.loc[row, col] = 1.5
+    elif check in ("min_value", "max_value"):
+        as_object(broken, col)
+        broken.loc[row, col] = value - 1 if check == "min_value" else value + 1
+    elif check == "allowed_values":
+        as_object(broken, col)
+        numbers = [v for v in value if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if any(isinstance(v, str) for v in value):
+            broken.loc[row, col] = "__not_an_allowed_value__"
+        elif numbers:
+            broken.loc[row, col] = max(numbers) + 1000
         else:
-            broken[field] = broken[field].astype(object)
-            broken.loc[row, field] = "not_a_number"
+            return None
+    elif check == "not_null":
+        as_object(broken, col)
+        broken.loc[row, col] = None
+    elif check == "max_null_fraction":
+        broken[col] = None
+    elif check == "unique":
+        if len(broken) < 2:
+            return None
+        kinds = value_kinds(broken[col])
+        as_object(broken, col)
+        fresh = "__repeated__" if (kinds == STRING).any() else 987654321
+        broken.loc[broken.index[:2], col] = fresh
     else:
-        raise ValueError(f"no mutation for rule type {kind!r}")
+        raise ValueError(f"no mutation for column check {check!r}")
     return broken
 
 
-def check(label: str, df: pd.DataFrame, config: dict, context: str) -> list:
-    validator = VectorValidator(config=config, validation_context=context)
-    cfgs = [c for c in config["rules"] if validator._rule_applies_to_context(c)]
-    problems = []
-    for cfg, rule in zip(cfgs, validator.build_rules()):
-        fields = rule_fields(rule, cfg, df)
-        silent = []
-        if not fields:
-            outcome = "NO FIELDS"
-        else:
-            # One mutation per field, except: required_any (any match passes),
-            # unique (one composite key), distinct_columns (one pair), and
-            # expression (one per suffix it expands to).
-            if cfg["type"] in ("required_any_field_pattern", "unique"):
-                groups = [fields]
-            elif cfg["type"] == "distinct_columns":
-                groups = [[a, b] for i, a in enumerate(fields) for b in fields[i + 1:]][:10]
-            elif cfg["type"] == "expression":
-                groups = expression_groups(rule, df)
+# --- table checks ---------------------------------------------------------------
+
+
+def break_expression(df: pd.DataFrame, config, rule: Rule, form: str, label: str, columns: List[str]) -> str:
+    """Make one usable row false for the expression's suffix label; FIRES, SILENT or NO ROWS."""
+    rows = usable_rows(df, columns, rule.options.get("ignore_values"))
+    if len(rows) == 0:
+        return NO_ROWS
+    for row in rows[:5]:
+        for col in columns:
+            original = df.loc[row, col]
+            number = pd.to_numeric(pd.Series([original]), errors="coerce").iloc[0]
+            candidates = ["__mutated__"] if pd.isna(number) else [
+                float(number) * 10 + 1000, -(abs(float(number)) * 10 + 1000), 0.0,
+            ]
+            # Copying another named column's value breaks relations like a != b.
+            candidates += [df.loc[row, other] for other in columns if other != col]
+            for candidate in candidates:
+                broken = df.copy()
+                as_object(broken, col)
+                broken.loc[row, col] = candidate
+                report = validate_frame(broken, only(config, rule), form, coverage=False)
+                if fails(report, rule.name, "expression", label):
+                    return FIRES
+    return SILENT
+
+
+def table_trials(df: pd.DataFrame, config, rule: Rule, check: str, form: str, baseline: dict
+                 ) -> List[Tuple[str, Callable[[], Optional[str]]]]:
+    """(label, trial) pairs; a trial returns FIRES, SILENT or NO ROWS."""
+    value = rule.checks[check]
+    columns = [c for c in df.columns if c != "geometry"]
+
+    def run(broken, field=None):
+        if broken is None:
+            return NO_ROWS
+        report = validate_frame(broken, only(config, rule), form, coverage=False)
+        return FIRES if fails(report, rule.name, check, field) else SILENT
+
+    trials = []
+    if check == "require_all":
+        for entry in value:
+            matched = match_entry(entry, columns)
+            if matched:
+                trials.append((entry, lambda m=matched, e=entry: run(df.drop(columns=m), e)))
+    elif check == "require_one_of":
+        matched = [c for e in value for c in match_entry(e, columns)]
+        if matched:
+            trials.append((", ".join(value), lambda: run(df.drop(columns=list(dict.fromkeys(matched))))))
+    elif check == "unique_together":
+        lookup = {str(c).lower(): c for c in columns}
+        keys = [lookup.get(n.lower()) for n in value]
+        if all(keys):
+            def dup():
+                rows = usable_rows(df, keys, rule.options.get("ignore_values"))
+                if len(rows) < 2:
+                    return NO_ROWS
+                broken = df.copy()
+                for k in keys:
+                    as_object(broken, k)
+                broken.loc[rows[1], keys] = broken.loc[rows[0], keys].values
+                return run(broken)
+            trials.append((", ".join(keys), dup))
+    elif check == "distinct":
+        matched = list(dict.fromkeys(c for e in value for c in match_entry(e, columns)))
+        if len(matched) >= 2:
+            def copy_pair(a=matched[0], b=matched[1]):
+                min_rows = rule.options.get("min_rows", 3)
+                if len(df) < min_rows:
+                    return NO_ROWS
+                broken = df.copy()
+                series = pd.Series(np.arange(1, len(df) + 1, dtype=float), index=df.index)
+                broken[a] = series
+                broken[b] = series
+                return run(broken, f"{a}, {b}")
+            trials.append((f"{matched[0]}, {matched[1]}", copy_pair))
+    elif check == "expression":
+        for label, cols in baseline["matches"].get(rule.name, {}).items():
+            if not cols:
+                continue
+            if fails(baseline, rule.name, "expression", label):
+                # Real data already breaks it here, which proves it can fail.
+                trials.append((label, lambda: ALREADY_FAILS))
             else:
-                groups = [[f] for f in fields]
-            for group in groups:
-                result = rule.validate(mutate(df, cfg, group))
-                if all(r["passed"] for r in result["results"]):
-                    silent += group
-            outcome = "SILENT" if silent else "FIRES"
-        if outcome != "FIRES":
-            problems.append(f"{label}:{cfg['name']}={outcome}")
+                trials.append((label, lambda l=label, c=cols: break_expression(df, config, rule, form, l, c)))
+    return trials
+
+
+# --- driver -----------------------------------------------------------------------
+
+
+def check_form(label: str, df: pd.DataFrame, config, form: str) -> List[str]:
+    baseline = validate_frame(df, config, form, coverage=False)
+    table_rules, column_rules = config.rules_for(form)
+    problems = []
+
+    def show(rule: Rule, check: str, outcome: str, tried: int, silent: List[str], already: int = 0) -> None:
         detail = f" silent on: {', '.join(silent[:6])}" if silent else ""
-        print(f"    {label:6} {outcome:9} {cfg['name']} ({cfg['type']}, {len(fields)} fields){detail}")
+        if already:
+            detail += f" ({already} already fail on real data)"
+        print(f"    {label:6} {outcome:8} {rule.name}.{check} ({tried} tried){detail}")
+        if outcome != FIRES:
+            problems.append(f"{label}:{rule.name}.{check}={outcome}")
+
+    for rule in table_rules:
+        for check in rule.checks:
+            trials = table_trials(df, config, rule, check, form, baseline)
+            outcomes = [(name, trial()) for name, trial in trials]
+            silent = [n for n, o in outcomes if o == SILENT]
+            if not outcomes:
+                outcome = NOTHING
+            elif silent:
+                outcome = SILENT
+            elif all(o == NO_ROWS for _, o in outcomes):
+                outcome = NO_ROWS
+            else:
+                outcome = FIRES
+            already = sum(o == ALREADY_FAILS for _, o in outcomes)
+            show(rule, check, outcome, len(outcomes), silent, already)
+
+    for rule in column_rules:
+        cols = list(dict.fromkeys(c for e in rule.fields for c in baseline["matches"][rule.name].get(e, [])))
+        for check in rule.checks:
+            silent, no_rows = [], 0
+            for col in cols:
+                broken = break_column(df, rule, check, col)
+                if broken is None:
+                    no_rows += 1
+                    continue
+                report = validate_frame(broken, only(config, rule), form, coverage=False)
+                if not fails(report, rule.name, check, col):
+                    silent.append(col)
+            if not cols:
+                outcome = NOTHING
+            elif silent:
+                outcome = SILENT
+            elif no_rows == len(cols):
+                outcome = NO_ROWS
+            else:
+                outcome = FIRES
+            show(rule, check, outcome, len(cols), silent)
     return problems
 
 
@@ -150,32 +284,40 @@ def main() -> None:
         else sorted(p for p in args.cache.iterdir() if (p / "metadata").is_dir())
     )
 
-    import geopandas as gpd
-
     summary = {}
     for stem in stems:
-        config = _load_config(stem)
         print(f"== {stem}")
+        try:
+            config = load_config(CONFIG_DIR / f"{stem}.yaml")
+        except ConfigError as exc:
+            print("  CONFIG ERROR " + "\n  ".join(exc.problems))
+            summary[stem] = ["config error"]
+            continue
         problems = []
         for tehsil_dir in tehsil_dirs:
             print(f"  {tehsil_dir.name}")
-            vector = tehsil_dir / "vector" / f"{stem}.geojson"
-            if vector.is_file():
-                problems += check("vector", gpd.read_file(vector), config, "vector")
             try:
-                xls = pd.ExcelFile(tehsil_dir / "stats.xlsx")
-                sheet = _resolve_sheet_name(xls, stem, config, None)
-                problems += check("excel", pd.read_excel(xls, sheet_name=sheet), config, "excel")
+                vector_df, excel_df = load_frames(tehsil_dir, stem, config)
             except Exception:
-                pass
+                print("    could not read data:\n" + traceback.format_exc())
+                problems.append(f"{tehsil_dir.name}: unreadable data")
+                continue
+            for form, df in (("vector", vector_df), ("excel", excel_df)):
+                if form not in config.forms:
+                    continue
+                if df is None:
+                    print(f"    {form}: no data")
+                    continue
+                problems += check_form(form, df, config, form)
         summary[stem] = problems
-    print("\n== summary (rules that didn't fire on at least one tehsil)")
+
+    print("\n== summary (checks that didn't fire on at least one tehsil)")
     for stem, problems in summary.items():
         names = {}
         for p in problems:
-            key, outcome = p.rsplit("=", 1)
-            names.setdefault(key, set()).add(outcome)
-        print(f"  {stem}: " + (", ".join(f"{k}({'/'.join(sorted(v))})" for k, v in names.items()) or "all rules fire"))
+            key, _, outcome = p.partition("=")
+            names.setdefault(key, set()).add(outcome or "?")
+        print(f"  {stem}: " + (", ".join(f"{k}({'/'.join(sorted(v))})" for k, v in names.items()) or "all checks fire"))
 
 
 if __name__ == "__main__":

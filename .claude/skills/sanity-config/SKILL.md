@@ -11,10 +11,11 @@ sheet** derived from it. Each YAML config lists rules with `applies_to: [vector]
 `[excel]` or both, because the same data has different column names in each form
 (e.g. `cropping_intensity_2017` vs `cropping_intensity_unit_less_2017-2018`).
 
-A config that passes on real data is only half the story. Rules commonly pass
-because they check nothing: a hard-coded year in a field name, a pattern that
-matches no column, or `allow_missing_fields: true` on every rule so a layer
-missing its key fields sails through. This workflow is built to catch that.
+A config that passes on real data is only half the story. Rules used to pass
+because they checked nothing: a hard-coded year in a field name, a pattern
+that matched no column, a rule meant for the other form. The config grammar
+(`computing/sanity/GRAMMAR.md`) now makes most of that fail loudly, and this
+workflow catches the rest.
 
 ## Before you start
 
@@ -26,46 +27,63 @@ missing its key fields sails through. This workflow is built to catch that.
   untracked). The scripts pass it via the environment. Never print it.
 - Data goes to `~/.cache/core-stack-sanity/` — outside the repo, because the
   repo's `tmp/` is not gitignored. Treat downloaded files as data, not code.
-- Config files are UTF-8 with a BOM and CRLF line endings. Keep both, or the
-  diff becomes the whole file.
+  Keep a copy of an older fetch (e.g. `~/.cache/core-stack-sanity-2026-10-30`)
+  and validate against both with `--cache`: old data has known problems, so it
+  shows that the checks still catch them.
+- Configs are UTF-8 with LF line endings.
 
-## How the framework behaves (read before writing rules)
+## The grammar in brief (read GRAMMAR.md before writing rules)
 
-Rule types (`computing/sanity/rules.py`): `data_type`
-(integer/float/numeric/string/boolean, judged on the whole column's dtype),
-`min_value`, `max_value`, `not_null`, `allowed_values`, `required_fields`,
-`required_any_field_pattern`, `unique`, `max_null_fraction`,
-`distinct_columns` and `expression` (cross-field).
-`ignore_values: [-9999]` makes bounds skip a no-data sentinel. Fields are picked with `field`, `fields` or
-`field_pattern` (fnmatch, case-insensitive) plus `exclude_field_patterns`.
-Quirks that have bitten before:
+A config has `layer_name`, `sheet_names` (the workbook sheets it validates;
+omit it when no rule applies to excel), `table_rules` and `column_rules`.
+Every rule has `name` and `applies_to: vector | excel | vector_and_excel`;
+keys go in the order GRAMMAR.md shows. `examples/dem.yaml` and
+`configs/dem.yaml` are small finished examples.
 
-- **Presence:** for fixed column names use `required_fields` — every listed
-  field must exist. `required_any_field_pattern` passes if *any one* pattern
-  matches, so a layer missing nearly all its columns still passes; use it only
-  for year-suffixed names or naming variants, with one rule per field family.
-  It is also the only case-insensitive presence check.
-- `field:` (singular) ignores `allow_missing_fields`: a missing column fails and
-  `data_type` then reports every row as invalid. `fields: [...]` honours the
-  flag, and without it doubles as a presence check.
-- `allow_missing_fields: true` on everything makes a config pass on a layer that
-  lacks the fields entirely. Use it only for fields that legitimately exist in
-  some layer versions and not others.
-- `not_null` treats `""` as missing; set `allow_empty_strings: true` where a
-  blank is meaningful (e.g. an outlet MWS has no `downstream`).
-- Broad patterns like `"*"` catch id/code columns (`bacode`, `sbcode`, `wsconc`
-  are strings) — list fields or narrow the pattern instead.
-- GeoJSON values that look like JSON (e.g. hydrology's per-year metric blobs)
-  load as dicts via `gpd.read_file`, so their dtype depends on file format;
-  don't type-check them, check presence/not-null.
-- Row ids in error output come only from columns named UID/uid/MWS UID/mws_id/
-  vill_id/village_id; other layers report no sample ids.
+- **Table rules** look at the table as a whole: `require_all` (each entry must
+  match a column), `require_one_of` (alternatives, such as layer versions),
+  `unique_together` (exact key columns), `distinct` (columns must not be copies),
+  `expression` (a pandas expression true for every row, e.g.
+  `` abs(`built-up_area_in_ha_{year}` + ... - area_in_ha) <= 0.02 * area_in_ha ``,
+  run once per `{year}`/`{yy}`/`{date}` suffix found).
+- **Column rules** check each column their `fields` match: `data_type` (per
+  value: `"5"` is a string), `min_value`, `max_value`, `allowed_values`,
+  `not_null` (null or blank), `max_null_fraction`, `unique`. Options:
+  `ignore_values` (e.g. `[-9999]` no-data, `[0]` placeholder ids) and
+  `allow_empty_strings`.
+- **Globs** match the whole name, case-insensitively; `*` is one or more
+  characters and is the only wildcard. A glob needs two literal characters.
+
+What the grammar enforces, and what that means for you:
+
+- **Coverage.** Every column on each form must be matched by a column rule.
+  Decide for each column what to check: ids and names get `data_type: string`
+  and `not_null` (and `unique` when they are a key); quantities get a type and
+  physical bounds; categories get `allowed_values`.
+- **No vacuous rules.** A `fields` entry that matches nothing fails, unless it
+  is one of the alternatives in a `require_one_of` rule for the same form.
+  There is no `allow_missing_fields`: an optional column must be one of a
+  `require_one_of` rule's alternatives.
+- **Every form needs a `require_all` rule.** Use one `schema` rule per form for
+  the fixed columns and one entry per year family (`cropping_intensity_*`).
+- **Broad globs are visible.** validate.py lists what every glob matched. Read
+  those lines: `*area*` also matches `area_in_ha`.
+- **Load errors** stop the run with every problem listed: unknown keys,
+  checks in the wrong list, values of the wrong type, options no check takes.
+
+Things the grammar doesn't catch, which have bitten before:
+
+- GeoJSON values that look like JSON (hydrology's per-year metric blobs) load
+  as text or dicts depending on the reader; check presence and `not_null`, not
+  type.
 - Check every relationship with real data before encoding it. Not every
   "obvious" one holds: k/kr/krz water areas are separate classes, not
   nested, so `k <= kr <= krz` fails on correct data.
-- `expression` rules skip rows where a referenced value is null or ignored,
-  so they never flag no-data; pair them with `max_null_fraction` to catch
-  columns that are entirely no-data.
+- `expression` rules skip rows where a value they name is null or ignored, so
+  they never flag no-data; pair them with `max_null_fraction` to catch
+  columns that are entirely no-data. Guard divisions (`b == 0 or a / b <= 1`).
+- The Excel export fills missing values with `0` or `""`, which no rule can
+  tell apart from real values.
 
 ## 1. Learn what the pipeline actually writes
 
@@ -116,75 +134,75 @@ pass `--cache`/`--tehsils`.
 Two things about the Excel side that change how you write rules:
 - `stats.xlsx` is rebuilt from the API's `tehsil_data`, which **lowercases
   every header** (`UID`→`uid`, `MWS UID`→`mws uid`). The real workbook from
-  `stats_generator` keeps the original case. Exact `field`/`fields` names that
-  contain capitals pass on one and fail on the other, so use (case-insensitive)
-  patterns for those.
+  `stats_generator` keeps the original case. Matching is case-insensitive, so
+  exact names work for both.
 - The sheets can come from an **older generation** of the data than the current
   vector (different MWS ids, row counts, even stale columns). A mismatch between
   the forms is often stale prod data, not a config bug — validate.py reports
   uid coverage differences so you can tell.
 
-## 3. Validate and read the coverage report
+## 3. Validate and read the report
 
 ```bash
-~/miniconda3/bin/conda run -n corestackenv python .claude/skills/sanity-config/scripts/validate.py --configs <stem>
+~/miniconda3/bin/conda run -n corestackenv python .claude/skills/sanity-config/scripts/validate.py --configs <stem> [--cache DIR]
 ```
 
-For each tehsil and form it prints the framework's status and errors, plus:
-- **vacuous rules** — matched no field here. Either the field name/pattern is
-  stale, or the rule targets the other form and should change `applies_to`.
-- **unchecked fields** — columns no rule inspects. Decide per field whether it
-  deserves a rule; leftovers and metadata usually don't.
-- **uid coverage** — ids present in only one of the two forms.
+For each tehsil and form it prints the status, then:
+- **FAIL lines**, with check ids `<layer>.<form>.<rule>.<check>`. Besides the
+  checks themselves, `...coverage` names columns no column rule checks, and
+  `...<rule>.fields` names a fields entry that matched nothing (a stale name,
+  or a rule meant for the other form).
+- **match lines**: what every glob matched (`--no-matches` hides them).
+- **uid coverage**: ids present in only one of the two forms.
 
-The "row ids e.g." in error lines are the failing rows' ids, not the bad values;
-look the rows up in the data to see what's wrong.
+The "rows e.g." in FAIL lines are the failing rows' ids, not the bad values;
+look the rows up in the data to see what's wrong. A config that breaks the
+grammar prints CONFIG ERROR and every problem.
 
 Errors on prod data are findings in their own right: either the data is wrong
-(report it with the sample UIDs) or the rule is too strict (check the pipeline
+(report it with the sample ids) or the rule is too strict (check the pipeline
 code before loosening it).
 
 ## 4. Improve the config
 
 Typical improvements, in rough order of value:
-- **Require the key fields** (`required_fields` for fixed names, one
-  `required_any_field_pattern` per family for suffixed names), so a layer
-  missing them fails instead of passing vacuously.
-- **Split vector and Excel rules** when the names differ. A common bug is a
-  rule with `applies_to: [excel, vector]` that only uses Excel names, so the
-  vector side checks nothing.
-- **Patterns over hard-coded years**: `total_cropable_area_ever_hydroyear_*`, not
-  `..._2017_2023`. Years move with every regeneration.
+- **Require the key columns** in the form's `schema` rule, so a layer missing
+  them fails instead of passing vacuously.
+- **Split vector and Excel rules** when the names differ.
+- **Globs over hard-coded years**: `total_cropable_area_ever_hydroyear_*`, not
+  `..._2017_2023`. Years move with every regeneration. Make globs as specific
+  as the literal text allows (`k_*-*`, not `k*`).
 - **Bounds** from the pipeline's maths: areas `>= 0`, fractions `0..1`,
   percentages `0..100`, intensities `0..3`, categorical codes via
   `allowed_values`.
-- **Drop redundant rules** that a broader pattern already covers (duplicates
-  report the same failure twice).
+- **Relations** as `expression` table rules (see step 6).
 
-Keep the config's style: a short comment above each group saying what it
-checks and why. Keep vector and Excel rules separate when names differ.
+Keep the config's style: a short comment above each rule saying what it
+checks and why.
 
-## 5. Prove the rules can fail
+## 5. Prove the checks can fail
 
 ```bash
-~/miniconda3/bin/conda run -n corestackenv python .claude/skills/sanity-config/scripts/mutation_check.py --configs <stem>
+~/miniconda3/bin/conda run -n corestackenv python .claude/skills/sanity-config/scripts/mutation_check.py --configs <stem> [--cache DIR]
 ```
 
-For every rule it breaks a copy of the real data in exactly the way that rule
-should catch — each matched field separately — and re-runs it. Every rule
-should print `FIRES`. `SILENT` lists the fields where the rule let broken data
-through (wrong field, pattern or bound, or a pattern catching columns it
-shouldn't); `NO FIELDS` means it matched nothing in this data — fix it or
-justify why (e.g. the field only exists in older layer versions). Re-run step 3
-afterwards: real data must still pass, apart from genuine data problems.
+For every check in every rule it breaks a copy of the real data in exactly the
+way that check should catch (each matched column separately, each expression
+suffix separately) and confirms the same check now fails. Every check should
+print `FIRES`. `SILENT` lists the columns or suffixes where the check let
+broken data through. `NO ROWS` means too few usable rows to break it here
+(e.g. every key is an ignored placeholder), and `NOTHING` that it matched
+nothing in this data; try another tehsil. Re-run step 3 afterwards: real data
+must still pass, apart from genuine data problems.
 
-## 6. Cross-field checks (optional, when the pipeline has arithmetic)
+## 6. Cross-field checks (when the pipeline has arithmetic)
 
 Relationships like "parts sum to total" or "cropped area <= croppable area"
-are `expression` rules; year-suffixed families use `suffix_from:
-"name_{year}"`. Derive them from the pipeline code and test them on real data
-first (`references/cross_field_example.py` shows a script for cropping
-intensity). Keep a rule that fails on prod only when the data is wrong.
+are `expression` table rules; year-suffixed families use `{year}` (or
+`{year}-{year}` for hydro years) in the column names. Derive them from the
+pipeline code and test them on real data first
+(`references/cross_field_example.py` shows a script for cropping intensity).
+Keep a rule that fails on prod only when the data is wrong.
 
 ## 7. Report and commit
 
@@ -192,9 +210,10 @@ Summarise per config: what changed and why, validation results per tehsil,
 mutation results, real data problems found (with row ids), and anything the
 config can't catch (Excel zero-filling, cross-field gaps). When a rule fails on
 real data because the data is wrong, keep the rule strict and report the data;
-don't loosen rules to make prod pass. Show the diff. Commit only the config
-files, and only when the user asks — the branch may have unrelated work in
-progress.
+don't loosen rules to make prod pass. Run the unit tests
+(`python -m unittest discover -s computing/sanity/tests -t .`), which load
+every config. Show the diff. Commit only the config files, and only when the
+user asks — the branch may have unrelated work in progress.
 
 Many configs at once: the per-config work is independent, so it splits well
 across parallel agents, one group of related configs each (e.g. hydrology,
