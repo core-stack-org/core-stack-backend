@@ -412,6 +412,30 @@ base_layers:
               source: ""
               type: file
 
+            # AEZ GeoTIFFs exported from the GEE hazard Rt/Re assets (bands
+            # resistance_class_<year>, resilience_class_<year>). Used by
+            # computing/hazards/hazard_rt_re_vector_local.py. Files keep the GEE
+            # asset name, e.g. fire_metrics_harmonized_kNDVI_AEZ_<aez>.tif.
+            - name: forest fire resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/fire_rt_re/"
+              source: ""
+              type: file
+
+            - name: drought resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/drought_rt_re/"
+              source: ""
+              type: file
+
+            - name: rainfall resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/rainfall_rt_re/"
+              source: ""
+              type: file
+
+            - name: high wind resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/high_wind_rt_re/"
+              source: ""
+              type: file
+
             - name: grassland degradation
               local_path: "{DATA_DIR}/base_layers/on_demand/grassland_degradation/"
               source: ""
@@ -872,4 +896,34 @@ derived_layers:
       local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/forest_fire/{filename}"
       geoserver_workspace: forest_fire
       geoserver_layer: "{district}_{block}_forest_fire"
+      layer_type: vector
+
+    # Per-MWS yearly class areas (ha) for hazard resistance / resilience,
+    # written by computing/hazards/hazard_rt_re_vector_local.py.
+    - name: forest fire resistance resilience
+      filename: "{district}_{block}_forest_fire_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/forest_fire_rt_re/{filename}"
+      geoserver_workspace: forest_fire_rt_re
+      geoserver_layer: "{district}_{block}_forest_fire_rt_re"
+      layer_type: vector
+
+    - name: drought resistance resilience
+      filename: "{district}_{block}_drought_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/drought_rt_re/{filename}"
+      geoserver_workspace: drought_rt_re
+      geoserver_layer: "{district}_{block}_drought_rt_re"
+      layer_type: vector
+
+    - name: rainfall resistance resilience
+      filename: "{district}_{block}_rainfall_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/rainfall_rt_re/{filename}"
+      geoserver_workspace: rainfall_rt_re
+      geoserver_layer: "{district}_{block}_rainfall_rt_re"
+      layer_type: vector
+
+    - name: high wind resistance resilience
+      filename: "{district}_{block}_high_wind_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/high_wind_rt_re/{filename}"
+      geoserver_workspace: high_wind_rt_re
+      geoserver_layer: "{district}_{block}_high_wind_rt_re"
       layer_type: vector
