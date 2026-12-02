@@ -8,9 +8,12 @@ Downloads, into <cache>/<state>__<district>__<tehsil>/:
 Run inside the conda env (geo libraries need it), from the repo root:
   conda run -n corestackenv python .claude/skills/sanity-config/scripts/fetch_tehsil.py \
       --state jharkhand --district dumka --tehsil masalia [--configs cropping_intensity,terrain]
+  ... fetch_tehsil.py --check-key     # is an API key configured? (never prints it)
+  ... fetch_tehsil.py --locations     # list active states/districts/tehsils
 
-The API key is read from --key-file (default _rundata/core-stack-api-key.txt) and
-passed to the client through the environment; it is never printed.
+The API key comes from --key-file, else PUBLIC_API_X_API_KEY, else the per-user
+file written by set_api_key.py (see api_key.py). It is passed to the client
+through the environment and never printed.
 """
 
 import argparse
@@ -24,6 +27,9 @@ from pathlib import Path
 
 import pandas as pd
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from api_key import SETUP_HINT, resolve_api_key  # noqa: E402
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SKILL_DIR.parents[2]
@@ -44,10 +50,10 @@ def load_config(stem: str) -> dict:
 
 
 def run_client(args, out_dir: Path, cache: Path) -> None:
-    key_file = Path(args.key_file)
-    if not key_file.is_file():
-        sys.exit(f"API key file not found: {key_file}")
-    env = dict(os.environ, PUBLIC_API_X_API_KEY=key_file.read_text().strip())
+    key, source = resolve_api_key(args.key_file)
+    if key is None:
+        sys.exit(f"API key: {source}.\n{SETUP_HINT}")
+    env = dict(os.environ, PUBLIC_API_X_API_KEY=key)
     active = cache / "active_locations.json"
     cmd = [
         sys.executable,
@@ -79,13 +85,31 @@ def fetch_vector(url: str, dest: Path) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--state", required=True)
-    parser.add_argument("--district", required=True)
-    parser.add_argument("--tehsil", required=True)
+    parser.add_argument("--state")
+    parser.add_argument("--district")
+    parser.add_argument("--tehsil")
     parser.add_argument("--configs", help="Comma-separated config stems (default: all)")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
-    parser.add_argument("--key-file", default=str(REPO_DIR / "_rundata" / "core-stack-api-key.txt"))
+    parser.add_argument("--key-file", help="File holding only the API key (default: environment, then the "
+                        "per-user config file written by set_api_key.py)")
+    parser.add_argument("--check-key", action="store_true",
+                        help="Report whether an API key is configured (never prints it) and exit")
+    parser.add_argument("--locations", action="store_true",
+                        help="List the active states/districts/tehsils and exit")
     args = parser.parse_args()
+    if args.check_key:
+        key, source = resolve_api_key(args.key_file)
+        print(f"API key: configured ({source})" if key else f"API key: {source}.\n{SETUP_HINT}")
+        sys.exit(0 if key else 1)
+    if args.locations:
+        key, source = resolve_api_key(args.key_file)
+        if key is None:
+            sys.exit(f"API key: {source}.\n{SETUP_HINT}")
+        client = REPO_DIR / "installation" / "public_api_client.py"
+        sys.exit(subprocess.call([sys.executable, str(client), "locations"],
+                                 env=dict(os.environ, PUBLIC_API_X_API_KEY=key)))
+    if not (args.state and args.district and args.tehsil):
+        parser.error("--state, --district and --tehsil are required to fetch")
 
     args.cache.mkdir(parents=True, exist_ok=True)
     out_dir = args.cache / "__".join(slug(v) for v in (args.state, args.district, args.tehsil))
