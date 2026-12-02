@@ -39,6 +39,32 @@ ID_COLUMNS = (
 )
 
 NULL, BOOLEAN, NUMBER, STRING, OTHER = "null", "boolean", "number", "string", "other"
+# Failing rows shown per result, with their values.
+MAX_REPORTED_ROWS = 5
+
+
+def _plain(value: Any) -> Any:
+    """A value as plain Python for reports (numpy scalars, NaN -> None)."""
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and value != value:
+        return None
+    if isinstance(value, (pd.Timestamp, np.datetime64)):
+        return str(value)
+    return value
+
+
+def _describe_kinds(kinds: pd.Series, extra: Optional[pd.Series] = None) -> str:
+    """e.g. "2 strings, 1 boolean" for the kinds of the failing values."""
+    names = {STRING: "string", NUMBER: "number", BOOLEAN: "boolean", OTHER: "other value"}
+    counts = kinds.value_counts()
+    parts = [f"{n} {names.get(k, k)}{'s' if n != 1 else ''}" for k, n in counts.items()]
+    return ", ".join(parts)
+
+
+def _short_list(values: List[Any], limit: int = 8) -> str:
+    shown = ", ".join(repr(v) for v in values[:limit])
+    return f"[{shown}{', ...' if len(values) > limit else ''}]"
 
 
 # --- value classification ----------------------------------------------------
@@ -241,9 +267,28 @@ class _Run:
             return []
         return self.df.loc[mask, self.id_col].tolist()
 
+    def rows(self, mask: pd.Series, columns: List[str]) -> List[Dict[str, Any]]:
+        """
+        The first failing rows: each row's id (or its 1-based row number when
+        the table has no id column) and the offending value, or the values of
+        every named column for multi-column checks.
+        """
+        picked = self.df.loc[mask].head(MAX_REPORTED_ROWS)
+        out = []
+        for position, (label, row) in zip(np.flatnonzero(mask.to_numpy())[:MAX_REPORTED_ROWS], picked.iterrows()):
+            entry = {"row": _plain(row[self.id_col]) if self.id_col is not None else f"row {position + 1}"}
+            if len(columns) == 1:
+                entry["value"] = _plain(row[columns[0]])
+            else:
+                entry["values"] = {str(c): _plain(row[c]) for c in columns}
+            out.append(entry)
+        return out
+
     def add(self, rule: str, check: str, passed: bool, field: str = "", mask: Optional[pd.Series] = None,
-            count: Optional[int] = None, message: Optional[str] = None) -> None:
+            count: Optional[int] = None, message: Optional[str] = None,
+            columns: Optional[List[str]] = None) -> None:
         invalid = int(mask.sum()) if mask is not None else (count or (0 if passed else 1))
+        failing = not passed and mask is not None
         self.results.append(
             {
                 "id": f"{self.config.layer_name}.{self.form}.{rule}.{check}",
@@ -252,7 +297,8 @@ class _Run:
                 "passed": passed,
                 "field": field,
                 "invalid_count": 0 if passed else invalid,
-                "invalid_ids": [] if passed or mask is None else self.ids(mask),
+                "invalid_ids": self.ids(mask) if failing else [],
+                "invalid_rows": self.rows(mask, columns or []) if failing and columns else [],
                 "message": None if passed else message,
             }
         )
@@ -316,7 +362,8 @@ def _unique_together(run: _Run, rule: Rule, names: List[str]) -> None:
     if dup.any():
         shown = run.df.loc[dup, cols].astype(str).agg(" / ".join, axis=1).value_counts().head(5)
         run.add(rule.name, "unique_together", False, field, mask=dup,
-                message="repeated keys (rows): " + ", ".join(f"{k} ({n})" for k, n in shown.items()))
+                message="repeated keys (count): " + ", ".join(f"{k} ({n})" for k, n in shown.items()),
+                columns=cols)
     else:
         run.add(rule.name, "unique_together", True, field)
 
@@ -446,11 +493,12 @@ def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
             outcome, broken, problem = _evaluate_rows(data, text, usable, numeric_cols)
             if broken.any():
                 run.add(rule.name, "expression", False, label, mask=broken,
-                        message=f"{int(broken.sum())} rows can't be evaluated ({problem}): {shown}")
+                        message=f"{int(broken.sum())} rows can't be evaluated ({problem}): {shown}",
+                        columns=cols)
         invalid = usable & ~broken & ~outcome.eq(True)
         if not broken.any() or invalid.any():
             run.add(rule.name, "expression", not invalid.any(), label, mask=invalid,
-                    message=f"{int(invalid.sum())} rows make it false: {shown}")
+                    message=f"{int(invalid.sum())} rows make it false: {shown}", columns=cols)
 
 
 def _is_bool(value: Any) -> bool:
@@ -545,7 +593,16 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
             else:
                 ok = kinds == BOOLEAN
             bad = present & ~ok
-            message = f"values that aren't {value}, e.g. {_examples(series[bad])}"
+            found = _describe_kinds(kinds[bad])
+            if value == "integer":
+                fractions = int((bad & (kinds == NUMBER)).sum())
+                found = found.replace(f"{fractions} number", f"{fractions} number with a fraction", 1) if fractions else found
+            if value == "date":
+                formats = options.get("date_formats")
+                expected = f"dates in {_short_list(formats)}" if formats else "ISO 8601 dates"
+                message = f"values that aren't {expected} (found: {found})"
+            else:
+                message = f"values that aren't {value} (found: {found})"
         elif check in ("min_value", "max_value"):
             # A bound is invalid for a value that isn't a number, so it fails.
             numbers = _numbers(series, kinds)
@@ -556,14 +613,14 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
             word = "below" if check == "min_value" else "above"
             parts = []
             if outside.any():
-                parts.append(f"values {word} {value}, e.g. {_examples(series[outside])}")
+                n = int(outside.sum())
+                parts.append(f"{n} value{'s' if n != 1 else ''} {word} {value}")
             if not_number.any():
-                wrong = ", ".join(sorted(set(kinds[not_number])))
-                parts.append(f"{check} is invalid for {wrong} values, e.g. {_examples(series[not_number])}")
+                parts.append(f"{check} is invalid for {_describe_kinds(kinds[not_number])}")
             message = "; ".join(parts)
         elif check == "allowed_values":
             bad = present & ~_in_literals(series, kinds, value)
-            message = f"values outside the allowed list, e.g. {_examples(series[bad].drop_duplicates())}"
+            message = f"values outside {_short_list(value)} (found: {_describe_kinds(kinds[bad])})"
         elif check == "not_null":
             bad = ~present | blank
             message = "null values" if allow_blank else "null or blank values"
@@ -579,10 +636,10 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
             keys = _key_strings(series, kinds)
             bad = usable & keys.where(usable).duplicated(keep=False)
             counts = series[bad].astype(str).value_counts().head(5)
-            message = "repeated values (rows): " + ", ".join(f"{k} ({n})" for k, n in counts.items())
+            message = "repeated values (count): " + ", ".join(f"{k} ({n})" for k, n in counts.items())
         else:  # pragma: no cover - the schema rejects unknown checks
             raise ValueError(check)
-        run.add(rule.name, check, not bad.any(), str(col), mask=bad, message=message)
+        run.add(rule.name, check, not bad.any(), str(col), mask=bad, message=message, columns=[col])
 
 
 # --- entry point ----------------------------------------------------------------
@@ -677,6 +734,7 @@ def validate_frame(df: pd.DataFrame, config: Config, form: str, coverage: bool =
                 "field": r["field"],
                 "invalid_count": r["invalid_count"],
                 "invalid_uids": r["invalid_ids"],
+                "invalid_rows": r.get("invalid_rows", []),
                 "message": r["message"],
             }
             for r in failed

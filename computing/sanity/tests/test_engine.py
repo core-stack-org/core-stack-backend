@@ -97,13 +97,27 @@ class ColumnCheckTests(unittest.TestCase):
         report = run(df, [col("x", {"min_value": 0}, ignore_values=[-9999])])
         bad = failed(report)
         self.assertEqual([r["invalid_ids"] for r in bad], [["d", "e"]])
-        self.assertIn("min_value is invalid for string values", bad[0]["message"])
+        self.assertIn("min_value is invalid for 1 string", bad[0]["message"])
         report = run(df, [col("x", {"max_value": 0})])
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["a", "d"]])
         # Numeric text is still text, and a bound is invalid for it.
         report = run(pd.DataFrame({"uid": ["a"], "x": ["5"]}), [col("x", {"min_value": 0})])
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["a"]])
-        self.assertIn("min_value is invalid for string values", failed(report)[0]["message"])
+        self.assertIn("min_value is invalid for 1 string", failed(report)[0]["message"])
+
+    def test_failures_list_rows_with_their_values(self):
+        df = pd.DataFrame({"uid": ["a", "b", "c"], "x": [5, "7", -1]})
+        bad = failed(run(df, [col("x", {"min_value": 0})]))[0]
+        self.assertEqual(bad["invalid_rows"], [{"row": "b", "value": "7"}, {"row": "c", "value": -1}])
+        self.assertIn("1 value below 0", bad["message"])
+        # Without an id column, rows are numbered from 1.
+        df = pd.DataFrame({"name": ["ok", None]})
+        bad = failed(run(df, [col("name", {"not_null": True})]))[0]
+        self.assertEqual(bad["invalid_rows"], [{"row": "row 2", "value": None}])
+        # Expressions show every column they name.
+        df = pd.DataFrame({"uid": ["a"], "lo": [5], "hi": [1]})
+        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "lo <= hi"}])
+        self.assertEqual(failed(report)[0]["invalid_rows"], [{"row": "a", "values": {"lo": 5, "hi": 1}}])
 
     def test_allowed_values_compare_like_with_like(self):
         df = pd.DataFrame({"uid": list("abcd"), "c": ["Safe", "Unknown", 1, None]})

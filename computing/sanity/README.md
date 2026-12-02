@@ -105,8 +105,12 @@ Vector layers fetched from GeoServer WFS carry the feature id (`dumka_masalia_de
             "rule": "dem.vector.elevation.min_value",   # <layer>.<form>.<rule>.<check>
             "field": "min_elevation",                     # column, suffix, pair or key
             "invalid_count": 2,
-            "invalid_uids": ["12_307609", "12_308948"],    # from the first id column found
-            "message": "values below -500, e.g. -600.0",
+            "invalid_uids": ["12_307609", "12_308948"],    # every failing row's id
+            "invalid_rows": [                               # the first 5, with the offending value
+                {"row": "12_307609", "value": -600.0},      # (expressions: "values" of each named column;
+                {"row": "12_308948", "value": "-12"},       #  no id column: "row N", counting from 1)
+            ],
+            "message": "1 value below -500; min_value is invalid for 1 string",
         }
     ],
     "matches": {"elevation": {"*_elevation": ["min_elevation", "max_elevation", "mean_elevation"]}},
