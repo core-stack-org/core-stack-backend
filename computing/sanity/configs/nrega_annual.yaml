@@ -14,23 +14,17 @@ sheet_names: [nrega_annual]
 table_rules:
   # Which columns must exist. Every form needs one require_all rule. The
   # export also reads the 10-character shapefile names creation_t and
-  # WorkCatego, but no current layer uses them.
+  # WorkCatego, but no current layer uses them. Contingency and the pandas
+  # index leftovers Unnamed:_0 and Unnamed:_0_1 come from the current source
+  # extract (rows from the older extract leave them null); layers clipped
+  # from the older extract lack them and fail here as stale.
   - name: schema
     applies_to: vector
-    require_all: [Work_Code, Asset_ID, creation_time, WorkCategory, State, District, Block, Panchayat, Gram_panchayat, Panchayat_ID, Work_Name, Asset_Name, Work_Type, Work_start_date, Start_Location, End_Location, lat, lon, Estimated_Cost, Total_Expenditure, Material, Skilled, Semi-Skilled, Unskilled, Total_persons, Total_persondays, Unskilled_persons, Unskilled_Persondays, Semi-skilled_persons, Semi-skilled_Persondays, HyperLink, image_path1, image_path2, observer_name]
+    require_all: [Work_Code, Asset_ID, creation_time, WorkCategory, State, District, Block, Panchayat, Gram_panchayat, Panchayat_ID, Work_Name, Asset_Name, Work_Type, Work_start_date, Start_Location, End_Location, lat, lon, Estimated_Cost, Total_Expenditure, Material, Skilled, Semi-Skilled, Unskilled, Total_persons, Total_persondays, Unskilled_persons, Unskilled_Persondays, Semi-skilled_persons, Semi-skilled_Persondays, HyperLink, image_path1, image_path2, observer_name, Contingency, "Unnamed:_0", "Unnamed:_0_1"]
 
   - name: schema
     applies_to: excel
     require_all: [mws_id, "*_count_*"]
-
-  # Layer versions: layers clipped from the newer source extract add
-  # Contingency and two pandas index leftovers, Unnamed:_0 and Unnamed:_0_1
-  # (rows from the older extract leave them null); Raptadu's layer predates
-  # them. Listing them here lets their column rules match nothing on older
-  # layers; Estimated_Cost, in both versions, keeps this rule passing there.
-  - name: source_version
-    applies_to: vector
-    require_one_of: [Contingency, "Unnamed:_0", "Unnamed:_0_1", Estimated_Cost]
 
   # Points lie inside India (lat 6-38 N, lon 68-98 E). Works with the text
   # values too: an all-number text column is compared as numbers.

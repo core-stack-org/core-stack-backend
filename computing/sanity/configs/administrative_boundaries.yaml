@@ -1,7 +1,6 @@
 # Admin boundaries (panchayat_boundaries layer): Census 2011 village polygons
 # of a tehsil. computing/misc/admin_boundary.py takes the district census file
-# (data/admin-boundary/input/<state>/<district>.geojson, checked by
-# admin_boundary_census_input) and copies one polygon per input row with the
+# (data/admin-boundary/input/<state>/<district>.geojson) and copies one polygon per input row with the
 # village key, names, PC11 codes, census counts and the 2001/2011/2019 index
 # columns (ADI_, ASSET_, BF_, FC_, MSW_). Polygons without a census village
 # (forest, water) are placeholders with vill_ID 0 and every code and count 0.

@@ -125,7 +125,7 @@ Use the `sanity-config` skill (`.claude/skills/sanity-config/`). It fetches real
 3. Validate it on real data. Failures are either real data problems, which you report with row ids, or wrong rules. Check the pipeline before loosening a rule.
 4. Run the mutation check.
 
-Configs can also validate pipeline inputs. For example, `admin_boundary_census_input` checks the district census files that the admin boundary pipeline clips.
+**A config describes exactly what the current pipeline writes.** There are no optional columns: a column that is missing, or one that no rule checks, fails. So when a pipeline change adds, renames or removes an output column, update its config in the same PR. Layers produced before the change then fail until they are regenerated, which is how out-of-date layers show up. Where two versions of a pipeline (GEE and local) write different columns, fix the pipelines to agree rather than loosening the config.
 
 ## Tests
 

@@ -209,6 +209,17 @@ class SemanticsTests(unittest.TestCase):
         report = run(df, [col("uid", {"not_null": True})], [{"name": "need", "require_all": ["extra"]}], coverage=True)
         self.assertEqual(report["uncovered"], ["extra"])
 
+    def test_empty_table_is_one_failure(self):
+        cfg = make_config(
+            [{"name": "schema", "applies_to": "vector_and_excel", "require_all": ["uid"]}],
+            [{"name": "uid", "applies_to": "vector_and_excel", "not_null": True, "fields": ["uid"]}],
+        )
+        for df in (pd.DataFrame(), pd.DataFrame({"uid": []})):
+            with self.subTest(columns=list(df.columns)):
+                report = validate_frame(df, cfg, "vector")
+                self.assertEqual(report["status"], "FAILED")
+                self.assertEqual([r["id"] for r in report["results"]], ["layer.vector.empty"])
+
     def test_check_ids_and_matches(self):
         df = pd.DataFrame({"uid": ["a"], "area_2017": [-1], "area_2018": [1]})
         report = run(df, [col("area", {"min_value": 0}, ["area_*"])], form="vector")

@@ -461,6 +461,28 @@ def validate_frame(df: pd.DataFrame, config: Config, form: str, coverage: bool =
     """Run every rule that applies to form ("vector" or "excel") on df."""
     if form not in ("vector", "excel"):
         raise ValueError(f"form must be 'vector' or 'excel', got {form!r}")
+    if len(df) == 0:
+        # One clear failure instead of every check failing on missing columns
+        # (an empty WFS layer has no columns at all).
+        return {
+            "layer": config.layer_name,
+            "form": form,
+            "rows": 0,
+            "status": "FAILED",
+            "results": [
+                {
+                    "id": f"{config.layer_name}.{form}.empty", "rule": "empty", "check": "empty",
+                    "passed": False, "field": "", "invalid_count": 0, "invalid_ids": [],
+                    "message": "the table has no rows, so nothing was checked",
+                }
+            ],
+            "errors": [
+                {"rule": f"{config.layer_name}.{form}.empty", "field": "", "invalid_count": 0,
+                 "invalid_uids": [], "message": "the table has no rows, so nothing was checked"}
+            ],
+            "matches": {},
+            "uncovered": [],
+        }
     run = _Run(df, config, form)
     table_rules, column_rules = config.rules_for(form)
 

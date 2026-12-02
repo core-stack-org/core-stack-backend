@@ -13,15 +13,7 @@ table_rules:
   # area_in_ha and the basin codes are carried over from the MWS layer.
   - name: schema
     applies_to: vector
-    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, "20*_20*", "net20*_*"]
-
-  # The specific-yield fraction is weighted_avg_yeild. The GEE pipeline
-  # publishes through a shapefile (computing/utils.py
-  # sync_layer_to_geoserver), which truncates it to weighted_a.
-  # Exactly one of them exists.
-  - name: yield_column
-    applies_to: vector
-    require_one_of: [weighted_avg_yeild, weighted_a]
+    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, weighted_avg_yeild, "20*_20*", "net20*_*"]
 
   # Every metric family is required on its own. Missing metrics are written
   # as "N/A", which the numeric type rules catch.
@@ -93,7 +85,7 @@ column_rules:
     min_value: 0
     max_value: 1
     not_null: true
-    fields: [weighted_avg_yeild, weighted_a]
+    fields: [weighted_avg_yeild]
 
   # Five-year sums of the annual WellDepth change in metres. Water tables
   # move at most tens of metres in a year, so a 5-year net beyond +-500 m

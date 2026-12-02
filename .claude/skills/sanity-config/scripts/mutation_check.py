@@ -220,6 +220,9 @@ def table_trials(df: pd.DataFrame, config, rule: Rule, check: str, form: str, ba
 
 
 def check_form(label: str, df: pd.DataFrame, config, form: str) -> List[str]:
+    if df.empty:
+        print(f"    {label:6} {NOTHING:8} (the table has no rows)")
+        return [f"{label}:empty table={NOTHING}"]
     baseline = validate_frame(df, config, form, coverage=False)
     table_rules, column_rules = config.rules_for(form)
     problems = []

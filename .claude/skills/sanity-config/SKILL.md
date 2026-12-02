@@ -62,8 +62,15 @@ What the grammar enforces, and what that means for you:
   physical bounds; categories get `allowed_values`.
 - **No vacuous rules.** A `fields` entry that matches nothing fails, unless it
   is one of the alternatives in a `require_one_of` rule for the same form.
-  There is no `allow_missing_fields`: an optional column must be one of a
-  `require_one_of` rule's alternatives.
+- **No optional columns.** The config describes what the current pipeline
+  (upstream/dev) writes. Decide what "current" is from the code and from live
+  data, not from the oldest layer you can find: a layer missing a current
+  column, or carrying a dropped one, fails as stale, and that is a finding.
+  Don't pad a `require_one_of` with an always-present column to make an old
+  layer pass. Where GEE and local versions of a pipeline write different
+  columns, follow the schema prod serves and report the other pipeline as a
+  bug. When a pipeline's output columns change, its config changes in the
+  same PR.
 - **Every form needs a `require_all` rule.** Use one `schema` rule per form for
   the fixed columns and one entry per year family (`cropping_intensity_*`).
 - **Broad globs are visible.** validate.py lists what every glob matched. Read

@@ -97,6 +97,8 @@ such as `(uid, swb_uid)`, use `unique_together`.
 - Only `require_all` and `require_one_of` check that columns exist. Other checks run on the columns that match.
 - Each entry in a column rule's `fields` must match at least one column, or the rule fails. The one exception is an entry listed in a `require_one_of` rule for the same form, since only one of those alternatives exists.
 - Coverage: on each form, every column must be matched by some column rule, or the run fails and names the uncovered columns. Table rules don't count, since they don't look at values. The vector `geometry` column is exempt. A column that appears in a new layer version therefore fails until someone decides about it.
+- There are no optional columns. A config describes exactly what the current pipeline writes: change it in the same PR as a pipeline change that adds, renames or removes a column, and expect layers produced before that change to fail until they are regenerated. `require_one_of` is for alternatives the current pipeline really produces (e.g. two naming variants), not for older layer versions.
+- A table with no rows fails once, as `<layer_name>.<form>.empty`, and no other check runs. (An empty layer over WFS has no columns either, so every check would otherwise fail on its own.)
 - Checks skip null values and values in `ignore_values`. `min_value` and `max_value` also skip values that aren't numbers (booleans included), and `allowed_values` skips a value whose kind (number, string or boolean) appears nowhere in the list; `data_type` reports those values.
 - Values are compared like with like: the number `0` matches `0.0` but not the string `"0"` or `false`.
 - An option applies to every check in its rule that takes it.
