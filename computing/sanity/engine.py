@@ -1,0 +1,504 @@
+"""Run a sanity Config (see schema.py and GRAMMAR.md) against one table.
+
+The table is a pandas/geopandas DataFrame: the vector layer's attribute table
+or one Excel sheet. validate_frame() returns a report dict:
+
+  status     "PASSED" or "FAILED"
+  results    one entry per check outcome; failures are per column (or per
+             suffix, pair or key), passes are one entry per check
+  errors     the failed results, in the shape callers of the old framework use
+  matches    for every rule, the columns each field list entry matched
+  uncovered  columns no column rule matched (a coverage failure)
+
+Check ids are "<layer_name>.<form>.<rule name>.<check>".
+"""
+
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+try:
+    from .schema import PLACEHOLDER, Config, Expression, Rule, placeholder_regex
+except ImportError:
+    from schema import PLACEHOLDER, Config, Expression, Rule, placeholder_regex
+
+# Columns used to report which rows failed, matched case-insensitively, first
+# match wins.
+ID_COLUMNS = (
+    "uid",
+    "mws uid",
+    "mws_id",
+    "vill_id",
+    "village_id",
+    "asset_id",
+    "pc11_village_id",
+    "objectid",
+)
+
+NULL, BOOLEAN, NUMBER, STRING, OTHER = "null", "boolean", "number", "string", "other"
+
+
+# --- value classification ----------------------------------------------------
+
+
+def _kind_of(value: Any) -> str:
+    if value is None:
+        return NULL
+    if isinstance(value, (bool, np.bool_)):
+        return BOOLEAN
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return NULL if value != value else NUMBER  # NaN
+    if isinstance(value, str):
+        return STRING
+    if isinstance(value, (list, tuple, dict, set, np.ndarray)):
+        return OTHER
+    try:
+        if pd.isna(value):
+            return NULL
+    except (TypeError, ValueError):
+        pass
+    return OTHER
+
+
+def value_kinds(series: pd.Series) -> pd.Series:
+    """Classify each value as null, boolean, number, string or other."""
+    if pd.api.types.is_bool_dtype(series) and not series.isna().any():
+        return pd.Series(BOOLEAN, index=series.index)
+    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+        return pd.Series(np.where(series.isna(), NULL, NUMBER), index=series.index)
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return pd.Series(np.where(series.isna(), NULL, OTHER), index=series.index)
+    return series.map(_kind_of)
+
+
+def _numbers(series: pd.Series, kinds: pd.Series) -> pd.Series:
+    """Numeric value of each number; NaN for everything else."""
+    return pd.to_numeric(series.where(kinds == NUMBER), errors="coerce").astype(float)
+
+
+def _blank(series: pd.Series, kinds: pd.Series) -> pd.Series:
+    strings = kinds == STRING
+    blank = pd.Series(False, index=series.index)
+    if strings.any():
+        blank[strings] = series[strings].astype(str).str.strip().eq("")
+    return blank
+
+
+def _in_literals(series: pd.Series, kinds: pd.Series, literals: Iterable[Any]) -> pd.Series:
+    """True where a value equals one of the literals, comparing like with like."""
+    mask = pd.Series(False, index=series.index)
+    literals = list(literals or [])
+    numbers = [float(v) for v in literals if _kind_of(v) == NUMBER]
+    strings = [v for v in literals if _kind_of(v) == STRING]
+    booleans = [bool(v) for v in literals if _kind_of(v) == BOOLEAN]
+    if numbers:
+        mask |= _numbers(series, kinds).isin(numbers)
+    if strings:
+        mask |= (kinds == STRING) & series.where(kinds == STRING).isin(strings)
+    if booleans:
+        is_bool = kinds == BOOLEAN
+        mask |= is_bool & series.where(is_bool).map(lambda v: bool(v) in booleans if v is not None else False).astype(bool)
+    return mask
+
+
+def _key_strings(series: pd.Series, kinds: pd.Series) -> pd.Series:
+    """Hashable text key per value, equal for equal values (1 and 1.0 alike)."""
+    numbers = _numbers(series, kinds)
+    text = series.map(repr)
+    text[kinds == NUMBER] = numbers[kinds == NUMBER].map(repr)
+    return kinds + ":" + text
+
+
+# --- matching ----------------------------------------------------------------
+
+
+def glob_regex(entry: str):
+    """Whole-name, case-insensitive match; '*' is one or more characters."""
+    import re
+
+    parts = entry.split("*")
+    return re.compile("^" + ".+".join(re.escape(p) for p in parts) + "$", re.IGNORECASE | re.DOTALL)
+
+
+def match_entry(entry: str, columns: List[str]) -> List[str]:
+    regex = glob_regex(entry)
+    return [c for c in columns if regex.match(str(c))]
+
+
+def id_column(df: pd.DataFrame) -> Optional[str]:
+    lookup = {str(c).lower(): c for c in df.columns}
+    for name in ID_COLUMNS:
+        if name in lookup:
+            return lookup[name]
+    return None
+
+
+def _geometry_column(df: pd.DataFrame) -> Optional[str]:
+    name = getattr(df, "_geometry_column_name", None)
+    if name in df.columns:
+        return name
+    return "geometry" if "geometry" in df.columns else None
+
+
+# --- the run ------------------------------------------------------------------
+
+
+class _Run:
+    def __init__(self, df: pd.DataFrame, config: Config, form: str):
+        self.df = df
+        self.config = config
+        self.form = form
+        self.columns = [c for c in df.columns if c != _geometry_column(df)]
+        self.id_col = id_column(df)
+        self.results: List[Dict[str, Any]] = []
+        self.matches: Dict[str, Dict[str, List[str]]] = {}
+        self._kinds: Dict[str, pd.Series] = {}
+
+    def kinds(self, column: str) -> pd.Series:
+        if column not in self._kinds:
+            self._kinds[column] = value_kinds(self.df[column])
+        return self._kinds[column]
+
+    def ids(self, mask: pd.Series) -> List[Any]:
+        if self.id_col is None:
+            return []
+        return self.df.loc[mask, self.id_col].tolist()
+
+    def add(self, rule: str, check: str, passed: bool, field: str = "", mask: Optional[pd.Series] = None,
+            count: Optional[int] = None, message: Optional[str] = None) -> None:
+        invalid = int(mask.sum()) if mask is not None else (count or (0 if passed else 1))
+        self.results.append(
+            {
+                "id": f"{self.config.layer_name}.{self.form}.{rule}.{check}",
+                "rule": rule,
+                "check": check,
+                "passed": passed,
+                "field": field,
+                "invalid_count": 0 if passed else invalid,
+                "invalid_ids": [] if passed or mask is None else self.ids(mask),
+                "message": None if passed else message,
+            }
+        )
+
+    def match_list(self, rule: Rule, entries: Iterable[str]) -> List[str]:
+        found: List[str] = []
+        record = self.matches.setdefault(rule.name, {})
+        for entry in entries:
+            cols = match_entry(entry, self.columns)
+            record[entry] = [str(c) for c in cols]
+            found.extend(c for c in cols if c not in found)
+        return found
+
+
+def _examples(values: pd.Series, n: int = 3) -> str:
+    shown = [repr(v) for v in values.head(n).tolist()]
+    return ", ".join(shown)
+
+
+# --- table checks -------------------------------------------------------------
+
+
+def _require_all(run: _Run, rule: Rule, entries: List[str]) -> None:
+    run.match_list(rule, entries)
+    missing = [e for e in entries if not run.matches[rule.name][e]]
+    for entry in missing:
+        run.add(rule.name, "require_all", False, entry, message=f"no column matches '{entry}'")
+    if not missing:
+        run.add(rule.name, "require_all", True, ", ".join(entries))
+
+
+def _require_one_of(run: _Run, rule: Rule, entries: List[str]) -> None:
+    found = run.match_list(rule, entries)
+    run.add(rule.name, "require_one_of", bool(found), ", ".join(entries),
+            message=None if found else f"no column matches any of: {', '.join(entries)}")
+
+
+def _unique_together(run: _Run, rule: Rule, names: List[str]) -> None:
+    lookup = {str(c).lower(): c for c in run.columns}
+    record = run.matches.setdefault(rule.name, {})
+    cols = []
+    for name in names:
+        col = lookup.get(name.lower())
+        record[name] = [str(col)] if col is not None else []
+        if col is None:
+            run.add(rule.name, "unique_together", False, name, message=f"key column '{name}' is missing")
+        cols.append(col)
+    if any(c is None for c in cols):
+        return
+    usable = pd.Series(True, index=run.df.index)
+    keys = []
+    for col in cols:
+        kinds = run.kinds(col)
+        usable &= kinds != NULL
+        usable &= ~_in_literals(run.df[col], kinds, rule.options.get("ignore_values"))
+        keys.append(_key_strings(run.df[col], kinds))
+    key = pd.concat(keys, axis=1).agg("|".join, axis=1)
+    dup = usable & key.where(usable).duplicated(keep=False) & usable
+    field = ", ".join(str(c) for c in cols)
+    if dup.any():
+        shown = run.df.loc[dup, cols].astype(str).agg(" / ".join, axis=1).value_counts().head(5)
+        run.add(rule.name, "unique_together", False, field, mask=dup,
+                message="repeated keys (rows): " + ", ".join(f"{k} ({n})" for k, n in shown.items()))
+    else:
+        run.add(rule.name, "unique_together", True, field)
+
+
+def _distinct(run: _Run, rule: Rule, entries: List[str]) -> None:
+    cols = run.match_list(rule, entries)
+    field = ", ".join(entries)
+    if len(cols) < 2:
+        run.add(rule.name, "distinct", False, field,
+                message=f"needs two or more matching columns, found {len(cols)}")
+        return
+    min_rows = rule.options.get("min_rows", 3)
+    identical = []
+    for i, left in enumerate(cols):
+        a = run.df[left]
+        for right in cols[i + 1:]:
+            b = run.df[right]
+            both = a.notna() & b.notna()
+            if not both.any():
+                continue
+            zero = (a == 0) & (b == 0)
+            informative = both & ~zero
+            if informative.sum() >= min_rows and (a[both] == b[both]).all():
+                identical.append((left, right, both))
+    for left, right, both in identical:
+        run.add(rule.name, "distinct", False, f"{left}, {right}", count=int(both.sum()),
+                message="the two columns hold the same value in every row")
+    if not identical:
+        run.add(rule.name, "distinct", True, ", ".join(str(c) for c in cols))
+
+
+def _coerce_numeric(series: pd.Series, kinds: pd.Series) -> pd.Series:
+    """Turn a text column into numbers when every non-null value is numeric."""
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+        return series
+    present = kinds != NULL
+    if not present.any() or (kinds[present] == BOOLEAN).any():
+        return series
+    numbers = pd.to_numeric(series[present].astype(str).str.strip(), errors="coerce")
+    if numbers.notna().all():
+        out = pd.Series(np.nan, index=series.index)
+        out[present] = numbers
+        return out
+    return series
+
+
+def _suffixes(run: _Run, rule: Rule, expr: Expression) -> List[Tuple[str, ...]]:
+    found = set()
+    for name in expr.names:
+        if not PLACEHOLDER.search(name):
+            continue
+        regex = placeholder_regex(name)
+        for col in run.columns:
+            m = regex.match(str(col))
+            if m:
+                found.add(m.groups())
+    lo, hi = rule.options.get("suffix_min"), rule.options.get("suffix_max")
+    years = [i for i, p in enumerate(expr.placeholders) if p == "year"]
+
+    def in_range(suffix):
+        return all(
+            (lo is None or int(suffix[i]) >= lo) and (hi is None or int(suffix[i]) <= hi)
+            for i in years
+        )
+
+    return sorted(s for s in found if in_range(s))
+
+
+def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
+    lookup = {str(c).lower(): c for c in run.columns}
+    if expr.placeholders:
+        suffixes = _suffixes(run, rule, expr)
+        if not suffixes:
+            patterns = [n for n in expr.names if PLACEHOLDER.search(n)]
+            run.add(rule.name, "expression", False, expr.source,
+                    message="no column matches " + ", ".join(patterns)
+                    + (" within suffix_min/suffix_max" if "suffix_min" in rule.options or "suffix_max" in rule.options else ""))
+            return
+    else:
+        suffixes = [()]
+
+    ignore = rule.options.get("ignore_values")
+    ignore_numbers = [float(v) for v in ignore or [] if _kind_of(v) == NUMBER]
+    for suffix in suffixes:
+        label = "-".join(suffix) if suffix else "expression"
+        names = expr.names_for(suffix)
+        missing = [n for n in names if n.lower() not in lookup]
+        run.matches.setdefault(rule.name, {})[label] = [str(lookup[n.lower()]) for n in names if n.lower() in lookup]
+        if missing:
+            run.add(rule.name, "expression", False, label,
+                    message=f"no column named {', '.join(missing)}" + (f" for suffix {label}" if suffix else ""))
+            continue
+        frame = {}
+        usable = pd.Series(True, index=run.df.index)
+        for i, name in enumerate(names):
+            col = lookup[name.lower()]
+            raw, kinds = run.df[col], run.kinds(col)
+            value = _coerce_numeric(raw, kinds)
+            usable &= kinds != NULL
+            if ignore:
+                usable &= ~_in_literals(raw, kinds, ignore)
+                if ignore_numbers and pd.api.types.is_numeric_dtype(value):
+                    usable &= ~value.isin(ignore_numbers)
+            frame[f"_c{i}"] = value
+        text = expr.render([f"_c{i}" for i in range(len(names))])
+        try:
+            outcome = pd.DataFrame(frame, index=run.df.index).eval(text, engine="python")
+        except Exception as exc:
+            run.add(rule.name, "expression", False, label, message=f"could not be evaluated: {exc}")
+            continue
+        if not isinstance(outcome, pd.Series) or not (
+            pd.api.types.is_bool_dtype(outcome) or outcome.map(lambda v: isinstance(v, (bool, np.bool_))).all()
+        ):
+            run.add(rule.name, "expression", False, label,
+                    message="the expression doesn't give true or false for each row")
+            continue
+        invalid = usable & ~outcome.eq(True)
+        shown = expr.source if not suffix else _fill_source(expr, suffix)
+        run.add(rule.name, "expression", not invalid.any(), label, mask=invalid,
+                message=f"{int(invalid.sum())} rows make it false: {shown}")
+
+
+def _fill_source(expr: Expression, suffix: Tuple[str, ...]) -> str:
+    text = expr.source
+    for name, filled in zip(expr.names, expr.names_for(suffix)):
+        text = text.replace(name, filled)
+    return text
+
+
+# --- column checks --------------------------------------------------------------
+
+
+def _column_checks(run: _Run, rule: Rule, col: str) -> None:
+    series = run.df[col]
+    kinds = run.kinds(col)
+    present = kinds != NULL
+    checks, options = rule.checks, rule.options
+    ignored = _in_literals(series, kinds, options.get("ignore_values"))
+    allow_blank = options.get("allow_empty_strings", False)
+    blank = _blank(series, kinds)
+
+    for check, value in checks.items():
+        if check == "data_type":
+            if value == "numeric":
+                ok = kinds == NUMBER
+            elif value == "integer":
+                numbers = _numbers(series, kinds)
+                ok = (kinds == NUMBER) & np.isfinite(numbers) & (numbers % 1 == 0)
+            elif value == "string":
+                ok = kinds == STRING
+            else:
+                ok = kinds == BOOLEAN
+            bad = present & ~ok
+            message = f"values that aren't {value}, e.g. {_examples(series[bad])}"
+        elif check in ("min_value", "max_value"):
+            numbers = _numbers(series, kinds)
+            usable = (kinds == NUMBER) & ~ignored
+            bad = usable & ((numbers < value) if check == "min_value" else (numbers > value))
+            word = "below" if check == "min_value" else "above"
+            message = f"values {word} {value}, e.g. {_examples(series[bad])}"
+        elif check == "allowed_values":
+            allowed_kinds = {_kind_of(v) for v in value}
+            bad = present & kinds.isin(allowed_kinds) & ~_in_literals(series, kinds, value)
+            message = f"values outside the allowed list, e.g. {_examples(series[bad].drop_duplicates())}"
+        elif check == "not_null":
+            bad = ~present | (blank & ~allow_blank)
+            message = "null or blank values" if not allow_blank else "null values"
+        elif check == "max_null_fraction":
+            missing = ~present | ignored | (blank & ~allow_blank)
+            share = float(missing.mean()) if len(series) else 0.0
+            passed = share <= value
+            run.add(rule.name, check, passed, str(col), count=int(missing.sum()),
+                    message=f"{share:.0%} of rows are null, blank or ignored (limit {value:.0%})")
+            continue
+        elif check == "unique":
+            usable = present & ~ignored
+            keys = _key_strings(series, kinds)
+            bad = usable & keys.where(usable).duplicated(keep=False) & usable
+            counts = series[bad].astype(str).value_counts().head(5)
+            message = "repeated values (rows): " + ", ".join(f"{k} ({n})" for k, n in counts.items())
+        else:  # pragma: no cover - the schema rejects unknown checks
+            raise ValueError(check)
+        run.add(rule.name, check, not bad.any(), str(col), mask=bad, message=message)
+
+
+# --- entry point ----------------------------------------------------------------
+
+
+def validate_frame(df: pd.DataFrame, config: Config, form: str, coverage: bool = True) -> Dict[str, Any]:
+    """Run every rule that applies to form ("vector" or "excel") on df."""
+    if form not in ("vector", "excel"):
+        raise ValueError(f"form must be 'vector' or 'excel', got {form!r}")
+    run = _Run(df, config, form)
+    table_rules, column_rules = config.rules_for(form)
+
+    for rule in table_rules:
+        for check, value in rule.checks.items():
+            if check == "require_all":
+                _require_all(run, rule, list(value))
+            elif check == "require_one_of":
+                _require_one_of(run, rule, list(value))
+            elif check == "unique_together":
+                _unique_together(run, rule, list(value))
+            elif check == "distinct":
+                _distinct(run, rule, list(value))
+            elif check == "expression":
+                _expression(run, rule, value)
+
+    optional = {
+        entry.lower()
+        for rule in table_rules
+        for entry in rule.checks.get("require_one_of", ())
+    }
+    covered = set()
+    for rule in column_rules:
+        cols = []
+        record = run.matches.setdefault(rule.name, {})
+        for entry in rule.fields:
+            matched = match_entry(entry, run.columns)
+            record[entry] = [str(c) for c in matched]
+            if not matched and entry.lower() not in optional:
+                run.add(rule.name, "fields", False, entry, message=f"no column matches '{entry}'")
+            cols.extend(c for c in matched if c not in cols)
+        covered.update(cols)
+        for col in cols:
+            _column_checks(run, rule, col)
+
+    uncovered = [str(c) for c in run.columns if c not in covered]
+    if coverage and uncovered:
+        run.results.append(
+            {
+                "id": f"{config.layer_name}.{form}.coverage",
+                "rule": "coverage",
+                "check": "coverage",
+                "passed": False,
+                "field": ", ".join(uncovered),
+                "invalid_count": len(uncovered),
+                "invalid_ids": [],
+                "message": f"{len(uncovered)} columns aren't checked by any column rule: {', '.join(uncovered)}",
+            }
+        )
+
+    failed = [r for r in run.results if not r["passed"]]
+    return {
+        "layer": config.layer_name,
+        "form": form,
+        "rows": len(df),
+        "status": "FAILED" if failed else "PASSED",
+        "results": run.results,
+        "errors": [
+            {
+                "rule": r["id"],
+                "field": r["field"],
+                "invalid_count": r["invalid_count"],
+                "invalid_uids": r["invalid_ids"],
+                "message": r["message"],
+            }
+            for r in failed
+        ],
+        "matches": run.matches,
+        "uncovered": uncovered,
+    }
