@@ -258,9 +258,10 @@ def _handle_waterbodies_request(request, require_uid=False):
         )
     except WaterbodyGeoServerError as exc:
         return _error_response(
-            "Failed to fetch waterbody data from GeoServer.",
+            "Layer service is temporarily unavailable for waterbody data.",
             status.HTTP_502_BAD_GATEWAY,
-            details=str(exc),
+            details={"code": "UPSTREAM_UNAVAILABLE", "reason": str(exc)},
+            code="UPSTREAM_UNAVAILABLE",
         )
     except Exception as exc:
         print(f"Error generating merged data for {state_norm}/{district_l}/{block_l}: {exc}")
