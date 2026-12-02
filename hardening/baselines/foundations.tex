@@ -1,0 +1,213 @@
+\chapter{Foundations}\label{ch:foundations}
+
+This file holds the basics: the ideas the pipelines share, each defined once, with nothing that belongs to a single
+pipeline. Each idea is one small picture with a short explanation. The pipeline chapters point back here, and say only
+what is specific to their pipeline.
+
+\section*{Evidence tags}\addcontentsline{toc}{section}{Evidence tags}
+Every factual claim in these guides carries a small tag saying how we know it, because a reader new to the field cannot
+spot an error for themselves.
+
+\begin{itemize}
+  \item \Tcode\ the code or its comments say so directly. A pipeline chapter ends each step or section with a
+        \emph{Code} line giving the file and lines.
+  \item \Tbg\ general knowledge about satellites, hydrology or geographic data, \emph{not} taken from the repository.
+        These should be checked against a primary source; each chapter ends with a box listing which.
+  \item \Tinf\ a reading of the code that has not been run.
+  \item \Tunk\ the repository cannot tell us.
+  \item \Tq\ a question to put to the project's maintainers.
+\end{itemize}
+
+\section{Pixels, rasters and bands}\label{f:pixel}
+\card{figures/pixel-raster-band.pdf}{%
+A satellite does not take a picture of a fire or a rainstorm. It records a \textbf{grid of numbers}: the ground is cut into
+small squares, and each square gets one number.
+\begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=2pt]
+  \item each square is a \defterm{pixel}, and the whole grid is a \defterm{raster};
+  \item several grids over the same area are \defterm{bands}; together they form an \defterm{image};
+  \item how wide a pixel is on the ground is the \defterm{resolution}.
+\end{itemize}
+A number can be a measurement (heat, rainfall) or a code for a category such as land cover\Tbg.}
+
+\section{Polygons, and the places the project reports on}\label{f:polygon}
+\card[0.36]{figures/polygon-coordinates.pdf}{%
+A \defterm{polygon} is an outline drawn with coordinates: a list of corner points, joined in order, with the
+last joined back to the first. Everything inside the outline belongs to the place it describes.}
+
+\card[0.5]{figures/vector-vs-raster.pdf}{%
+Polygons are \defterm{vector} data (shapes); a pixel grid is \defterm{raster} data (section~\ref{f:pixel}).
+The same area can be described either way: by a few corner points, or by a grid of cells.}
+
+\card[0.38]{figures/pixels-inside.pdf}{%
+To report one number per place, a pipeline must find the pixels inside each polygon. Think of the result as a
+yes/no grid over the pixels, a \defterm{mask}: ``yes'' means the pixel counts for that place.
+
+Pixels that the outline covers only in part are the awkward case: tools differ in how they count them
+(section~\ref{f:summary}).}
+
+\card{figures/places.pdf}{%
+Places nest: a state holds districts, a district holds \defterm{blocks}, and a block holds
+\defterm{micro-watersheds}, small areas of land that drain to a common point\Tbg. The micro-watershed is the
+project's unit of reporting.}
+
+\section{Summarising a polygon}\label{f:summary}
+\card{figures/summarise-polygon.pdf}{%
+To get one number for a polygon, take the pixels inside it and combine them. Geographers call this a
+\defterm{zonal statistic}\Tbg.
+
+How to combine them depends on the indicator. Four common ways follow, each shown on the same four pixels
+(60, 0, 0, 20), except the last.}
+
+\card[0.46]{figures/reduce-mean.pdf}{%
+\textbf{Mean}: add the pixels up and divide by how many there are. A pixel with value 0 still counts, so empty
+pixels pull the mean down.}
+
+\card[0.46]{figures/reduce-max.pdf}{%
+\textbf{Maximum}: the largest pixel. One extreme pixel decides it, however many of the others are small.}
+
+\card[0.46]{figures/reduce-sum.pdf}{%
+\textbf{Total}: add the pixels up, with no division. A bigger polygon has more pixels, so it tends to give a
+bigger total.}
+
+\card[0.46]{figures/reduce-share.pdf}{%
+\textbf{Share per category}: for a raster of categories, such as land cover\Tbg, the fraction of the polygon's
+pixels that fall in each category.}
+
+Different columns of one result can use different combinations. Pixels on the outline's edge need care, as the
+cards below show.
+
+Tools disagree about a pixel that the outline covers only in part. Take two pixels: one (value 30) wholly
+inside, and one (value 10) with 30\% of it inside and its centre just outside the outline. Each of three common
+rules gives a different mean.
+
+\card[0.3]{figures/rule-centre.pdf}{%
+\defterm{Centre rule}: a pixel counts fully if its centre (the dot) is inside the outline, otherwise not at
+all\Tbg. The second pixel is left out, so the mean is 30.
+
+\emph{How the centre is found}
+\begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=2pt]
+  \item A raster stores where its grid sits and how big a pixel is. The centre of the pixel in column $c$ and row
+        $r$ is half a pixel in from its corner: $x = x_0 + (c+\frac{1}{2})\,w$ and $y = y_0 - (r+\frac{1}{2})\,h$,
+        where $(x_0, y_0)$ is the top-left corner of the grid and $w$, $h$ are the pixel's width and height\Tbg.
+  \item The tool then tests whether that point is inside the polygon, usually by drawing a ray from the point and
+        counting how many edges of the outline it crosses: an odd number means inside\Tbg.
+\end{itemize}
+
+\emph{What varies between tools}
+\begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=2pt]
+  \item \textbf{Coordinate system.} The centre is in the raster's own coordinates, so the polygon must be in the
+        same system. In latitude--longitude a pixel is a rectangle measured in degrees, not a true square on the
+        ground; the rule is still applied in degrees\Tbg.
+  \item \textbf{A centre exactly on the outline} is a tie, and tools break it differently. It is rare with real
+        coordinates and common on small made-up grids\Tbg.
+  \item \textbf{Corner or centre.} Some formats record a position at a pixel's corner, others at its centre
+        (GeoTIFF calls the second ``PixelIsPoint''). Reading one as the other shifts every centre, and so the
+        whole mask, by half a pixel\Tbg.
+  \item \textbf{Where the grid lies.} Which pixels pass the test depends on where the grid sits: shifting it by
+        half a pixel can change the result. This matters when two engines are compared\Tbg.
+\end{itemize}}
+
+\card[0.3]{figures/rule-touched.pdf}{%
+\defterm{All touched}: a pixel counts fully if the outline touches it at all\Tbg. Both pixels count in full, so
+the mean is 20.}
+
+\card[0.3]{figures/rule-fractional.pdf}{%
+\defterm{Fractional}: a pixel counts in proportion to the share of it that is inside\Tbg. The second pixel counts
+0.3, so the mean is about 25.4: a weighted mean, which divides by the total weight (1.3), not by the number of
+pixels.}
+
+Which rule a tool uses differs between tools, and the effect is largest for small or oddly shaped polygons\Tbg. A
+pipeline chapter says which rule its tool uses.
+
+\section{Time: the data cube}\label{f:cube}
+\card{figures/data-cube.pdf}{%
+Stack one raster per year and you get a block of numbers with three axes: the rows of the grid, the columns,
+and time. This is a \defterm{data cube}.
+
+A pipeline of this kind \textbf{collapses an axis}, first one then the other:
+\begin{enumerate}[leftmargin=1.3em, itemsep=1pt, topsep=2pt]
+  \item \textcolor{timecol}{\textbf{time}}: what is done to one pixel's values across the years;
+  \item \textcolor{spacecol}{\textbf{space}}: what is done to the pixels inside a polygon.
+\end{enumerate}}
+
+\begin{minipage}{\textwidth}% heading and figure stay on one page
+\textbf{Example 1: average yearly rainfall.} Rainfall in millimetres, for three years over four pixels (the
+numbers are invented). A watershed covers all four pixels.
+
+\medskip
+\includegraphics[width=\textwidth]{figures/cube-example-mean.pdf}
+\end{minipage}
+
+Collapse time by \emph{averaging} each pixel over the years: the top-left pixel gives
+$(800+1000+900)/3 = 900$. That leaves one value per pixel. Collapse space by averaging those four values:
+$(900+400+600+300)/4 = 550$, the watershed's average yearly rainfall.
+
+\begin{minipage}{\textwidth}
+\textbf{Example 2: the same cube, a different recipe for time.} Keep each pixel's \emph{largest} year instead
+(the top-left pixel gives 1000), then average over the pixels as before.
+
+\medskip
+\includegraphics[width=\textwidth]{figures/cube-example-max.pdf}
+\end{minipage}
+
+The answer is $(1000+500+600+400)/4 = 625$. Same data and same watershed, but a different question: ``how wet is a
+typical year?'' against ``how wet does a wet year get?'' Each recipe can differ for the two axes, and each column
+of a result can use its own.
+
+\begin{keyidea}[title=Three questions to ask of any pipeline of this kind]
+(1) What is stored in the cube: one number per pixel and year, and what does it mean?\quad
+(2) How is \emph{time} collapsed?\quad (3) How is \emph{space} collapsed?
+\end{keyidea}
+
+\section{Putting rasters on one grid}\label{f:grid}
+\card[0.42]{figures/common-grid.pdf}{%
+A pipeline that combines several rasters pixel by pixel (rain \emph{and} soil \emph{and} land cover) needs them on
+the same grid, but each source comes with its own pixel size and position. So one grid is chosen as the
+\defterm{reference grid}, and every other raster is \defterm{resampled} onto it\Tbg.
+
+The simplest rule is \defterm{nearest neighbour}: each reference pixel takes the value of the source pixel under its
+centre\Tbg.
+\begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=2pt]
+  \item \textbf{A coarse source} (top): one source pixel is copied into many reference pixels. Nothing new is
+        learnt about the detail inside it\Tbg.
+  \item \textbf{A fine source} (bottom): each reference pixel keeps \emph{one} of the several source pixels it
+        covers, and the others are dropped, not averaged\Tbg.
+  \item Other rules average or interpolate instead, which suits measurements but not category codes: the average
+        of ``water'' and ``trees'' means nothing\Tbg.
+\end{itemize}}
+
+\section{Where the computation runs}\label{f:engine}
+\card[0.36]{figures/where-it-runs.pdf}{%
+\defterm{Google Earth Engine} is a cloud platform for satellite data\Tbg. The project's Python code does not
+download the images. It builds a description of the computation, and Google's servers carry it out\Tinf; the
+code only starts export tasks and waits for them\Tcode.
+
+Results are saved as \defterm{assets}, named items in a Google Cloud project\Tcode.
+
+Around that sit steps every pipeline shares: the work goes on a \defterm{queue} and runs in the background; the
+result is recorded in the project's database; and a \defterm{map server}, GeoServer, publishes it for
+display\Tcode.
+
+These steps matter for engineering the backend, but not for understanding what a number means.
+
+A pipeline can also have a \defterm{local route}: the computation is done on the project's own machine, with no Earth
+Engine computation\Tcode. ``Local'' does not mean ``local to a block''\Tcode. A pipeline chapter says which route it
+describes.}
+
+\section{Seasons and the July-to-June year}\label{f:seasons}
+Both pipelines count time in years that run from \textbf{1 July to 30 June}\index{July-to-June year}, not in calendar
+years\Tcode. The code also names three cropping seasons by their months\Tcode:
+\begin{itemize}[leftmargin=1.1em, itemsep=1pt, topsep=2pt]
+  \item \defterm{kharif}: July--October. It is the monsoon-season crop\Tbg;
+  \item \defterm{rabi}: November--February;
+  \item \defterm{zaid}: March--June.
+\end{itemize}
+Rabi and zaid are the winter and summer cropping seasons\Tbg. Why a July start suits each pipeline is a question for
+that pipeline's chapter.
+
+\begin{checkbox}[title=What to double-check in this chapter]
+The claims tagged \Tbg\ come from general knowledge, not from the repository. Check them against: the project's
+own documentation (what a micro-watershed is, how states, districts and blocks are used); Earth Engine's
+documentation (how it runs computations and stores assets); a GIS reference (the standard meaning of raster,
+vector and zonal statistic); and an agricultural reference for India (the kharif, rabi and zaid seasons).
+\end{checkbox}
