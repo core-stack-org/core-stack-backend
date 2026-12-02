@@ -1,167 +1,144 @@
+# LULC on plains: computing/lulc_X_terrain/lulc_on_plain_cluster(_local).py
+# takes the MWS over 400 ha, drops terrain cluster 2 (hills and valleys) and,
+# for each MWS, writes the share of seven LULC classes on plain pixels as a
+# percent of the MWS's plain+slope area, plus the nearest of the AEZ's plain
+# centroids (LxP_cluster, with its name). Every column of the input MWS layer
+# (id, uid, area_in_ha, watershed codes) is kept. stats_generator
+# create_excel_for_terrain_lulc_plain renames the classes to *_area_percent,
+# maps the terrain cluster to a description and rounds numbers to 2 decimals.
 layer_name: terrain_lulc_plain
-sheet_names:
-  - terrain_lulc_plain
+sheet_names: [terrain_lulc_plain]
 
-rules:
-  # Source: terrain and LULC cross-tab stats-generator export.
-  # Every MWS row needs its identifier in both forms.
-  - name: terrain_lulc_plain_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, terrain_cluster, LxP_cluster, clust_name, barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
 
-  # Area is carried through unchanged from the MWS layer in both forms.
-  - name: terrain_lulc_plain_area_type
-    applies_to: [excel, vector]
-    type: data_type
-    field: area_in_ha
-    expected_type: numeric
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, terrain_cluster_id, terrain_description, cluster_name, barren_area_percent, forests_area_percent, shrub_scrubs_area_percent, single_non_kharif_area_percent, single_kharif_area_percent, double_cropping_area_percent, triple_cropping_area_percent]
 
-  - name: terrain_lulc_plain_area_min
-    applies_to: [excel, vector]
-    type: min_value
-    field: area_in_ha
-    value: 0
+  # Each class is its own column; identical columns mean the pipeline or the
+  # export wrote one class into another.
+  - name: classes_distinct
+    applies_to: vector
+    distinct: [barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
 
-  # Vector: lulc_on_plain_cluster(_local).py writes the terrain cluster, the
-  # LULC-on-plains cluster (LxP_cluster, -1 when no plain/slope pixels) with its
-  # name, and seven LULC class shares as percent of plain+slope area.
-  - name: terrain_lulc_plain_vector_schema_present
-    applies_to: [vector]
-    type: required_fields
-    value:
-      - area_in_ha
-      - terrain_cluster
-      - LxP_cluster
-      - clust_name
-      - barren
-      - double_crop
-      - shrubs_scrubs
-      - sing_crop
-      - sing_non_kharif_crop
-      - forest
-      - triple_crop
+  - name: classes_distinct
+    applies_to: excel
+    distinct: ["*_area_percent"]
+
+  # The classes are disjoint parts of the plain+slope area, so their shares
+  # add up to at most 100% (0.5 margin for rounding).
+  - name: percent_sum
+    applies_to: vector
+    expression: "barren + double_crop + shrubs_scrubs + sing_crop + sing_non_kharif_crop + forest + triple_crop <= 100.5"
+
+  - name: percent_sum
+    applies_to: excel
+    expression: "barren_area_percent + forests_area_percent + shrub_scrubs_area_percent + single_kharif_area_percent + single_non_kharif_area_percent + double_cropping_area_percent + triple_cropping_area_percent <= 100.5"
+
+  # The export maps each terrain cluster id to a fixed description (none for -1).
+  - name: description_matches_cluster
+    applies_to: excel
+    expression: "(terrain_cluster_id == 0 and terrain_description == 'Broad Sloppy and Hilly') or (terrain_cluster_id == 1 and terrain_description == 'Mostly Plains') or (terrain_cluster_id == 3 and terrain_description == 'Broad Plains and Slopes')"
+
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
+
+  # The MWS dataset's own feature id, carried over from the MWS layer.
+  - name: source_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [id]
+
+  # MWS area in hectares, carried over from the MWS layer. Only MWS over
+  # 400 ha are processed (MIN_WATERSHED_AREA_HA, process_mws); the upper
+  # bound is mws.yaml's.
+  - name: area
+    applies_to: vector_and_excel
+    data_type: numeric
+    min_value: 400
+    max_value: 50000
+    not_null: true
+    fields: [area_in_ha]
+
+  # Basin / sub-basin / watershed codes carried over from the MWS layer.
+  - name: watershed_codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
 
   # Plains clusters exclude terrain cluster 2 (hills and valleys); -1 is the
   # terrain layer's no-data cluster.
-  - name: terrain_lulc_plain_vector_terrain_cluster_allowed
-    applies_to: [vector]
-    type: allowed_values
-    field: terrain_cluster
-    value: [-1, 0, 1, 3]
+  - name: terrain_cluster
+    applies_to: vector
+    data_type: integer
+    allowed_values: [-1, 0, 1, 3]
+    not_null: true
+    fields: [terrain_cluster]
 
-  - name: terrain_lulc_plain_vector_lxp_cluster_type
-    applies_to: [vector]
-    type: data_type
-    field: LxP_cluster
-    expected_type: integer
+  - name: terrain_cluster
+    applies_to: excel
+    data_type: integer
+    allowed_values: [-1, 0, 1, 3]
+    not_null: true
+    fields: [terrain_cluster_id]
 
-  - name: terrain_lulc_plain_vector_lxp_cluster_min
-    applies_to: [vector]
-    type: min_value
-    field: LxP_cluster
-    value: -1
+  # Blank only for terrain cluster -1, which has no description.
+  - name: terrain_description
+    applies_to: excel
+    data_type: string
+    allowed_values: ["Broad Sloppy and Hilly", "Mostly Plains", "Broad Plains and Slopes"]
+    fields: [terrain_description]
 
-  - name: terrain_lulc_plain_vector_cluster_name_not_null
-    applies_to: [vector]
-    type: not_null
-    field: clust_name
+  # Index of the nearest plains centroid: every AEZ in
+  # aez_lulcXterrain_cluster_centroids has four (0..3); -1 when the MWS has
+  # no plain or slope pixels.
+  - name: lxp_cluster
+    applies_to: vector
+    data_type: integer
+    allowed_values: [-1, 0, 1, 2, 3]
+    not_null: true
+    fields: [LxP_cluster]
 
-  - name: terrain_lulc_plain_vector_percent_not_null
-    applies_to: [vector]
-    type: not_null
+  # The centroid's name, or "No plain or slope pixels" / "No valid terrain
+  # pixels" for cluster -1.
+  - name: cluster_name
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [clust_name]
+
+  - name: cluster_name
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: [cluster_name]
+
+  # LULC class shares in percent of the plain+slope area.
+  - name: percent
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    not_null: true
     fields: [barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
 
-  - name: terrain_lulc_plain_vector_percent_type
-    applies_to: [vector]
-    type: data_type
-    fields: [barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
-    expected_type: numeric
-
-  - name: terrain_lulc_plain_vector_percent_min
-    applies_to: [vector]
-    type: min_value
-    fields: [barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
-    value: 0
-
-  - name: terrain_lulc_plain_vector_percent_max
-    applies_to: [vector]
-    type: max_value
-    fields: [barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
-    value: 100
-
-  # Excel: the export renames the classes to *_area_percent and maps the terrain
-  # cluster to a description (blank for -1).
-  - name: terrain_lulc_plain_excel_schema_present
-    applies_to: [excel]
-    type: required_fields
-    value:
-      - area_in_ha
-      - terrain_cluster_id
-      - terrain_description
-      - cluster_name
-      - barren_area_percent
-      - forests_area_percent
-      - shrub_scrubs_area_percent
-      - single_non_kharif_area_percent
-      - single_kharif_area_percent
-      - double_cropping_area_percent
-      - triple_cropping_area_percent
-
-  - name: terrain_lulc_plain_excel_terrain_cluster_allowed
-    applies_to: [excel]
-    type: allowed_values
-    field: terrain_cluster_id
-    value: [-1, 0, 1, 3]
-
-  - name: terrain_lulc_plain_excel_terrain_description_allowed
-    applies_to: [excel]
-    type: allowed_values
-    field: terrain_description
-    value: [Broad Sloppy and Hilly, Mostly Plains, Broad Plains and Slopes]
-
-  - name: terrain_lulc_plain_excel_cluster_name_not_null
-    applies_to: [excel]
-    type: not_null
-    field: cluster_name
-
-  - name: terrain_lulc_plain_excel_percent_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "*_area_percent"
-
-  - name: terrain_lulc_plain_excel_percent_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*_area_percent"
-    expected_type: numeric
-
-  - name: terrain_lulc_plain_excel_percent_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*_area_percent"
-    value: 0
-
-  - name: terrain_lulc_plain_excel_percent_max
-    applies_to: [excel]
-    type: max_value
-    field_pattern: "*_area_percent"
-    value: 100
-
-  # Each class is its own column; identical columns mean the export wrote one
-  # class into another.
-  - name: terrain_lulc_plain_excel_classes_distinct
-    applies_to: [excel]
-    type: distinct_columns
-    field_pattern: "*_area_percent"
-
-  - name: terrain_lulc_plain_vector_forest_shrub_distinct
-    applies_to: [vector]
-    type: distinct_columns
-    fields: [forest, shrubs_scrubs]
-
-  # Shares of one MWS's area cannot add up to more than 100%.
-  - name: terrain_lulc_plain_excel_percent_sum_max
-    applies_to: [excel]
-    type: expression
-    value: "barren_area_percent + forests_area_percent + shrub_scrubs_area_percent + single_kharif_area_percent + single_non_kharif_area_percent + double_cropping_area_percent + triple_cropping_area_percent <= 100.5"
+  - name: percent
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    not_null: true
+    fields: ["*_area_percent"]

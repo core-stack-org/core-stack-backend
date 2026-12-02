@@ -1,90 +1,111 @@
+# Terrain layer: per-MWS landform shares and terrain cluster, written by
+# computing/terrain_descriptor/terrain_clusters(_local).py (local maths in
+# local_compute_helper.compute_terrain_properties_for_watersheds). Both
+# versions keep every column of the input MWS layer (id, uid, area_in_ha and
+# the watershed codes) and add five landform shares in percent plus the
+# nearest of four cluster centroids. stats_generator create_excel_for_terrain
+# exports them as *_area_percent, maps the cluster to a description and
+# rounds numbers to 2 decimals.
 layer_name: terrain
-sheet_names:
-  - terrain
+sheet_names: [terrain]
 
-rules:
-  - name: terrain_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, plain_area, valley_area, hill_slopes_area, ridge_area, slopy_area, terrainClusters]
 
-  - name: terrain_area_in_ha_type
-    applies_to: [excel, vector]
-    type: data_type
-    fields:
-      - area_in_ha
-    expected_type: numeric
-    allow_missing_fields: true
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, terrain_cluster_id, terrain_description, plain_area_percent, valley_area_percent, hill_slope_area_percent, ridge_area_percent, slopy_area_percent]
 
-  - name: terrain_area_in_ha_min
-    applies_to: [excel, vector]
-    type: min_value
-    fields:
-      - area_in_ha
-    value: 0
-    allow_missing_fields: true
+  # The five landform groups partition the eleven landform classes, so their
+  # shares add up to 100% of the MWS. Cluster -1 is the local pipeline's
+  # no-data row (no valid terrain pixels), where every share is 0. The 0.5
+  # margin covers GEE's area-based shares and the export's rounding.
+  - name: shares_sum_to_100
+    applies_to: vector
+    expression: "terrainClusters == -1 or abs(plain_area + valley_area + hill_slopes_area + ridge_area + slopy_area - 100) <= 0.5"
 
-  - name: terrain_vector_schema_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "terrainClusters"
-      - "*_area"
+  - name: shares_sum_to_100
+    applies_to: excel
+    expression: "terrain_cluster_id == -1 or abs(plain_area_percent + valley_area_percent + hill_slope_area_percent + ridge_area_percent + slopy_area_percent - 100) <= 0.5"
 
-  - name: terrain_vector_cluster_id_allowed_values
-    applies_to: [vector]
-    type: allowed_values
-    value: [-1, 0, 1, 2, 3]
-    fields:
-      - terrainClusters
-    allow_missing_fields: true
+  # The export maps each cluster id to a fixed description (none for -1).
+  - name: description_matches_cluster
+    applies_to: excel
+    expression: "(terrain_cluster_id == 0 and terrain_description == 'Broad Sloppy and Hilly') or (terrain_cluster_id == 1 and terrain_description == 'Mostly Plains') or (terrain_cluster_id == 2 and terrain_description == 'Mostly Hills and Valleys') or (terrain_cluster_id == 3 and terrain_description == 'Broad Plains and Slopes')"
 
-  - name: terrain_vector_percent_type
-    applies_to: [vector]
-    type: data_type
-    field_pattern: "*_area"
-    expected_type: numeric
-    allow_missing_fields: true
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  - name: terrain_vector_percent_min
-    applies_to: [vector]
-    type: min_value
-    field_pattern: "*_area"
-    value: 0
-    allow_missing_fields: true
+  # The MWS dataset's own feature id, carried over from the MWS layer.
+  - name: source_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [id]
 
-  - name: terrain_vector_percent_max
-    applies_to: [vector]
-    type: max_value
-    field_pattern: "*_area"
-    value: 100
-    allow_missing_fields: true
+  # MWS area in hectares, carried over from the MWS layer; same bounds as
+  # mws.yaml (MWS are a few hundred to a few thousand ha).
+  - name: area
+    applies_to: vector_and_excel
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
+    fields: [area_in_ha]
 
-  - name: terrain_excel_schema_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "terrain_cluster_id"
-      - "terrain_description"
-      - "*_area_percent"
+  # Basin / sub-basin / watershed codes carried over from the MWS layer.
+  - name: watershed_codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
 
-  - name: terrain_excel_percent_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*_area_percent"
-    expected_type: numeric
-    allow_missing_fields: true
+  # Landform shares in percent of the MWS.
+  - name: landform_share
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    not_null: true
+    fields: [plain_area, valley_area, hill_slopes_area, ridge_area, slopy_area]
 
-  - name: terrain_excel_percent_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*_area_percent"
-    value: 0
-    allow_missing_fields: true
+  - name: landform_share
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    not_null: true
+    fields: ["*_area_percent"]
 
-  - name: terrain_excel_percent_max
-    applies_to: [excel]
-    type: max_value
-    field_pattern: "*_area_percent"
-    value: 100
-    allow_missing_fields: true
+  # Index of the nearest of the four centroids; -1 when the local pipeline
+  # found no valid terrain pixels.
+  - name: cluster_id
+    applies_to: vector
+    data_type: integer
+    allowed_values: [-1, 0, 1, 2, 3]
+    not_null: true
+    fields: [terrainClusters]
+
+  - name: cluster_id
+    applies_to: excel
+    data_type: integer
+    allowed_values: [-1, 0, 1, 2, 3]
+    not_null: true
+    fields: [terrain_cluster_id]
+
+  # Blank only for cluster -1, which has no description.
+  - name: cluster_description
+    applies_to: excel
+    data_type: string
+    allowed_values: ["Broad Sloppy and Hilly", "Mostly Plains", "Mostly Hills and Valleys", "Broad Plains and Slopes"]
+    fields: [terrain_description]

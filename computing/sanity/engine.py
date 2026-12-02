@@ -81,7 +81,7 @@ def _blank(series: pd.Series, kinds: pd.Series) -> pd.Series:
     strings = kinds == STRING
     blank = pd.Series(False, index=series.index)
     if strings.any():
-        blank[strings] = series[strings].astype(str).str.strip().eq("")
+        blank[strings] = series[strings].astype(str).str.strip().eq("").to_numpy(dtype=bool)
     return blank
 
 
@@ -278,7 +278,10 @@ def _coerce_numeric(series: pd.Series, kinds: pd.Series) -> pd.Series:
     present = kinds != NULL
     if not present.any() or (kinds[present] == BOOLEAN).any():
         return series
-    numbers = pd.to_numeric(series[present].astype(str).str.strip(), errors="coerce")
+    text = series[present].astype(str).str.strip()
+    if text.str.match(r"^-?0\d").any():
+        return series  # codes like "09" are text, not numbers
+    numbers = pd.to_numeric(text, errors="coerce")
     if numbers.notna().all():
         out = pd.Series(np.nan, index=series.index)
         out[present] = numbers

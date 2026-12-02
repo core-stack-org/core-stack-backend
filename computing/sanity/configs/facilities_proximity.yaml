@@ -1,90 +1,256 @@
+# Facilities proximity layer: distance from each village to the nearest
+# facility of each class. computing/misc/facilities/pipeline.py
+# (facilities_pipeline.yaml, facility_classifications.yaml) takes villages
+# from the Core Stack standard admin boundary, which supplies the admin
+# columns (index, state_id, district_id, tehsil_id, village_id and the *_name
+# columns; see utilities/pipelines/admin.py), and writes per L3 facility class
+# l3_<class>_distance_km (great-circle km), l3_<class>_facility_uid and
+# l3_<class>_inside_scope, and per L2 group l2_<group>_distance_km,
+# l2_<group>_facility_uid, l2_<group>_selected_l3 and
+# l2_<group>_selected_l3_label, plus facilities_status, facilities_layer_kind
+# and title. stats_generator create_excel_for_facilities drops rows without a
+# village_id, drops the uid/inside_scope/selected_l3/kind/title columns,
+# renames distances to <group>_cat_distance_in_km and <class>_distance_in_km
+# (apmc_access/apmc become apmc_markets), labels to <group>_facility_label,
+# facilities_status to data_availability_status, and rounds numbers to 2
+# places.
 layer_name: facilities_proximity
-sheet_names:
-  - facilities_proximity
+sheet_names: [facilities_proximity]
 
-rules:
-  # Source: computing/misc/facilities/pipeline.py (l2_<group>_distance_km,
-  # l3_<facility>_distance_km, l3_<facility>_inside_scope) and stats-generator
-  # create_excel_for_facilities, which drops rows without a village_id, drops
-  # *_facility_uid/*_inside_scope and renames distances to *_distance_in_km.
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, facilities_status, facilities_layer_kind, title, "l2_*_distance_km", "l2_*_facility_uid", "l2_*_selected_l3", "l2_*_selected_l3_label", "l3_*_distance_km", "l3_*_facility_uid", "l3_*_inside_scope"]
 
-  # Key fields in both forms.
-  - name: facilities_village_id_present
-    applies_to: [excel, vector]
-    type: required_fields
-    value: [village_id]
+  - name: schema
+    applies_to: excel
+    require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, data_availability_status, "*_cat_distance_in_km", "*_facility_label", "*_distance_in_km"]
 
-  - name: facilities_vector_distance_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value: ["*_distance_km"]
+  # Each L2 group distance rolls up its L3 class distances
+  # (facility_classifications.yaml l2_groups): "max" groups take the farthest
+  # required class, "min" groups the nearest alternative, "direct" groups their
+  # only class. So the group distance equals one member distance and bounds
+  # all of them. Excel values are rounded alike, so the relations hold there
+  # too.
+  - name: rollup_essential_education
+    applies_to: vector
+    expression: "l2_essential_education_distance_km >= l3_school_primary_distance_km and l2_essential_education_distance_km >= l3_school_upper_primary_distance_km and l2_essential_education_distance_km >= l3_school_secondary_distance_km and (l2_essential_education_distance_km == l3_school_primary_distance_km or l2_essential_education_distance_km == l3_school_upper_primary_distance_km or l2_essential_education_distance_km == l3_school_secondary_distance_km)"
 
-  - name: facilities_excel_distance_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value: ["*_distance_in_km"]
+  - name: rollup_higher_education
+    applies_to: vector
+    expression: "l2_higher_education_distance_km <= l3_school_higher_secondary_distance_km and l2_higher_education_distance_km <= l3_college_distance_km and l2_higher_education_distance_km <= l3_universities_distance_km and (l2_higher_education_distance_km == l3_school_higher_secondary_distance_km or l2_higher_education_distance_km == l3_college_distance_km or l2_higher_education_distance_km == l3_universities_distance_km)"
 
-  # Vector rows for admin polygons without a village id legitimately carry a
-  # null village_id (facilities_status = "no village id available"); the Excel
-  # export drops them, so village_id must be set there.
-  - name: facilities_excel_village_id_not_null
-    applies_to: [excel]
-    type: not_null
-    field: village_id
+  - name: rollup_essential_health
+    applies_to: vector
+    expression: "l2_essential_health_distance_km >= l3_health_sub_cen_distance_km and l2_essential_health_distance_km >= l3_health_phc_distance_km and (l2_essential_health_distance_km == l3_health_sub_cen_distance_km or l2_essential_health_distance_km == l3_health_phc_distance_km)"
 
-  - name: facilities_vector_status_allowed_values
-    applies_to: [vector]
-    type: allowed_values
-    field: facilities_status
-    value: ["computed", "no village id available", "no data available for this village"]
+  - name: rollup_advanced_health
+    applies_to: vector
+    expression: "l2_advanced_health_distance_km <= l3_health_chc_distance_km and l2_advanced_health_distance_km <= l3_health_dis_h_distance_km and l2_advanced_health_distance_km <= l3_health_s_t_h_distance_km and (l2_advanced_health_distance_km == l3_health_chc_distance_km or l2_advanced_health_distance_km == l3_health_dis_h_distance_km or l2_advanced_health_distance_km == l3_health_s_t_h_distance_km)"
 
-  - name: facilities_excel_status_allowed_values
-    applies_to: [excel]
-    type: allowed_values
-    field: data_availability_status
-    value: ["computed", "no data available for this village"]
+  - name: rollup_essential_services
+    applies_to: vector
+    expression: "l2_essential_services_distance_km == l3_pds_distance_km"
+
+  - name: rollup_financial_inclusion
+    applies_to: vector
+    expression: "l2_financial_inclusion_distance_km >= l3_csc_distance_km and l2_financial_inclusion_distance_km >= l3_bank_mitra_distance_km and l2_financial_inclusion_distance_km >= l3_bank_branch_distance_km and l2_financial_inclusion_distance_km >= l3_bank_atm_distance_km and (l2_financial_inclusion_distance_km == l3_csc_distance_km or l2_financial_inclusion_distance_km == l3_bank_mitra_distance_km or l2_financial_inclusion_distance_km == l3_bank_branch_distance_km or l2_financial_inclusion_distance_km == l3_bank_atm_distance_km)"
+
+  - name: rollup_apmc_access
+    applies_to: vector
+    expression: "l2_apmc_access_distance_km <= l3_apmc_distance_km and l2_apmc_access_distance_km <= l3_agri_industry_markets_trading_distance_km and (l2_apmc_access_distance_km == l3_apmc_distance_km or l2_apmc_access_distance_km == l3_agri_industry_markets_trading_distance_km)"
+
+  - name: rollup_post_harvest
+    applies_to: vector
+    expression: "l2_post_harvest_distance_km <= l3_agri_industry_storage_warehousing_distance_km and l2_post_harvest_distance_km <= l3_agri_industry_distribution_utilities_distance_km and l2_post_harvest_distance_km <= l3_agri_industry_agri_processing_distance_km and l2_post_harvest_distance_km <= l3_agri_industry_industrial_manufacturing_distance_km and (l2_post_harvest_distance_km == l3_agri_industry_storage_warehousing_distance_km or l2_post_harvest_distance_km == l3_agri_industry_distribution_utilities_distance_km or l2_post_harvest_distance_km == l3_agri_industry_agri_processing_distance_km or l2_post_harvest_distance_km == l3_agri_industry_industrial_manufacturing_distance_km)"
+
+  - name: rollup_cooperative
+    applies_to: vector
+    expression: "l2_cooperative_distance_km == l3_agri_industry_co_operatives_societies_distance_km"
+
+  - name: rollup_livestock
+    applies_to: vector
+    expression: "l2_livestock_distance_km == l3_agri_industry_dairy_animal_husbandry_distance_km"
+
+  - name: rollup_agri_support_infra
+    applies_to: vector
+    expression: "l2_agri_support_infra_distance_km == l3_agri_industry_agri_support_infrastructure_distance_km"
+
+  - name: rollup_essential_education
+    applies_to: excel
+    expression: "essential_education_cat_distance_in_km >= school_primary_distance_in_km and essential_education_cat_distance_in_km >= school_upper_primary_distance_in_km and essential_education_cat_distance_in_km >= school_secondary_distance_in_km and (essential_education_cat_distance_in_km == school_primary_distance_in_km or essential_education_cat_distance_in_km == school_upper_primary_distance_in_km or essential_education_cat_distance_in_km == school_secondary_distance_in_km)"
+
+  - name: rollup_higher_education
+    applies_to: excel
+    expression: "higher_education_cat_distance_in_km <= school_higher_secondary_distance_in_km and higher_education_cat_distance_in_km <= college_distance_in_km and higher_education_cat_distance_in_km <= universities_distance_in_km and (higher_education_cat_distance_in_km == school_higher_secondary_distance_in_km or higher_education_cat_distance_in_km == college_distance_in_km or higher_education_cat_distance_in_km == universities_distance_in_km)"
+
+  - name: rollup_essential_health
+    applies_to: excel
+    expression: "essential_health_cat_distance_in_km >= health_sub_cen_distance_in_km and essential_health_cat_distance_in_km >= health_phc_distance_in_km and (essential_health_cat_distance_in_km == health_sub_cen_distance_in_km or essential_health_cat_distance_in_km == health_phc_distance_in_km)"
+
+  - name: rollup_advanced_health
+    applies_to: excel
+    expression: "advanced_health_cat_distance_in_km <= health_chc_distance_in_km and advanced_health_cat_distance_in_km <= health_dis_h_distance_in_km and advanced_health_cat_distance_in_km <= health_s_t_h_distance_in_km and (advanced_health_cat_distance_in_km == health_chc_distance_in_km or advanced_health_cat_distance_in_km == health_dis_h_distance_in_km or advanced_health_cat_distance_in_km == health_s_t_h_distance_in_km)"
+
+  - name: rollup_essential_services
+    applies_to: excel
+    expression: "essential_services_cat_distance_in_km == pds_distance_in_km"
+
+  - name: rollup_financial_inclusion
+    applies_to: excel
+    expression: "financial_inclusion_cat_distance_in_km >= csc_distance_in_km and financial_inclusion_cat_distance_in_km >= bank_mitra_distance_in_km and financial_inclusion_cat_distance_in_km >= bank_branch_distance_in_km and financial_inclusion_cat_distance_in_km >= bank_atm_distance_in_km and (financial_inclusion_cat_distance_in_km == csc_distance_in_km or financial_inclusion_cat_distance_in_km == bank_mitra_distance_in_km or financial_inclusion_cat_distance_in_km == bank_branch_distance_in_km or financial_inclusion_cat_distance_in_km == bank_atm_distance_in_km)"
+
+  - name: rollup_apmc_access
+    applies_to: excel
+    expression: "apmc_markets_cat_distance_in_km <= apmc_markets_distance_in_km and apmc_markets_cat_distance_in_km <= agri_industry_markets_trading_distance_in_km and (apmc_markets_cat_distance_in_km == apmc_markets_distance_in_km or apmc_markets_cat_distance_in_km == agri_industry_markets_trading_distance_in_km)"
+
+  - name: rollup_post_harvest
+    applies_to: excel
+    expression: "post_harvest_cat_distance_in_km <= agri_industry_storage_warehousing_distance_in_km and post_harvest_cat_distance_in_km <= agri_industry_distribution_utilities_distance_in_km and post_harvest_cat_distance_in_km <= agri_industry_agri_processing_distance_in_km and post_harvest_cat_distance_in_km <= agri_industry_industrial_manufacturing_distance_in_km and (post_harvest_cat_distance_in_km == agri_industry_storage_warehousing_distance_in_km or post_harvest_cat_distance_in_km == agri_industry_distribution_utilities_distance_in_km or post_harvest_cat_distance_in_km == agri_industry_agri_processing_distance_in_km or post_harvest_cat_distance_in_km == agri_industry_industrial_manufacturing_distance_in_km)"
+
+  - name: rollup_cooperative
+    applies_to: excel
+    expression: "cooperative_cat_distance_in_km == agri_industry_co_operatives_societies_distance_in_km"
+
+  - name: rollup_livestock
+    applies_to: excel
+    expression: "livestock_cat_distance_in_km == agri_industry_dairy_animal_husbandry_distance_in_km"
+
+  - name: rollup_agri_support_infra
+    applies_to: excel
+    expression: "agri_support_infra_cat_distance_in_km == agri_industry_agri_support_infrastructure_distance_in_km"
+
+column_rules:
+  # Row index of the village in the standard admin boundary: one per row.
+  - name: admin_index
+    applies_to: vector_and_excel
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [index]
+
+  # Census 2011 village code, one row per village. The vector keeps admin
+  # polygons without a code (facilities_status "no village id available"),
+  # whose PC11 state/district/tehsil codes are null too; the Excel export
+  # drops them.
+  - name: village_id
+    applies_to: vector
+    data_type: integer
+    min_value: 1
+    unique: true
+    fields: [village_id]
+
+  - name: village_id
+    applies_to: excel
+    data_type: integer
+    min_value: 1
+    not_null: true
+    unique: true
+    fields: [village_id]
+
+  # Census 2011 state, district and sub-district codes.
+  - name: admin_codes
+    applies_to: vector
+    data_type: integer
+    min_value: 1
+    fields: [state_id, district_id, tehsil_id]
+
+  - name: admin_codes
+    applies_to: excel
+    data_type: integer
+    min_value: 1
+    not_null: true
+    fields: [state_id, district_id, tehsil_id]
+
+  # Admin names from the standard boundary; set on every row. title is the
+  # village name (or the row's fid when the name is missing), for map viewers.
+  - name: admin_names
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [state_name, district_name, tehsil_name, village_name, title]
+
+  - name: admin_names
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: [state_name, district_name, tehsil_name, village_name]
+
+  # "no data available for this village" means no facility candidates were
+  # found; "no village id available" rows still get distances.
+  - name: status
+    applies_to: vector
+    allowed_values: [computed, "no village id available", "no data available for this village"]
+    not_null: true
+    fields: [facilities_status]
+
+  - name: status
+    applies_to: excel
+    allowed_values: [computed, "no data available for this village"]
+    not_null: true
+    fields: [data_availability_status]
+
+  # Every row of this layer is a village service row (the pipeline's other
+  # outputs, "inventory" and "nearest", are separate layers).
+  - name: layer_kind
+    applies_to: vector
+    allowed_values: [village_service]
+    not_null: true
+    fields: [facilities_layer_kind]
 
   # Great-circle distances in km: non-negative, and far below 1000 km for a
-  # nearest facility in India (a larger value suggests metres, not km).
-  - name: facilities_vector_distance_type
-    applies_to: [vector]
-    type: data_type
-    field_pattern: "*_distance_km"
-    expected_type: numeric
+  # nearest facility in India (a larger value suggests metres, not km). Set
+  # for every village in the sample tehsils, including those without a
+  # village code.
+  - name: distance
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 1000
+    not_null: true
+    fields: ["*_distance_km"]
 
-  - name: facilities_vector_distance_min
-    applies_to: [vector]
-    type: min_value
-    field_pattern: "*_distance_km"
-    value: 0
+  - name: distance
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 1000
+    not_null: true
+    fields: ["*_distance_in_km"]
 
-  - name: facilities_vector_distance_max
-    applies_to: [vector]
-    type: max_value
-    field_pattern: "*_distance_km"
-    value: 1000
-
-  - name: facilities_excel_distance_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*_distance_in_km"
-    expected_type: numeric
-
-  - name: facilities_excel_distance_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*_distance_in_km"
-    value: 0
-
-  - name: facilities_excel_distance_max
-    applies_to: [excel]
-    type: max_value
-    field_pattern: "*_distance_in_km"
-    value: 1000
+  # Vector: id of the nearest facility, "<source dataset>:<source id>"
+  # (e.g. school:28222100728).
+  - name: facility_uid
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: ["*_facility_uid"]
 
   # Vector: whether the nearest facility lies inside the requested boundary.
-  - name: facilities_vector_inside_scope_allowed_values
-    applies_to: [vector]
-    type: allowed_values
-    field_pattern: "*_inside_scope"
-    value: [0, 1]
+  - name: inside_scope
+    applies_to: vector
+    data_type: integer
+    allowed_values: [0, 1]
+    not_null: true
+    fields: ["*_inside_scope"]
+
+  # The L3 class an L2 group's distance came from, as key and label
+  # (facility_classifications.yaml l3_classes).
+  - name: selected_class
+    applies_to: vector
+    allowed_values: [school_primary, school_upper_primary, school_secondary, school_higher_secondary, college, universities, health_sub_cen, health_phc, health_chc, health_dis_h, health_s_t_h, pds, csc, bank_mitra, bank_branch, bank_atm, apmc, agri_industry_markets_trading, agri_industry_storage_warehousing, agri_industry_distribution_utilities, agri_industry_agri_processing, agri_industry_industrial_manufacturing, agri_industry_co_operatives_societies, agri_industry_dairy_animal_husbandry, agri_industry_agri_support_infrastructure]
+    not_null: true
+    fields: ["l2_*_selected_l3"]
+
+  - name: selected_class_label
+    applies_to: vector
+    allowed_values: [Primary School, Upper Primary School, Secondary School, Higher Secondary School, College, University-Type Institution, Health Sub-Centre, Primary Health Centre, Community Health Centre, District Hospital, Specialist Or Tertiary Hospital, Public Distribution System, Common Service Centre, Bank Mitra, Bank Branch, Bank ATM, APMC, Agriculture Markets And Trading, Storage And Warehousing, Distribution Utilities, Agriculture Processing, Industrial Manufacturing, Cooperatives And Societies, Dairy And Animal Husbandry, Agriculture Support Infrastructure]
+    not_null: true
+    fields: ["l2_*_selected_l3_label"]
+
+  - name: selected_class_label
+    applies_to: excel
+    allowed_values: [Primary School, Upper Primary School, Secondary School, Higher Secondary School, College, University-Type Institution, Health Sub-Centre, Primary Health Centre, Community Health Centre, District Hospital, Specialist Or Tertiary Hospital, Public Distribution System, Common Service Centre, Bank Mitra, Bank Branch, Bank ATM, APMC, Agriculture Markets And Trading, Storage And Warehousing, Distribution Utilities, Agriculture Processing, Industrial Manufacturing, Cooperatives And Societies, Dairy And Animal Husbandry, Agriculture Support Infrastructure]
+    not_null: true
+    fields: ["*_facility_label"]

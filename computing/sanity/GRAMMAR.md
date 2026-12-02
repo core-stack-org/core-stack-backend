@@ -117,7 +117,8 @@ case-insensitively.
 - A row is skipped when any column it names is null or holds a value in
   `ignore_values`.
 - A text column whose values are all numbers is compared as numbers, so
-  `"5" + "5"` is 10, and a text `"-9999"` matches an ignored `-9999`.
+  `"5" + "5"` is 10, and a text `"-9999"` matches an ignored `-9999`. Text
+  with a leading zero (`"09"`) is a code and stays text.
 - Division by zero gives infinity or NaN, which fails a comparison; guard
   it in the expression (`b == 0 or a / b <= 1`).
 

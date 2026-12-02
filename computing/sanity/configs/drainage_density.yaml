@@ -1,102 +1,132 @@
+# Drainage density: computing/misc/drainage_density_local_compute.py clips the
+# pan-India drainage lines to each MWS and, per Strahler order 1..11, sums the
+# stream length in km. It keeps every column of the input MWS layer (id, uid,
+# area_in_ha, watershed codes) and adds:
+#   drainage_density_std       total length / MWS area, km per km2
+#   drainage_density_weighted  sum over orders of length * factor * 100 / area,
+#                              with factors 60/385 .. 10/385 (they sum to 1)
+#   drainage_density_stream    the eleven per-order weighted densities and
+#   stream_length_km           the eleven per-order lengths, as list strings.
+# stats_generator create_excel_for_drainage_density exports the two densities
+# with units, the summed lengths as stream_order_length_in_km, and rounds to
+# 2 decimals. It writes "" for missing vector fields, which data_type catches.
 layer_name: drainage_density
-sheet_names:
-  - drainage_density
+sheet_names: [drainage_density]
 
-rules:
-  # Source: Pan India STAC drainage metadata and stats-generator drainage density export.
-  # Every MWS row needs its identifier in both forms.
-  - name: drainage_density_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, drainage_density_std, drainage_density_weighted, drainage_density_stream, stream_length_km]
 
-  # Vector: drainage_density_local_compute.py writes the two densities as numbers
-  # and the per-order breakdowns as stringified lists (parsed by the Excel export).
-  # Leftover watershed codes (bacode/sbcode/wsconc) are not checked.
-  - name: drainage_density_vector_schema_present
-    applies_to: [vector]
-    type: required_fields
-    value:
-      - area_in_ha
-      - drainage_density_std
-      - drainage_density_weighted
-      - drainage_density_stream
-      - stream_length_km
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, drainage_density_weighted_in_km_per_km2, drainage_density_std_in_km_per_km2, stream_order_length_in_km]
 
-  - name: drainage_density_vector_not_null
-    applies_to: [vector]
-    type: not_null
-    fields:
-      - area_in_ha
-      - drainage_density_std
-      - drainage_density_weighted
-      - drainage_density_stream
-      - stream_length_km
+  # The weights are 100 * 10/385 (2.6) to 100 * 60/385 (15.58) per km of
+  # stream, so the weighted density lies between 2.5 and 15.6 times the plain
+  # one. Excel adds 0.1 for rounding both to 2 decimals.
+  - name: weighted_vs_std
+    applies_to: vector
+    expression: "2.5 * drainage_density_std <= drainage_density_weighted <= 15.6 * drainage_density_std"
 
-  - name: drainage_density_vector_numeric_type
-    applies_to: [vector]
-    type: data_type
-    fields:
-      - area_in_ha
-      - drainage_density_std
-      - drainage_density_weighted
-    expected_type: numeric
+  - name: weighted_vs_std
+    applies_to: excel
+    expression: "2.5 * drainage_density_std_in_km_per_km2 - 0.1 <= drainage_density_weighted_in_km_per_km2 <= 15.6 * drainage_density_std_in_km_per_km2 + 0.1"
 
-  # Lengths, areas and densities can't be negative.
-  - name: drainage_density_vector_min
-    applies_to: [vector]
-    type: min_value
-    fields:
-      - area_in_ha
-      - drainage_density_std
-      - drainage_density_weighted
-    value: 0
+  # Density is total length over area (km2 = ha / 100); 0.01 covers rounding.
+  - name: std_is_length_over_area
+    applies_to: excel
+    expression: "abs(drainage_density_std_in_km_per_km2 - stream_order_length_in_km / (area_in_ha / 100)) <= 0.01"
 
-  - name: drainage_density_vector_list_type
-    applies_to: [vector]
-    type: data_type
-    fields:
-      - drainage_density_stream
-      - stream_length_km
-    expected_type: string
+  # Each per-order list is "[a, b, ...]" with eleven non-negative numbers
+  # (orders 1..11).
+  - name: per_order_lists
+    applies_to: vector
+    expression: "drainage_density_stream.str.startswith('[') and drainage_density_stream.str.endswith(']') and drainage_density_stream.str.slice(1, -1).str.fullmatch('([0-9][0-9.e+-]*, ){10}[0-9][0-9.e+-]*') and stream_length_km.str.startswith('[') and stream_length_km.str.endswith(']') and stream_length_km.str.slice(1, -1).str.fullmatch('([0-9][0-9.e+-]*, ){10}[0-9][0-9.e+-]*')"
 
-  # Excel: renamed with units; stream_order_length_in_km is the sum of
-  # stream_length_km. The export writes "" for missing vector fields, so nulls
-  # here mean missing source values.
-  - name: drainage_density_excel_schema_present
-    applies_to: [excel]
-    type: required_fields
-    value:
-      - area_in_ha
-      - drainage_density_weighted_in_km_per_km2
-      - drainage_density_std_in_km_per_km2
-      - stream_order_length_in_km
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  - name: drainage_density_excel_not_null
-    applies_to: [excel]
-    type: not_null
-    fields:
-      - area_in_ha
-      - drainage_density_weighted_in_km_per_km2
-      - drainage_density_std_in_km_per_km2
-      - stream_order_length_in_km
+  # The MWS dataset's own feature id, carried over from the MWS layer.
+  - name: source_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [id]
 
-  - name: drainage_density_excel_numeric_type
-    applies_to: [excel]
-    type: data_type
-    fields:
-      - area_in_ha
-      - drainage_density_weighted_in_km_per_km2
-      - drainage_density_std_in_km_per_km2
-      - stream_order_length_in_km
-    expected_type: numeric
+  # MWS area in hectares, carried over from the MWS layer; same bounds as
+  # mws.yaml.
+  - name: area
+    applies_to: vector_and_excel
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
+    fields: [area_in_ha]
 
-  - name: drainage_density_excel_min
-    applies_to: [excel]
-    type: min_value
-    fields:
-      - area_in_ha
-      - drainage_density_weighted_in_km_per_km2
-      - drainage_density_std_in_km_per_km2
-      - stream_order_length_in_km
-    value: 0
+  # Basin / sub-basin / watershed codes carried over from the MWS layer.
+  - name: watershed_codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
+
+  # Stream length per km2. Prod MWS range 0.4 to 3.2; 20 is far above any
+  # natural network at this DEM resolution.
+  - name: density
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 20
+    not_null: true
+    fields: [drainage_density_std]
+
+  - name: density
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 20
+    not_null: true
+    fields: [drainage_density_std_in_km_per_km2]
+
+  # Weighted density is at most 15.6 times the plain one (see weighted_vs_std).
+  - name: weighted_density
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 320
+    not_null: true
+    fields: [drainage_density_weighted]
+
+  - name: weighted_density
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 320
+    not_null: true
+    fields: [drainage_density_weighted_in_km_per_km2]
+
+  # The per-order breakdowns are list strings; per_order_lists checks them.
+  - name: per_order_list
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [drainage_density_stream, stream_length_km]
+
+  # Total stream length in km: at most 20 km per km2 of the largest MWS
+  # (50,000 ha = 500 km2).
+  - name: stream_length
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 10000
+    not_null: true
+    fields: [stream_order_length_in_km]

@@ -1,52 +1,88 @@
-﻿layer_name: mws_connectivity
-sheet_names:
-  - mws_connectivity
+# MWS connectivity: computing/mws/mws_connectivity(_local_compute).py clips
+# the pan-India connectivity dataset to the tehsil and keeps its columns: the
+# feature id, uid, flow direction, the downstream MWS ("" when the flow
+# leaves the dataset) and the upstream MWS as a list string ("[]" for none).
+# stats_generator create_excel_for_mws_connectivity renames downstream /
+# upstream to *_mws and replaces "" with "unknown".
+layer_name: mws_connectivity
+sheet_names: [mws_connectivity]
 
-rules:
-  # Source: STAC MWS Connectivity vector table:columns.
-  # Pipeline: computing/mws/mws_connectivity*.py clips the pan-India
-  # connectivity dataset (uid, direction, downstream, upstream).
-  # stats_generator renames downstream/upstream to *_mws and writes
-  # "unknown" for empty strings.
-  - name: mws_connectivity_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, id, direction, downstream, upstream]
 
-  - name: mws_connectivity_uid_present
-    applies_to: [excel, vector]
-    type: required_any_field_pattern
-    value:
-      - "uid"
+  - name: schema
+    applies_to: excel
+    require_all: [uid, direction, downstream_mws, upstream_mws]
+
+  # The downstream link is an MWS uid, or blank ("unknown" in Excel) when the
+  # flow leaves the dataset.
+  - name: downstream_format
+    applies_to: vector
+    expression: "downstream == '' or downstream.str.fullmatch('[0-9]+_[0-9]+')"
+
+  - name: downstream_format
+    applies_to: excel
+    expression: "downstream_mws == 'unknown' or downstream_mws.str.fullmatch('[0-9]+_[0-9]+')"
+
+  # An MWS can't drain into itself.
+  - name: not_own_downstream
+    applies_to: vector
+    expression: "downstream != uid"
+
+  - name: not_own_downstream
+    applies_to: excel
+    expression: "downstream_mws != uid"
+
+  # The upstream links are a Python list string of uids: "['3_4540', '3_4787']"
+  # or "[]".
+  - name: upstream_format
+    applies_to: vector
+    expression: "upstream == '[]' or (upstream.str.startswith('[') and upstream.str.endswith(']') and upstream.str.slice(1, -1).str.fullmatch(\"('[0-9]+_[0-9]+', )*'[0-9]+_[0-9]+'\"))"
+
+  - name: upstream_format
+    applies_to: excel
+    expression: "upstream_mws == '[]' or (upstream_mws.str.startswith('[') and upstream_mws.str.endswith(']') and upstream_mws.str.slice(1, -1).str.fullmatch(\"('[0-9]+_[0-9]+', )*'[0-9]+_[0-9]+'\"))"
+
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
+
+  # The connectivity dataset's feature id (hex string), one per MWS.
+  - name: source_id
+    applies_to: vector
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [id]
 
   # Flow direction code 0..8 (0 = no direction, 1..8 = NE clockwise to N;
   # see create_excel_for_mws_connectivity).
-  - name: mws_connectivity_direction_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "direction"
+  - name: direction
+    applies_to: vector_and_excel
+    data_type: integer
+    allowed_values: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    not_null: true
+    fields: [direction]
 
-  - name: mws_connectivity_direction_allowed
-    applies_to: [excel, vector]
-    type: allowed_values
-    field_pattern: "direction"
-    value: [0, 1, 2, 3, 4, 5, 6, 7, 8]
-
-  # Downstream / upstream links: raw names in the vector, *_mws in Excel.
-  # upstream is a list literal and may be "[]". downstream is "" for an MWS
-  # whose flow leaves the tehsil (the export writes "unknown"), so blanks are
-  # allowed here; only true nulls fail.
-  - name: mws_connectivity_vector_links_not_null
-    applies_to: [vector]
-    type: not_null
-    fields:
-      - downstream
-      - upstream
+  # Blank downstream is meaningful (flow leaves the dataset); only true nulls
+  # fail. The format rules above check the values.
+  - name: links
+    applies_to: vector
+    data_type: string
+    not_null: true
     allow_empty_strings: true
+    fields: [downstream, upstream]
 
-  - name: mws_connectivity_excel_links_not_null
-    applies_to: [excel]
-    type: not_null
-    fields:
-      - downstream_mws
-      - upstream_mws
+  - name: links
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: [downstream_mws, upstream_mws]

@@ -1,101 +1,85 @@
-﻿layer_name: change_detection_afforestation
-sheet_names:
-  - change_detection_afforestation
+# Afforestation (tree cover gain) per MWS between two LULC periods. Written by
+# computing/change_detection/change_detection_vector(_local).py: the MWS layer
+# (filtered_mws_<district>_<block>_uid) plus one hectare area per transition
+# class (pixelArea * 0.0001). stats_generator
+# create_excel_chan_detection_afforestation renames the classes and rounds
+# every number to 2 decimals.
+layer_name: change_detection_afforestation
+sheet_names: [change_detection_afforestation]
 
-rules:
-  # Common identifier check. Vector uses uid; Excel export uses UID.
-  - name: afforestation_uid_not_null
-    type: not_null
-    field_pattern: "*uid*"
-    applies_to: [excel, vector]
-
-  # Vector schema from STAC Land Use Change: Tree cover gain table:columns.
-  # Labels are fixed in change_detection_vector(_local).py, so every one is
+table_rules:
+  # Class labels are fixed in CHANGE_VECTOR_CLASS_DEFINITIONS, so every one is
   # required: a layer missing one class would otherwise pass.
-  - name: afforestation_vector_schema_present
-    type: required_fields
-    value:
-      - "ba_fo"
-      - "bu_fo"
-      - "fa_fo"
-      - "fo_fo"
-      - "sc_fo"
-      - "total_aff"
-    applies_to: [vector]
+  - name: schema
+    applies_to: vector
+    require_all: [uid, area_in_ha, fo_fo, bu_fo, fa_fo, ba_fo, sc_fo, total_aff]
 
-  # Excel schema from stats-generator change_detection_afforestation sheet.
   # The export writes every column even when the vector lacks the source
-  # field (properties.get(..., None)), so the Excel not-null check below is
-  # what catches a missing vector class here.
-  - name: afforestation_excel_schema_present
-    type: required_fields
-    value:
-      - "barren_to_forest_area_in_ha"
-      - "built_up_to_forest_area_in_ha"
-      - "farm_to_forest_area_in_ha"
-      - "forest_to_forest_area_in_ha"
-      - "scrub_land_to_forest_area_in_ha"
-      - "total_afforestation_area_in_ha"
-    applies_to: [excel]
+  # field (properties.get(..., None)), so the not-null checks below are what
+  # catch a missing vector class here.
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, barren_to_forest_area_in_ha, built_up_to_forest_area_in_ha, farm_to_forest_area_in_ha, forest_to_forest_area_in_ha, scrub_land_to_forest_area_in_ha, total_afforestation_area_in_ha]
 
-  # Vector area fields, listed explicitly: MWS layers in some states also carry
-  # watershed code strings (bacode, sbcode, wsconc) that are not areas.
-  # Areas are hectares (pixelArea * 0.0001), so never negative.
-  - name: afforestation_vector_numeric_type
-    type: data_type
-    fields:
-      - "area_in_ha"
-      - "ba_fo"
-      - "bu_fo"
-      - "fa_fo"
-      - "fo_fo"
-      - "sc_fo"
-      - "total_aff"
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [vector]
+  # total_aff is the area of raster values 2-5, i.e. the four gain classes
+  # (fo_fo, forest that stayed forest, is not a gain). The Excel side allows
+  # for five values rounded to 2 decimals.
+  - name: total_is_sum_of_gains
+    applies_to: vector
+    expression: "abs(total_aff - (bu_fo + fa_fo + ba_fo + sc_fo)) <= 0.01"
 
-  - name: afforestation_vector_area_not_null
-    type: not_null
-    fields:
-      - "area_in_ha"
-      - "ba_fo"
-      - "bu_fo"
-      - "fa_fo"
-      - "fo_fo"
-      - "sc_fo"
-      - "total_aff"
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: total_is_sum_of_gains
+    applies_to: excel
+    expression: "abs(total_afforestation_area_in_ha - (built_up_to_forest_area_in_ha + farm_to_forest_area_in_ha + barren_to_forest_area_in_ha + scrub_land_to_forest_area_in_ha)) <= 0.03"
 
-  - name: afforestation_vector_area_min
-    type: min_value
-    fields:
-      - "area_in_ha"
-      - "ba_fo"
-      - "bu_fo"
-      - "fa_fo"
-      - "fo_fo"
-      - "sc_fo"
-      - "total_aff"
-    value: 0
-    allow_missing_fields: true
-    applies_to: [vector]
+  # The classes are disjoint raster values inside the MWS, so together they
+  # can't exceed its area. 2% allows for pixel edges, as in the LULC check.
+  - name: classes_within_mws
+    applies_to: vector
+    expression: "fo_fo + bu_fo + fa_fo + ba_fo + sc_fo <= 1.02 * area_in_ha"
 
-  # Excel area fields, including the MWS area_in_ha.
-  - name: afforestation_excel_numeric_type
-    type: data_type
-    field_pattern: "*area_in_ha"
-    expected_type: numeric
-    applies_to: [excel]
+  - name: classes_within_mws
+    applies_to: excel
+    expression: "forest_to_forest_area_in_ha + built_up_to_forest_area_in_ha + farm_to_forest_area_in_ha + barren_to_forest_area_in_ha + scrub_land_to_forest_area_in_ha <= 1.02 * area_in_ha"
 
-  - name: afforestation_excel_area_not_null
-    type: not_null
-    field_pattern: "*area_in_ha"
-    applies_to: [excel]
+column_rules:
+  # One row per MWS in both forms. The vector says uid, the workbook UID.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  - name: afforestation_excel_area_min
-    type: min_value
-    field_pattern: "*area_in_ha"
-    value: 0
-    applies_to: [excel]
+  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
+  - name: mws_index
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    unique: true
+    fields: [id]
+
+  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
+  # over from the current MWS dataset. Layers built from an older MWS
+  # generation lack them.
+  - name: mws_codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
+
+  # MWS and class areas in hectares: never negative or missing.
+  - name: area
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: [area_in_ha, fo_fo, bu_fo, fa_fo, ba_fo, sc_fo, total_aff]
+
+  - name: area
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: [area_in_ha, "*_to_forest_area_in_ha", total_afforestation_area_in_ha]

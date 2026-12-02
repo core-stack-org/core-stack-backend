@@ -1,235 +1,144 @@
-from pathlib import Path
+"""Validate vector layers and stats-generator sheets with the sanity configs.
+
+Run from the repository root:
+
+  python -m computing.sanity.run_validation path/to/layer.geojson --rule dem --vector
+  python -m computing.sanity.run_validation path/to/workbook.xlsx --rule dem [--sheet dem]
+  python -m computing.sanity.run_validation path/to/workbook.xlsx --workbook
+
+The exit status is 0 when everything passes, 1 when a check fails and 2 when
+a config breaks the grammar.
+"""
+
+import argparse
+import json
 import logging
+import re
+import sys
+from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Tuple, Union
 
 import pandas as pd
 import yaml
 
 try:
-    from .validator import VectorValidator
-    from .report import summarize
+    from .engine import ID_COLUMNS, validate_frame
+    from .report import format_report
+    from .schema import Config, ConfigError, config_from_dict, load_config
 except ImportError:
-    from validator import VectorValidator
-    from report import summarize
+    from engine import ID_COLUMNS, validate_frame
+    from report import format_report
+    from schema import Config, ConfigError, config_from_dict, load_config
 
 
 logger = logging.getLogger(__name__)
 
 CONFIG_DIR = Path(__file__).resolve().parent / "configs"
-ID_COLUMNS = ("UID", "uid", "MWS UID", "mws_id", "vill_id", "village_id")
+# GeoServer WFS feature ids ("dumka_masalia_dem_vector.1"), which GDAL reads
+# into an "id" column. They are transport, not layer data.
+WFS_FEATURE_ID = re.compile(r"^.+\.\d+$")
 
 
 def _config_path(rule_name: str) -> Path:
     """
-    Resolve a validation config path from a rule name, layer name, or sheet name.
-
-    Args:
-        rule_name: Config stem, config layer_name, or one of the configured
-            Excel sheet_names.
-
-    Returns:
-        Path to the matching YAML config file.
+    Resolve a config path from a config stem, layer name, or sheet name.
     """
     direct_path = CONFIG_DIR / f"{rule_name}.yaml"
     if direct_path.exists():
         return direct_path
 
-    # Configs can be invoked by Excel sheet name, so inspect aliases if the
-    # direct filename lookup does not match.
-    normalized_rule_name = rule_name.lower()
-    for config_path in CONFIG_DIR.glob("*.yaml"):
-        with open(config_path) as f:
-            config = yaml.safe_load(f) or {}
-
-        aliases = [config_path.stem, config.get("layer_name")]
-        aliases.extend(config.get("sheet_names", []))
-        if normalized_rule_name in {
-            str(alias).lower() for alias in aliases if alias
-        }:
-            logger.debug(
-                "Resolved rule '%s' to config '%s'", rule_name, config_path.name
-            )
+    wanted = rule_name.lower()
+    for config_path in sorted(CONFIG_DIR.glob("*.yaml")):
+        try:
+            raw = yaml.safe_load(config_path.read_text(encoding="utf-8-sig")) or {}
+        except yaml.YAMLError:
+            continue
+        aliases = [config_path.stem, raw.get("layer_name")] + list(raw.get("sheet_names") or [])
+        if wanted in {str(a).lower() for a in aliases if a}:
             return config_path
-
     raise FileNotFoundError(f"No validation config found for '{rule_name}'")
 
 
-def _load_config(rule_name: str) -> Dict[str, Any]:
-    """
-    Load a validation config from disk.
-
-    Args:
-        rule_name: Config stem, layer name, or sheet name.
-
-    Returns:
-        Parsed YAML config dictionary.
-    """
-    logger.debug("Loading validation config for rule '%s'", rule_name)
-    with open(_config_path(rule_name)) as f:
-        return yaml.safe_load(f)
+def _load_config(rule_name: str) -> Config:
+    """Load and check the config for a config stem, layer name, or sheet name."""
+    return load_config(_config_path(rule_name))
 
 
-def _summarize_frame(
-    df: pd.DataFrame,
-    config: Dict[str, Any],
-    validation_context: str,
-) -> Dict[str, Any]:
-    """
-    Run context-applicable configured rules on a DataFrame.
-
-    Args:
-        df: The pandas/geopandas dataframe to validate.
-        config: Parsed YAML config dictionary.
-        validation_context: Either "excel" or "vector"; controls rule filtering.
-
-    Returns:
-        Compact validation summary with status and error list.
-    """
-    validator = VectorValidator(
-        config=config,
-        validation_context=validation_context,
-    )
-    logger.debug(
-        "Running %s validation for layer '%s' with %d rows and %d columns",
-        validation_context,
-        config.get("layer_name"),
-        len(df),
-        len(df.columns),
-    )
-    report = summarize(validator.validate(df))
-    logger.info(
-        "Validation finished for layer '%s' with status '%s'",
-        config.get("layer_name"),
-        report["status"],
-    )
+def _summarize_frame(df: pd.DataFrame, config: Config, validation_context: str) -> Dict[str, Any]:
+    """Run the config's rules for one form ("vector" or "excel") on df."""
+    report = validate_frame(df, config, validation_context)
+    logger.info("Validation of '%s' (%s): %s", config.layer_name, validation_context, report["status"])
     return report
+
+
+def read_layer(layer_path: Union[str, Path]) -> pd.DataFrame:
+    """Read a vector layer, dropping GeoServer's WFS feature id column."""
+    import geopandas as gpd
+
+    gdf = gpd.read_file(layer_path)
+    if "id" in gdf.columns:
+        values = gdf["id"].dropna().astype(str)
+        if len(values) and values.map(lambda v: bool(WFS_FEATURE_ID.match(v))).all():
+            gdf = gdf.drop(columns="id")
+    return gdf
 
 
 def _resolve_sheet_name(
     xls: pd.ExcelFile,
     rule_name: str,
-    config: Dict[str, Any],
+    config: Config,
     sheet_name: Optional[str] = None,
 ) -> str:
-    """
-    Resolve which Excel worksheet should be read for a config.
-
-    Args:
-        xls: Open pandas ExcelFile object.
-        rule_name: User-provided rule/config/sheet name.
-        config: Parsed YAML config.
-        sheet_name: Optional explicit sheet name override.
-
-    Returns:
-        The workbook sheet name with original workbook casing.
-    """
-    if sheet_name:
-        candidates = [sheet_name]
-    else:
-        candidates = []
-        candidates.extend(config.get("sheet_names", []))
-        if config.get("sheet_name"):
-            candidates.append(config["sheet_name"])
-        candidates.append(rule_name)
-
+    """Pick the workbook sheet for a config: explicit name, sheet_names, then rule_name."""
+    candidates = [sheet_name] if sheet_name else list(config.sheet_names) + [rule_name]
     sheet_lookup = {sheet.lower(): sheet for sheet in xls.sheet_names}
     for candidate in candidates:
         match = sheet_lookup.get(candidate.lower())
         if match:
-            logger.debug(
-                "Resolved rule '%s' to workbook sheet '%s'", rule_name, match
-            )
             return match
-
-    logger.error(
-        "Unable to resolve sheet for rule '%s'. Tried %s", rule_name, candidates
-    )
     raise ValueError(
-        f"Sheet for '{rule_name}' not found. "
-        f"Tried: {candidates}. Available sheets: {xls.sheet_names}"
+        f"Sheet for '{rule_name}' not found. Tried: {candidates}. Available sheets: {xls.sheet_names}"
     )
 
 
-def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Dict[str, Any]:
+def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Config:
     """
-    Build fallback Excel-only sanity rules for sheets without a domain config.
-
-    Args:
-        sheet_name: Name of the workbook sheet being validated.
-        df: The sheet data as a pandas DataFrame.
-
-    Returns:
-        An in-memory config that checks ID nulls and numeric-column sanity.
+    Fallback rules for a sheet without a config: the id column must be set, and
+    numeric columns must hold numbers. Coverage isn't enforced for these.
     """
-    rules = []
-    id_column = next((column for column in ID_COLUMNS if column in df.columns), None)
-    if id_column:
-        rules.append(
-            {
-                "name": f"{sheet_name}_id_not_null",
-                "type": "not_null",
-                "field": id_column,
-                "applies_to": ["excel"],
-            }
-        )
+    def usable(name):
+        return isinstance(name, str) and len(name.replace("*", "")) >= 2 and not set("*{}") & set(name)
 
-    numeric_fields = [
-        column
-        for column in df.columns
-        if pd.api.types.is_numeric_dtype(df[column])
-    ]
-    if numeric_fields:
-        rules.extend(
-            [
-                {
-                    "name": f"{sheet_name}_numeric_type",
-                    "type": "data_type",
-                    "fields": numeric_fields,
-                    "expected_type": "numeric",
-                    "applies_to": ["excel"],
-                },
-                {
-                    "name": f"{sheet_name}_numeric_not_null",
-                    "type": "not_null",
-                    "fields": numeric_fields,
-                    "applies_to": ["excel"],
-                },
-            ]
+    id_col = next((c for c in df.columns if str(c).lower() in ID_COLUMNS), None)
+    numeric = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and usable(c)]
+    required = [id_col] if usable(id_col) else [c for c in df.columns if usable(c)][:1]
+    name = re.sub(r"\W", "_", sheet_name) or "sheet"
+    if not re.match(r"^[A-Za-z_]", name):
+        name = "sheet_" + name
+    column_rules = []
+    if usable(id_col):
+        column_rules.append({"name": "id", "applies_to": "excel", "not_null": True, "fields": [id_col]})
+    if numeric:
+        column_rules.append(
+            {"name": "numbers", "applies_to": "excel", "data_type": "numeric", "not_null": True, "fields": numeric}
         )
-
-    logger.debug(
-        "Built generic Excel config for sheet '%s' with %d rules",
-        sheet_name,
-        len(rules),
+    if not column_rules and required:
+        column_rules.append({"name": "present", "applies_to": "excel", "max_null_fraction": 1, "fields": required})
+    return config_from_dict(
+        {
+            "layer_name": name,
+            "sheet_names": [name],
+            "table_rules": [{"name": "schema", "applies_to": "excel", "require_all": required}],
+            "column_rules": column_rules,
+        },
+        source=f"<generic config for sheet {sheet_name}>",
     )
-    return {"layer_name": sheet_name, "rules": rules}
 
 
-def run_layer_validation(
-    layer_path: Union[str, Path],
-    rule_name: str,
-) -> Dict[str, Any]:
-    """
-    Validate a vector layer (GeoJSON/Shapefile/etc.) with vector-only rules.
-
-    Args:
-        layer_path: Path to the local vector layer file.
-        rule_name: Config stem, layer_name, or alias for the layer.
-
-    Returns:
-        Compact validation summary for the vector layer.
-    """
-    import geopandas as gpd
-
+def run_layer_validation(layer_path: Union[str, Path], rule_name: str) -> Dict[str, Any]:
+    """Validate a vector layer (GeoJSON, Shapefile, ...) with its config's vector rules."""
     logger.info("Reading vector layer '%s' for rule '%s'", layer_path, rule_name)
-    gdf = gpd.read_file(layer_path)
-
-    report = _summarize_frame(gdf, _load_config(rule_name), "vector")
-    print(report)
-    return report
-
-
-# run_layer_validation("data/cropping_intensity_bhavnagar.geojson", "cropping_intensity")
+    return _summarize_frame(read_layer(layer_path), _load_config(rule_name), "vector")
 
 
 def run_excel_validation(
@@ -237,27 +146,12 @@ def run_excel_validation(
     rule_name: str,
     sheet_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """
-    Validate one sheet from an Excel workbook with Excel-only rules.
-
-    Args:
-        excel_path: Path to the workbook generated by stats_generator.
-        rule_name: Config stem, layer_name, or sheet alias.
-        sheet_name: Optional explicit sheet name override.
-
-    Returns:
-        Compact validation summary for the resolved workbook sheet.
-    """
-
-    logger.info("Opening Excel workbook '%s' for rule '%s'", excel_path, rule_name)
+    """Validate one workbook sheet with its config's excel rules."""
     xls = pd.ExcelFile(excel_path)
     config = _load_config(rule_name)
-    resolved_sheet_name = _resolve_sheet_name(xls, rule_name, config, sheet_name)
-
-    logger.info("Reading sheet '%s' from workbook '%s'", resolved_sheet_name, excel_path)
-    df = pd.read_excel(excel_path, sheet_name=resolved_sheet_name)
-
-    return _summarize_frame(df, config, "excel")
+    resolved = _resolve_sheet_name(xls, rule_name, config, sheet_name)
+    logger.info("Reading sheet '%s' from workbook '%s'", resolved, excel_path)
+    return _summarize_frame(pd.read_excel(xls, sheet_name=resolved), config, "excel")
 
 
 def run_excel_workbook_validation(
@@ -265,48 +159,71 @@ def run_excel_workbook_validation(
     rule_names: Optional[Iterable[str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """
-    Validate every sheet in a stats-generator workbook with Excel-only rules.
+    Validate every sheet in a workbook. Sheets with a config use its excel
+    rules; others get the generic fallback rules.
 
-    Args:
-        excel_path: Path to the workbook generated by stats_generator.
-        rule_names: Optional iterable of config names to consider. When omitted,
-            all YAML configs in CONFIG_DIR are considered.
-
-    Returns:
-        Dictionary keyed by sheet name. Each value contains the config/rule name
-        used and the compact validation report for that sheet.
+    Returns a dict keyed by sheet name with "rule_name" and "report".
     """
-    logger.info("Opening Excel workbook '%s' for workbook validation", excel_path)
     xls = pd.ExcelFile(excel_path)
-    rule_names = rule_names or [
-        path.stem for path in CONFIG_DIR.glob("*.yaml")
-    ]
+    rule_names = list(rule_names or sorted(p.stem for p in CONFIG_DIR.glob("*.yaml")))
 
-    configured_sheets: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+    configured: Dict[str, Tuple[str, Config]] = {}
     for rule_name in rule_names:
         config = _load_config(rule_name)
-        try:
-            sheet_name = _resolve_sheet_name(xls, rule_name, config)
-        except ValueError:
-            logger.warning(
-                "Skipping rule '%s' because no matching workbook sheet was found",
-                rule_name,
-            )
+        if "excel" not in config.forms:
             continue
-        configured_sheets[sheet_name] = (rule_name, config)
+        try:
+            configured[_resolve_sheet_name(xls, rule_name, config)] = (rule_name, config)
+        except ValueError:
+            logger.warning("Skipping rule '%s': no matching workbook sheet", rule_name)
 
     workbook_report: Dict[str, Dict[str, Any]] = {}
-    for sheet_name in xls.sheet_names:
-        logger.info("Validating workbook sheet '%s'", sheet_name)
-        df = pd.read_excel(excel_path, sheet_name=sheet_name)
-        rule_name, config = configured_sheets.get(
-            sheet_name,
-            (sheet_name, _generic_excel_config(sheet_name, df)),
-        )
-        workbook_report[sheet_name] = {
-            "rule_name": rule_name,
-            "report": _summarize_frame(df, config, "excel"),
-        }
-
-    logger.info("Workbook validation finished for '%s'", excel_path)
+    for sheet in xls.sheet_names:
+        df = pd.read_excel(xls, sheet_name=sheet)
+        if sheet in configured:
+            rule_name, config = configured[sheet]
+            report = validate_frame(df, config, "excel")
+        else:
+            rule_name, config = sheet, _generic_excel_config(sheet, df)
+            report = validate_frame(df, config, "excel", coverage=False)
+        workbook_report[sheet] = {"rule_name": rule_name, "report": report}
     return workbook_report
+
+
+def main(argv: Optional[Iterable[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("path", help="Vector layer file or stats-generator workbook")
+    parser.add_argument("--rule", help="Config stem, layer name or sheet name")
+    parser.add_argument("--vector", action="store_true", help="Validate a vector layer (default: Excel)")
+    parser.add_argument("--sheet", help="Explicit sheet name")
+    parser.add_argument("--workbook", action="store_true", help="Validate every sheet in the workbook")
+    parser.add_argument("--json", action="store_true", help="Print the full report as JSON")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    try:
+        if args.workbook:
+            reports = {
+                sheet: entry["report"]
+                for sheet, entry in run_excel_workbook_validation(args.path).items()
+            }
+        elif not args.rule:
+            parser.error("--rule is required unless --workbook is given")
+        elif args.vector:
+            reports = {args.rule: run_layer_validation(args.path, args.rule)}
+        else:
+            reports = {args.rule: run_excel_validation(args.path, args.rule, args.sheet)}
+    except ConfigError as exc:
+        print("Config error:\n  " + "\n  ".join(exc.problems), file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(reports, indent=2, default=str))
+    else:
+        for name, report in reports.items():
+            print(f"== {name}")
+            print(format_report(report))
+    return 0 if all(r["status"] == "PASSED" for r in reports.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

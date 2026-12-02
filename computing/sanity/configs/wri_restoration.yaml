@@ -1,122 +1,70 @@
+# WRI restoration opportunity classes per MWS. Written by
+# computing/misc/restoration_opportunity(_local_compute).py: the WRI
+# Landscape Restoration Opportunities raster clipped to the tehsil, and per
+# MWS the hectares of each class (pixelArea * 0.0001). stats_generator
+# create_excel_for_restoration renames the classes and rounds every number to
+# 2 decimals.
+#
+# Not covered: the GEE variant keeps every MWS property (bacode, sbcode,
+# wsconc), the local variant keeps only uid, id and area_in_ha. The grammar
+# can't mark a column optional, so codes on a GEE-built layer fail coverage.
 layer_name: wri_restoration
-sheet_names:
-  - restoration_vector
+sheet_names: [restoration_vector]
 
-rules:
-  # Source: STAC WRI restoration opportunities atlas metadata.
-  - name: restoration_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Class labels are fixed in both pipelines and the Excel export indexes
+  # each one directly, so all of them are required. (Shapefile-era layers
+  # truncated them to "Mosaic Res" etc.; current pipelines write GeoPackage
+  # or GEE assets with full labels, and the export would fail on the
+  # truncated ones.)
+  - name: schema
+    applies_to: vector
+    require_all: [uid, area_in_ha, "Excluded Areas", "Mosaic Restoration", "Wide-scale Restoration", Protection]
 
-  # Vector class columns. The GEE pipeline writes full labels ("Mosaic
-  # Restoration"); the local pipeline writes shapefile-style truncations
-  # ("Mosaic Res"). Each pattern accepts both, one rule per class so a
-  # layer missing any class fails.
-  - name: restoration_vector_excluded_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "Excluded A*"
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, wide_scale_restoration_area_in_ha, mosaic_restoration_area_in_ha, protection_area_in_ha, excluded_areas_in_ha]
 
-  - name: restoration_vector_mosaic_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "Mosaic Res*"
+  # The four classes cover the whole raster, so they partition the MWS.
+  # 1.5% allows for the edges of the 60 m raster; correct layers sum to
+  # 0.996-1.013x.
+  - name: classes_sum_to_area
+    applies_to: vector
+    expression: "abs(`Wide-scale Restoration` + Protection + `Mosaic Restoration` + `Excluded Areas` - area_in_ha) <= 0.015 * area_in_ha"
 
-  - name: restoration_vector_wide_scale_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "Wide-scale*"
+  - name: classes_sum_to_area
+    applies_to: excel
+    expression: "abs(wide_scale_restoration_area_in_ha + protection_area_in_ha + mosaic_restoration_area_in_ha + excluded_areas_in_ha - area_in_ha) <= 0.015 * area_in_ha"
 
-  - name: restoration_vector_protection_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "Protection"
+column_rules:
+  # One row per MWS in both forms. The vector says uid, the workbook UID.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  # Excel schema from stats-generator restoration_vector sheet.
-  - name: restoration_excel_schema_present
-    applies_to: [excel]
-    type: required_fields
-    value:
-      - "wide_scale_restoration_area_in_ha"
-      - "mosaic_restoration_area_in_ha"
-      - "protection_area_in_ha"
-      - "excluded_areas_in_ha"
+  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
+  - name: mws_index
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    unique: true
+    fields: [id]
 
-  # Vector areas in hectares (pixelArea * 0.0001), both label variants.
-  - name: restoration_vector_area_type
-    applies_to: [vector]
-    type: data_type
-    fields:
-      - "area_in_ha"
-      - "Excluded Areas"
-      - "Excluded A"
-      - "Mosaic Restoration"
-      - "Mosaic Res"
-      - "Wide-scale Restoration"
-      - "Wide-scale"
-      - "Protection"
-    expected_type: numeric
-    allow_missing_fields: true
+  # MWS and class areas in hectares: never negative or missing.
+  - name: area
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: [area_in_ha, "Excluded Areas", "Mosaic Restoration", "Wide-scale Restoration", Protection]
 
-  - name: restoration_vector_area_not_null
-    applies_to: [vector]
-    type: not_null
-    fields:
-      - "area_in_ha"
-      - "Excluded Areas"
-      - "Excluded A"
-      - "Mosaic Restoration"
-      - "Mosaic Res"
-      - "Wide-scale Restoration"
-      - "Wide-scale"
-      - "Protection"
-    allow_missing_fields: true
-
-  - name: restoration_vector_area_min
-    applies_to: [vector]
-    type: min_value
-    fields:
-      - "area_in_ha"
-      - "Excluded Areas"
-      - "Excluded A"
-      - "Mosaic Restoration"
-      - "Mosaic Res"
-      - "Wide-scale Restoration"
-      - "Wide-scale"
-      - "Protection"
-    value: 0
-    allow_missing_fields: true
-
-  # Excel areas, including excluded_areas_in_ha and the MWS area_in_ha.
-  - name: restoration_excel_area_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*area*in_ha"
-    expected_type: numeric
-
-  - name: restoration_excel_area_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "*area*in_ha"
-
-  - name: restoration_excel_area_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*area*in_ha"
-    value: 0
-
-  # The four restoration classes partition the MWS.
-  - name: restoration_excel_classes_sum_to_area
-    applies_to: [excel]
-    type: expression
-    value: "abs(wide_scale_restoration_area_in_ha + protection_area_in_ha + mosaic_restoration_area_in_ha + excluded_areas_in_ha - area_in_ha) <= 0.015 * area_in_ha"
-
-  - name: restoration_vector_classes_sum_to_area
-    applies_to: [vector]
-    type: expression
-    value: "abs(`Wide-scale Restoration` + Protection + `Mosaic Restoration` + `Excluded Areas` - area_in_ha) <= 0.015 * area_in_ha"
+  - name: area
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: [area_in_ha, wide_scale_restoration_area_in_ha, mosaic_restoration_area_in_ha, protection_area_in_ha, excluded_areas_in_ha]

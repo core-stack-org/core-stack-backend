@@ -1,97 +1,167 @@
+# NREGA assets: the NREGA asset point layer (nrega_assets/<district>_<block>)
+# and the per-MWS yearly counts derived from it. computing/misc/nrega.py and
+# nrega_local_compute.py clip the pan-India NREGA MIS/Bhuvan asset points to
+# the tehsil and copy every source column, cleaning the names (spaces and dots
+# become "_") and, on the GEE path, writing every value as text, so a numeric
+# column is text in some tehsils and numbers in others; missing values are
+# -1 in the source. stats_generator create_excel_for_nrega_assets joins the
+# points to the MWS polygons and counts assets per mws_id, work category and
+# creation year (<category>_count_<year>); assets without a parseable
+# creation_time or a mapped WorkCategory are not counted.
 layer_name: nrega_annual
-sheet_names:
-  - nrega_annual
+sheet_names: [nrega_annual]
 
-rules:
-  # Source: NREGA asset point layer (nrega_assets/<district>_<block>) and
-  # stats-generator create_excel_for_nrega_assets, which joins the points to
-  # MWS polygons and counts assets per mws_id, category and creation year.
-  # The vector rules check the point fields that export depends on; the Excel
-  # rules check the per-MWS counts.
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule. The
+  # export also reads the 10-character shapefile names creation_t and
+  # WorkCatego, but no current layer uses them.
+  - name: schema
+    applies_to: vector
+    require_all: [Work_Code, Asset_ID, creation_time, WorkCategory, State, District, Block, Panchayat, Gram_panchayat, Panchayat_ID, Work_Name, Asset_Name, Work_Type, Work_start_date, Start_Location, End_Location, lat, lon, Estimated_Cost, Total_Expenditure, Material, Skilled, Semi-Skilled, Unskilled, Total_persons, Total_persondays, Unskilled_persons, Unskilled_Persondays, Semi-skilled_persons, Semi-skilled_Persondays, HyperLink, image_path1, image_path2, observer_name]
 
-  # Vector: asset id, creation time and work category (field names differ
-  # between layer versions: creation_t/creation_time, WorkCatego/WorkCategory).
-  - name: nrega_vector_asset_id_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value: ["asset*id"]
+  - name: schema
+    applies_to: excel
+    require_all: [mws_id, "*_count_*"]
 
-  - name: nrega_vector_creation_time_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value: ["creation_t*"]
+  # Layer versions: layers clipped from the newer source extract add
+  # Contingency and two pandas index leftovers, Unnamed:_0 and Unnamed:_0_1
+  # (rows from the older extract leave them null); Raptadu's layer predates
+  # them. Listing them here lets their column rules match nothing on older
+  # layers; Estimated_Cost, in both versions, keeps this rule passing there.
+  - name: source_version
+    applies_to: vector
+    require_one_of: [Contingency, "Unnamed:_0", "Unnamed:_0_1", Estimated_Cost]
 
-  - name: nrega_vector_work_category_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value: ["WorkCatego*"]
+  # Points lie inside India (lat 6-38 N, lon 68-98 E). Works with the text
+  # values too: an all-number text column is compared as numbers.
+  - name: location_in_india
+    applies_to: vector
+    expression: "6 <= lat <= 38 and 68 <= lon <= 98"
 
-  - name: nrega_vector_asset_id_not_null
-    applies_to: [vector]
-    type: not_null
-    field_pattern: "asset*id"
+  # Total expenditure is material plus skilled, semi-skilled and unskilled
+  # wages (rupees; rounding tolerance 1). Rows the source left at -1 are
+  # skipped.
+  - name: expenditure_sum
+    applies_to: vector
+    expression: "abs(Total_Expenditure - Material - Skilled - `Semi-Skilled` - Unskilled) < 1"
+    ignore_values: [-1]
 
-  # Assets without a parseable creation time are silently skipped by the export.
-  - name: nrega_vector_creation_time_not_null
-    applies_to: [vector]
-    type: not_null
-    field_pattern: "creation_t*"
+  # Each person works at least one day.
+  - name: persons_le_persondays
+    applies_to: vector
+    expression: "Total_persons <= Total_persondays and Unskilled_persons <= Unskilled_Persondays and `Semi-skilled_persons` <= `Semi-skilled_Persondays`"
+    ignore_values: [-1]
 
-  # Categories the export maps (prod spells "Agri Impact - HH,  Community" with
-  # two spaces; the export's annual mapping uses one) plus "Un Identified".
-  - name: nrega_vector_work_category_allowed_values
-    applies_to: [vector]
-    type: allowed_values
-    field_pattern: "WorkCatego*"
-    value:
-      - "SWC - Landscape level impact"
-      - "Agri Impact - HH, Community"
-      - "Agri Impact - HH,  Community"
-      - "Plantation"
-      - "Irrigation - Site level impact"
-      - "Irrigation Site level - Non RWH"
-      - "Household Livelihood"
-      - "Others - HH, Community"
-      - "Un Identified"
-
-  # Excel: one row per MWS with <category>_count_<year> columns.
-  - name: nrega_excel_mws_id_present
-    applies_to: [excel]
-    type: required_fields
-    value: [mws_id]
-
-  - name: nrega_excel_count_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value: ["*_count_*"]
-
-  - name: nrega_excel_mws_id_not_null
-    applies_to: [excel]
-    type: not_null
-    field: mws_id
-
-  # Excel: asset counts are non-negative numbers.
-  - name: nrega_excel_count_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*_count_*"
-    expected_type: numeric
-
-  - name: nrega_excel_count_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*_count_*"
-    value: 0
-
-  # Assets without a work category are dropped by the Excel export.
-  - name: nrega_vector_work_category_not_null
-    applies_to: [vector]
-    type: not_null
-    field_pattern: "WorkCatego*"
-
+column_rules:
   # One row per work. Asset_ID is not unique: one asset id can carry many
   # works (e.g. 75 ponds in Masalia share 34000000882).
-  - name: nrega_vector_work_code_unique
-    applies_to: [vector]
-    type: unique
-    field_pattern: "work_code"
+  - name: work_code
+    applies_to: vector
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [Work_Code]
+
+  - name: asset_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    fields: [Asset_ID]
+
+  # Assets without a parseable creation time are silently skipped by the
+  # export. Formats vary by source ("05-MAR-21 12:38:17.75", ISO).
+  - name: creation_time
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [creation_time]
+
+  # Categories the export maps (prod spells "Agri Impact - HH,  Community" with
+  # two spaces; the export's mapping uses one, so those assets are not counted)
+  # plus "Un Identified". Assets without a work category are dropped by the
+  # Excel export.
+  - name: work_category
+    applies_to: vector
+    allowed_values: ["SWC - Landscape level impact", "Agri Impact - HH, Community", "Agri Impact - HH,  Community", Plantation, "Irrigation - Site level impact", "Irrigation Site level - Non RWH", "Household Livelihood", "Others - HH, Community", "Un Identified"]
+    not_null: true
+    fields: [WorkCategory]
+
+  # Admin names from the NREGA MIS.
+  - name: admin_names
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [State, District, Block, Panchayat, Gram_panchayat]
+
+  # Descriptive text from the source: names, type, start date, end location,
+  # MIS link, photo URLs and observer. The source writes "-1" for missing; a
+  # few works lack a name or type.
+  - name: description
+    applies_to: vector
+    data_type: string
+    fields: [Work_Name, Asset_Name, Work_Type, Work_start_date, End_Location, HyperLink, image_path1, image_path2, observer_name]
+
+  # Start_Location holds only the source's 0/-1 placeholders, as text or
+  # numbers depending on the layer.
+  - name: start_location
+    applies_to: vector
+    allowed_values: [-1, 0, "-1", "0"]
+    fields: [Start_Location]
+
+  - name: coordinates
+    applies_to: vector
+    not_null: true
+    fields: [lat, lon]
+
+  # Labour counts: whole numbers, -1 when the source has none (so -1 is the
+  # lowest valid value).
+  - name: labour
+    applies_to: vector
+    data_type: integer
+    min_value: -1
+    not_null: true
+    fields: [Total_persons, Total_persondays, Unskilled_persons, Unskilled_Persondays, "Semi-skilled_persons", "Semi-skilled_Persondays"]
+
+  # Expenditure in rupees, -1 when the source has none (so -1 is the lowest
+  # valid value). The bound applies where the layer stores numbers; text
+  # values are checked by expenditure_sum.
+  - name: expenditure
+    applies_to: vector
+    min_value: -1
+    not_null: true
+    fields: [Total_Expenditure, Material, Skilled, Semi-Skilled, Unskilled]
+
+  # Estimated cost (lakh rupees) and contingency, null on rows from the older
+  # source extract.
+  - name: estimate
+    applies_to: vector
+    min_value: -1
+    fields: [Estimated_Cost, Contingency]
+
+  # Source ids: the gram panchayat code and the source CSV's row index
+  # leftovers (unique per row), null on rows from the older extract.
+  - name: panchayat_id
+    applies_to: vector
+    min_value: 1
+    fields: [Panchayat_ID]
+
+  - name: source_row_index
+    applies_to: vector
+    unique: true
+    fields: ["Unnamed:_0", "Unnamed:_0_1"]
+
+  # Excel: one row per MWS with at least one counted asset.
+  - name: mws_id
+    applies_to: excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [mws_id]
+
+  # Excel: asset counts per category and year, whole and non-negative.
+  - name: count
+    applies_to: excel
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: ["*_count_*"]

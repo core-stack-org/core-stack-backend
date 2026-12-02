@@ -1,0 +1,110 @@
+"""The repo's configs and the run_validation entry points.
+
+Run from the repo root:
+  python -m unittest discover -s computing/sanity/tests -t .
+"""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+from computing.sanity import engine, run_validation
+from computing.sanity.schema import load_config
+
+CONFIG_DIR = Path(run_validation.__file__).resolve().parent / "configs"
+
+
+def write_layer(path: Path, rows, feature_ids=None):
+    features = [
+        {
+            "type": "Feature",
+            **({"id": feature_ids[i]} if feature_ids else {}),
+            "properties": row,
+            "geometry": {"type": "Point", "coordinates": [86.0, 24.0]},
+        }
+        for i, row in enumerate(rows)
+    ]
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+
+
+DEM_ROWS = [
+    {"uid": f"12_{i}", "min_elevation": 1.0, "max_elevation": 3.0, "mean_elevation": 2.0} for i in (1, 2)
+]
+
+
+def run_cli(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = run_validation.main([str(a) for a in args])
+    return code, out.getvalue()
+
+
+class RepoConfigTests(unittest.TestCase):
+    def test_every_config_loads(self):
+        paths = sorted(CONFIG_DIR.glob("*.yaml"))
+        self.assertGreater(len(paths), 30)
+        for path in paths:
+            with self.subTest(config=path.name):
+                load_config(path)
+
+    def test_configs_resolve_by_sheet_name(self):
+        self.assertEqual(run_validation._config_path("DEM").name, "dem.yaml")
+        self.assertEqual(run_validation._load_config("dem").layer_name, "dem")
+
+
+class RunValidationTests(unittest.TestCase):
+    def test_one_id_column_list(self):
+        # Review: ID_COLUMNS was defined twice, and the copies had diverged.
+        self.assertIs(run_validation.ID_COLUMNS, engine.ID_COLUMNS)
+        df = pd.DataFrame({"Asset_ID": ["x1", "x2"], "v": [1, -1]})
+        self.assertEqual(engine.id_column(df), "Asset_ID")
+
+    def test_cli(self):
+        # Review: the README documented `python -m computing.sanity.run_validation`, which did nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            good, bad = Path(tmp) / "good.geojson", Path(tmp) / "bad.geojson"
+            write_layer(good, DEM_ROWS, [f"dumka_masalia_dem_vector.{i}" for i in (1, 2)])
+            write_layer(bad, [dict(DEM_ROWS[0], min_elevation=-600.0)])
+            code, out = run_cli(good, "--rule", "dem", "--vector")
+            self.assertEqual(code, 0, out)
+            self.assertIn("dem vector: PASSED", out)
+            code, out = run_cli(bad, "--rule", "dem", "--vector")
+            self.assertEqual(code, 1, out)
+            self.assertIn("dem.vector.elevation.min_value", out)
+            code, out = run_cli(good, "--rule", "dem", "--vector", "--json")
+            self.assertEqual(json.loads(out)["dem"]["status"], "PASSED")
+
+    def test_read_layer_drops_only_wfs_feature_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wfs, own = Path(tmp) / "wfs.geojson", Path(tmp) / "own.geojson"
+            write_layer(wfs, DEM_ROWS, [f"dumka_masalia_dem_vector.{i}" for i in (1, 2)])
+            write_layer(own, [dict(r, id=f"village-{i}") for i, r in enumerate(DEM_ROWS)])
+            self.assertNotIn("id", run_validation.read_layer(wfs).columns)
+            self.assertIn("id", run_validation.read_layer(own).columns)
+
+    def test_workbook_uses_configs_and_generic_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stats.xlsx"
+            with pd.ExcelWriter(path) as writer:
+                pd.DataFrame(
+                    {"UID": ["12_1"], "min_elevation_in_m": [1.0], "max_elevation_in_m": [3.0],
+                     "mean_elevation_in_m": [2.0]}
+                ).to_excel(writer, sheet_name="dem", index=False)
+                pd.DataFrame({"uid": ["12_1", None], "count": [1, None], "note": ["x", "y"]}).to_excel(
+                    writer, sheet_name="unconfigured sheet", index=False
+                )
+            reports = run_validation.run_excel_workbook_validation(path, ["dem"])
+            self.assertEqual(reports["dem"]["report"]["status"], "PASSED")
+            generic = reports["unconfigured sheet"]["report"]
+            self.assertEqual(generic["status"], "FAILED")
+            self.assertEqual({e["field"] for e in generic["errors"]}, {"uid", "count"})
+            self.assertNotIn("coverage", {r["check"] for r in generic["results"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

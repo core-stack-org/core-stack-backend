@@ -1,135 +1,132 @@
-﻿layer_name: cropping_intensity
-sheet_names:
-  - croppingIntensity_annual
+# Cropping intensity per MWS and hydrological year. Written by
+# computing/cropping_intensity/cropping_intensity(_local).py: the MWS layer
+# plus, for each year, the hectares under each LULC crop class
+# (single_kharif, single_non_kharif, doubly, triply; single = the two single
+# classes), the hectares cropped in any year since 2017
+# (total_cropable_area_ever_hydroyear_2017_<end>) and
+# cropping_intensity_<year> = (single + 2 * doubly + 3 * triply) / that area
+# (0 when it is 0). stats_generator create_excel_crop_inten renames year <y>
+# to the hydrological year <y>-<y+1>, the ever-cropped area to sum_area_in_ha,
+# and rounds every number to 2 decimals.
+#
+# Not covered: the GEE variant leaves its last reduceRegions output `sum`
+# (ever-croppable area in m2) on every feature, the local variant doesn't.
+# The grammar can't mark a column optional, so `sum` fails coverage on GEE
+# layers until it is dropped in the pipeline or the grammar allows it.
+layer_name: cropping_intensity
+sheet_names: [croppingIntensity_annual]
 
-rules:
-  # Every raw vector or Excel export should carry an MWS identifier.
-  - name: ci_uid_not_null
-    type: not_null
-    field_pattern: "*uid*"
-    applies_to: [excel, vector]
+table_rules:
+  # Fixed columns plus every year family the pipeline writes.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, area_in_ha, "cropping_intensity_20*", "single_cropped_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "total_cropable_area_ever_hydroyear_2017_20*"]
 
-  # Accept either raw vector names or stats-generator Excel names.
-  - name: ci_intensity_schema_present
-    type: required_any_field_pattern
-    value:
-      - "cropping_intensity_*"
-      - "cropping_intensity_unit_less_*"
-    applies_to: [excel, vector]
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, "cropping_intensity_unit_less_20*-20*", "single_cropped_area_in_ha_20*-20*", "single_kharif_cropped_area_in_ha_20*-20*", "single_non_kharif_cropped_area_in_ha_20*-20*", "doubly_cropped_area_in_ha_20*-20*", "triply_cropped_area_in_ha_20*-20*", sum_area_in_ha]
 
-  # Common area checks shared by vector and Excel representations.
-  - name: ci_area_type
-    type: data_type
-    fields:
-      - area_in_ha
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [excel, vector]
+  # single_cropped_area is the sum of the two single-cropping classes. The
+  # Excel side allows for three values rounded to 2 decimals.
+  - name: single_is_kharif_plus_non_kharif
+    applies_to: vector
+    expression: "abs(single_cropped_area_{year} - single_kharif_cropped_area_{year} - single_non_kharif_cropped_area_{year}) <= 0.01"
 
-  - name: ci_area_min
-    type: min_value
-    fields:
-      - area_in_ha
-    value: 0
-    allow_missing_fields: true
-    applies_to: [excel, vector]
+  - name: single_is_kharif_plus_non_kharif
+    applies_to: excel
+    expression: "abs(`single_cropped_area_in_ha_{year}-{year}` - `single_kharif_cropped_area_in_ha_{year}-{year}` - `single_non_kharif_cropped_area_in_ha_{year}-{year}`) <= 0.02"
 
-  # Raw vector intensity fields use one calendar year in the field name.
-  - name: ci_vector_intensity_type
-    type: data_type
-    field_pattern: "cropping_intensity_*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*geometry*"
-    allow_missing_fields: true
-    applies_to: [vector]
+  # The vector's denominator column carries the year span in its name, which
+  # an expression can't combine with per-year names, so intensity is checked
+  # against bounds that follow from cropped <= ever-cropped <= MWS area:
+  # intensity * cropped <= weighted cropped, and weighted cropped <=
+  # intensity * MWS area (2% for pixel edges).
+  - name: intensity_within_class_bounds
+    applies_to: vector
+    expression: "cropping_intensity_{year} * (single_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year}) <= single_cropped_area_{year} + 2 * doubly_cropped_area_{year} + 3 * triply_cropped_area_{year} + 0.01"
 
-  - name: ci_vector_intensity_min
-    type: min_value
-    field_pattern: "cropping_intensity_*"
-    value: 0
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: intensity_covers_mws_area
+    applies_to: vector
+    expression: "single_cropped_area_{year} + 2 * doubly_cropped_area_{year} + 3 * triply_cropped_area_{year} <= cropping_intensity_{year} * 1.02 * area_in_ha + 0.01"
 
-  - name: ci_vector_intensity_max
-    type: max_value
-    field_pattern: "cropping_intensity_*"
-    value: 3
-    allow_missing_fields: true
-    applies_to: [vector]
+  # The cropped area of any one year lies inside the area cropped in any year.
+  - name: cropped_within_mws
+    applies_to: vector
+    expression: "single_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year} <= 1.02 * area_in_ha"
 
-  # Raw vector area fields produced by the cropping-intensity computation.
-  - name: ci_vector_area_type
-    type: data_type
-    fields:
-      - total_cropable_area_ever_hydroyear_2017_2023
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: cropped_within_ever_cropped
+    applies_to: excel
+    expression: "`single_cropped_area_in_ha_{year}-{year}` + `doubly_cropped_area_in_ha_{year}-{year}` + `triply_cropped_area_in_ha_{year}-{year}` <= 1.02 * sum_area_in_ha + 0.02"
 
-  - name: ci_vector_area_fields_type
-    type: data_type
-    field_pattern: "*cropped_area_*"
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: ever_cropped_within_mws
+    applies_to: excel
+    expression: "sum_area_in_ha <= 1.02 * area_in_ha"
 
-  - name: ci_vector_area_fields_min
-    type: min_value
-    field_pattern: "*cropped_area_*"
-    value: 0
-    allow_missing_fields: true
-    applies_to: [vector]
+  # The intensity formula, multiplied out so a zero denominator needs no
+  # guard. The bound covers rounding to 2 decimals (0.005 x sum_area_in_ha
+  # for the intensity, 0.045 for the rest), doubled.
+  - name: intensity_formula
+    applies_to: excel
+    expression: "abs(`cropping_intensity_unit_less_{year}-{year}` * sum_area_in_ha - (`single_cropped_area_in_ha_{year}-{year}` + 2 * `doubly_cropped_area_in_ha_{year}-{year}` + 3 * `triply_cropped_area_in_ha_{year}-{year}`)) <= 0.01 * sum_area_in_ha + 0.1"
 
-  # Excel export intensity fields use hydro-year ranges and explicit units.
-  - name: ci_excel_intensity_type
-    type: data_type
-    field_pattern: "cropping_intensity_unit_less_*"
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [excel]
+column_rules:
+  # One row per MWS in both forms. The vector says uid, the workbook UID.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  - name: ci_excel_intensity_min
-    type: min_value
-    field_pattern: "cropping_intensity_unit_less_*"
-    value: 0
-    allow_missing_fields: true
-    applies_to: [excel]
+  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
+  - name: mws_index
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    unique: true
+    fields: [id]
 
-  - name: ci_excel_intensity_max
-    type: max_value
-    field_pattern: "cropping_intensity_unit_less_*"
-    value: 3
-    allow_missing_fields: true
-    applies_to: [excel]
+  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
+  # over from the current MWS dataset. Layers built from an older MWS
+  # generation lack them.
+  - name: mws_codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
 
-  # Excel export area fields are emitted with the _area_in_ha suffix.
-  - name: ci_excel_area_type
-    type: data_type
-    field_pattern: "*_area_in_ha*"
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [excel]
+  # MWS and crop class areas in hectares: never negative or missing. The
+  # Excel export writes 0 for a missing vector value, so nulls there mean a
+  # broken export.
+  - name: area
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: [area_in_ha, "single_cropped_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "total_cropable_area_ever_hydroyear_2017_20*"]
 
-  - name: ci_excel_area_min
-    type: min_value
-    field_pattern: "*_area_in_ha*"
-    value: 0
-    allow_missing_fields: true
-    applies_to: [excel]
+  - name: area
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: [area_in_ha, "single_cropped_area_in_ha_20*-20*", "single_kharif_cropped_area_in_ha_20*-20*", "single_non_kharif_cropped_area_in_ha_20*-20*", "doubly_cropped_area_in_ha_20*-20*", "triply_cropped_area_in_ha_20*-20*", sum_area_in_ha]
 
-  - name: ci_excel_sum_area_type
-    type: data_type
-    fields:
-      - sum_area_in_ha
-    expected_type: numeric
-    allow_missing_fields: true
-    applies_to: [excel]
+  # Intensity is unitless: 1 = all ever-cropped land single cropped that
+  # year, 3 = all triple cropped, below 1 when part of it lay fallow.
+  - name: intensity
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 3
+    not_null: true
+    fields: ["cropping_intensity_20*"]
 
-  - name: ci_excel_sum_area_min
-    type: min_value
-    fields:
-      - sum_area_in_ha
-    value: 0
-    allow_missing_fields: true
-    applies_to: [excel]
+  - name: intensity
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 3
+    not_null: true
+    fields: ["cropping_intensity_unit_less_20*-20*"]

@@ -1,47 +1,28 @@
-import logging
+"""Readable text for an engine report (see engine.validate_frame)."""
+
 from typing import Any, Dict, List
 
 
-logger = logging.getLogger(__name__)
-
-
-def summarize(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+def format_report(report: Dict[str, Any], show_matches: bool = True, max_ids: int = 3) -> str:
     """
-    Convert detailed rule results into a compact pass/fail report.
-
-    Args:
-        results: List of rule-level result dictionaries returned by the validator.
-
-    Returns:
-        Summary dictionary with a top-level status and an errors list. Each error
-        includes the failed rule name, field name, invalid count, invalid row IDs,
-        and optional message.
+    Format a report: status line, each failure with sample row ids, and the
+    columns every glob matched (so an over-broad glob is visible).
     """
-    errors = []
-
-    # Preserve invalid row identifiers in the summary so callers can inspect data.
-    for rule in results:
-
-        for field_result in rule["results"]:
-
-            if not field_result["passed"]:
-                errors.append(
-                    {
-                        "rule": rule["rule"],
-                        "field": field_result["field"],
-                        "invalid_count": field_result.get("invalid_count", 0),
-                        "invalid_uids": field_result.get("uids", []),
-                        "message": field_result.get("message"),
-                    }
-                )
-
-    report = {
-        "status": "FAILED" if errors else "PASSED",
-        "errors": errors,
-    }
-    logger.info(
-        "Validation summary generated with status '%s' and %d errors",
-        report["status"],
-        len(errors),
-    )
-    return report
+    lines: List[str] = [
+        f"{report['layer']} {report['form']}: {report['status']} "
+        f"(rows={report['rows']}, checks run={len(report['results'])}, failed={len(report['errors'])})"
+    ]
+    for error in report["errors"]:
+        ids = error.get("invalid_uids") or []
+        sample = f" rows e.g. {ids[:max_ids]}" if ids else ""
+        lines.append(
+            f"  FAIL {error['rule']} [{error['field']}] invalid={error['invalid_count']}: "
+            f"{error.get('message') or ''}{sample}"
+        )
+    if show_matches:
+        for rule, entries in report["matches"].items():
+            for entry, cols in entries.items():
+                if any(ch in entry for ch in "*") or len(cols) != 1 or cols[0].lower() != entry.lower():
+                    shown = ", ".join(cols) if cols else "(nothing)"
+                    lines.append(f"  match {rule}: {entry} -> {shown}")
+    return "\n".join(lines)

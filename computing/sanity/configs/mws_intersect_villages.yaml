@@ -1,65 +1,42 @@
+# MWS-village intersections. Excel only: stats_generator
+# create_excel_mws_inters_villages intersects the MWS layer with the
+# panchayat_boundaries villages (skipping vill_ID 0 placeholders) and writes
+# one row per MWS that touches at least one village: MWS UID, area_in_ha,
+# Village IDs (a list) and Village Details (a dict of village id ->
+# area_intersect and percentage_of_area). There is no vector layer of its own.
+# The API lowercases the headers (MWS UID -> mws uid); matching ignores case.
 layer_name: mws_intersect_villages
-sheet_names:
-  - mws_intersect_villages
+sheet_names: [mws_intersect_villages]
 
-rules:
-  # Source: stats-generator MWS-village intersection export.
-  # Excel only: create_excel_mws_inters_villages writes one row per MWS that
-  # intersects at least one village (MWS UID, area_in_ha, Village IDs,
-  # Village Details). There is no vector layer of its own. Patterns are used
-  # instead of exact names because the prod API lowercases the headers
-  # (MWS UID -> mws uid).
-  - name: mws_village_uid_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "mws uid"
+table_rules:
+  # Which columns must exist.
+  - name: schema
+    applies_to: excel
+    require_all: ["mws uid", area_in_ha, "village ids", "village details"]
 
-  # All four columns must be present.
-  - name: mws_village_uid_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "mws uid"
+column_rules:
+  # One row per MWS.
+  - name: mws_uid
+    applies_to: excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: ["mws uid"]
 
-  - name: mws_village_ids_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "village ids"
+  # The MWS's own area in hectares, copied from the MWS layer; same bounds as
+  # the mws config.
+  - name: area
+    applies_to: excel
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
+    fields: [area_in_ha]
 
-  - name: mws_village_details_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "village details"
-
-  # Rows exist only for MWS with intersecting villages, so the village
-  # columns are never empty.
-  - name: mws_village_lists_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "village *"
-
-  # MWS area in hectares: numeric, non-null, never negative.
-  - name: mws_village_area_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "area_in_ha"
-
-  - name: mws_village_area_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "area_in_ha"
-    expected_type: numeric
-
-  - name: mws_village_area_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "area_in_ha"
-
-  - name: mws_village_area_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "area_in_ha"
-    value: 0
+  # Rows exist only for MWS with intersecting villages, so both village
+  # columns hold a non-empty list/dict, written to Excel as text.
+  - name: village_lists
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: ["village ids", "village details"]

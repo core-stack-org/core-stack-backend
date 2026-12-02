@@ -1,78 +1,63 @@
+# MWS / water body pairs. Excel only: stats_generator
+# create_excel_for_mws_intersect_swb derives one row per (MWS, water body)
+# from the surface water bodies layer (see surface_water_bodies.yaml): UID is
+# each MWS in the body's mws_uid_list, SWB_UID the body's UID (wb_id),
+# Waterbodies_name its census name and Latitude/Longitude its centroid.
+# There is no vector layer of its own. Names match case-insensitively, so
+# they also fit the API's lowercased headers (UID -> uid).
 layer_name: mws_intersect_swb
-sheet_names:
-  - mws_intersect_swb
+sheet_names: [mws_intersect_swb]
 
-rules:
-  # Source: STAC Surface Water Bodies vector metadata and MWS-SWB intersection export.
-  # Excel only: stats_generator (create_excel_for_mws_intersect_swb) derives
-  # one row per (MWS, water body) from the SWB layer, with the water body's
-  # centroid. There is no vector layer of its own. Patterns are used instead
-  # of exact names because the prod API lowercases the Excel headers
-  # (UID -> uid, SWB_UID -> swb_uid, Latitude -> latitude).
-  - name: mws_swb_uid_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: excel
+    require_all: [uid, swb_uid, waterbodies_name, latitude, longitude]
 
-  # MWS and water body IDs and the centroid must all be present.
-  # Waterbodies_name is mostly null on prod (only census-matched SWBs have it).
-  - name: mws_swb_mws_uid_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "uid"
+  # A body spanning several MWS gets one row per MWS, so only the pair is a
+  # key.
+  - name: one_row_per_pair
+    applies_to: excel
+    unique_together: [uid, swb_uid]
 
-  - name: mws_swb_swb_uid_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "swb_uid"
+column_rules:
+  # The MWS id ("12_54970"); repeated for every body in the MWS.
+  - name: mws_uid
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: [uid]
 
-  - name: mws_swb_latitude_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "latitude"
+  # The water body id. Current layers use the integer wb_id; sheets that
+  # still hold the older "<mws>_<n>" text ids were built from an older SWB
+  # layer.
+  - name: swb_uid
+    applies_to: excel
+    data_type: integer
+    not_null: true
+    fields: [swb_uid]
 
-  - name: mws_swb_longitude_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "longitude"
+  # Census name, only for bodies matched to the Water Body Census (mostly
+  # null in prod).
+  - name: waterbody_name
+    applies_to: excel
+    data_type: string
+    fields: [waterbodies_name]
 
-  # Centroid coordinates: numeric, non-null, inside India's bounding box
-  # (lat 6..38, lon 68..98) rather than the whole globe.
-  - name: mws_swb_coord_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "l*itude"
-    expected_type: numeric
+  # Centroid coordinates inside India's bounding box (lat 6..38,
+  # lon 68..98) rather than the whole globe.
+  - name: latitude
+    applies_to: excel
+    data_type: numeric
+    min_value: 6
+    max_value: 38
+    not_null: true
+    fields: [latitude]
 
-  - name: mws_swb_coord_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "l*itude"
-
-  - name: mws_swb_latitude_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "latitude"
-    value: 6
-
-  - name: mws_swb_latitude_max
-    applies_to: [excel]
-    type: max_value
-    field_pattern: "latitude"
-    value: 38
-
-  - name: mws_swb_longitude_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "longitude"
-    value: 68
-
-  - name: mws_swb_longitude_max
-    applies_to: [excel]
-    type: max_value
-    field_pattern: "longitude"
-    value: 98
+  - name: longitude
+    applies_to: excel
+    data_type: numeric
+    min_value: 68
+    max_value: 98
+    not_null: true
+    fields: [longitude]

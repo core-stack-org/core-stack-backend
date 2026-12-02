@@ -1,187 +1,216 @@
-﻿layer_name: drought_frequency
-sheet_names:
-  - croppingDrought_kharif
+# Kharif drought per MWS: the yearly GEE drought assets
+# (computing/drought/generate_layers.py) merged into one layer with short
+# yearly names by computing/drought/merge_layers.py, and the stats_generator
+# "croppingDrought_kharif" sheet (create_excel_crop_drou). Weekly drought
+# labels run 0 (none) to 3 (severe); the season has t_wks weeks.
+layer_name: drought_frequency
+sheet_names: [croppingDrought_kharif]
 
-rules:
-  # Common identifier check. STAC vector data uses uid; the Excel export uses UID.
-  - name: drought_uid_not_null
-    type: not_null
-    field_pattern: "*uid*"
-    applies_to: [excel, vector]
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule. Each
+  # yearly family is required on its own: drlb_ (weekly labels), drysp_
+  # (longest dry spell), frth<k>_/inth<k>_ (drought frequency and intensity
+  # at threshold k), w_<class>_ (weeks per class), t_wks_ (weeks in season),
+  # kh_cr_/pcr_k_ (kharif cropped area), m_ons_ (monsoon onset) and rd
+  # (rainfall deviation per date).
+  - name: schema
+    applies_to: vector
+    require_all: [uid, area_in_ha, avg_dryspell, "drlb_20*", "drysp_20*", "frth*_20*", "inth*_20*", "w_no_20*", "w_mld_20*", "w_mod_20*", "w_sev_20*", "t_wks_20*", "kh_cr_20*", "pcr_k_20*", "m_ons_20*", "rd*-*-*"]
 
-  # Vector schema checks from computing/drought/merge_layers.py. Each key family
-  # is required on its own: drlb_* (weekly drought class list) drives the
-  # Excel week counts, pcr_k_*/kh_cr_* are the kharif crop metrics and drysp_*
-  # the dry-spell counts.
-  - name: drought_vector_drlb_present
-    type: required_any_field_pattern
-    value:
-      - "drlb_*"
-    applies_to: [vector]
+  - name: schema
+    applies_to: excel
+    require_all: [uid, "no_drought_in_weeks_20*", "mild_in_weeks_20*", "moderate_in_weeks_20*", "severe_in_weeks_20*", "total_weeks_20*", "drysp_unit_4_weeks_20*", "kharif_cropped_sqkm_20*", "kharif_cropped_area_percent_20*", "monsoon_onset_20*"]
 
-  - name: drought_vector_dryspell_present
-    type: required_any_field_pattern
-    value:
-      - "drysp_*"
-    applies_to: [vector]
+  # Every week of the season has exactly one label, so the class counts add
+  # up to the season length, and the label list is that long.
+  - name: weeks_add_up
+    applies_to: vector
+    expression: "w_no_{year} + w_mld_{year} + w_mod_{year} + w_sev_{year} == t_wks_{year}"
 
-  - name: drought_vector_crop_percent_present
-    type: required_any_field_pattern
-    value:
-      - "pcr_k_*"
-    applies_to: [vector]
+  - name: label_count
+    applies_to: vector
+    expression: "drlb_{year}.str.count(',') + 1 == t_wks_{year}"
 
-  - name: drought_vector_crop_area_present
-    type: required_any_field_pattern
-    value:
-      - "kh_cr_*"
-    applies_to: [vector]
+  # The export counts each class's labels in drlb, so the same holds there.
+  - name: weeks_add_up
+    applies_to: excel
+    expression: "no_drought_in_weeks_{year} + mild_in_weeks_{year} + moderate_in_weeks_{year} + severe_in_weeks_{year} == total_weeks_{year}"
 
-  # Excel schema checks from stats-generator croppingDrought_kharif export.
-  - name: drought_excel_weeks_present
-    type: required_any_field_pattern
-    value:
-      - "No_Drought_in_weeks_*"
-      - "Mild_in_weeks_*"
-      - "Moderate_in_weeks_*"
-      - "Severe_in_weeks_*"
-    applies_to: [excel]
+  # frth<k> counts the weeks labelled k or worse (get_drought_freq_intensity).
+  - name: frequency_matches_classes
+    applies_to: vector
+    expression: "frth0_{year} == t_wks_{year} and frth1_{year} == w_mld_{year} + w_mod_{year} + w_sev_{year} and frth2_{year} == w_mod_{year} + w_sev_{year} and frth3_{year} == w_sev_{year}"
 
-  - name: drought_excel_dryspell_present
-    type: required_any_field_pattern
-    value:
-      - "drysp_unit_4_weeks_*"
-    applies_to: [excel]
+  # The dry spell is the longest run of dry weeks plus 3 (or 0 if none), so
+  # it can exceed the season length by at most 3.
+  - name: dryspell_within_season
+    applies_to: vector
+    expression: "drysp_{year} <= t_wks_{year} + 3"
 
-  - name: drought_excel_crop_percent_present
-    type: required_any_field_pattern
-    value:
-      - "kharif_cropped_area_percent_*"
-    applies_to: [excel]
+  - name: dryspell_within_season
+    applies_to: excel
+    expression: "drysp_unit_4_weeks_{year} <= total_weeks_{year} + 3"
 
-  - name: drought_excel_crop_area_present
-    type: required_any_field_pattern
-    value:
-      - "kharif_cropped_sqkm_*"
-    applies_to: [excel]
+  # The kharif cropped area (sq km) lies inside the MWS (area_in_ha / 100
+  # sq km). The pixel sum overcounts boundary pixels by up to ~5% on small
+  # MWS in prod, so allow 10%; a unit error (ha, m2) is far larger.
+  - name: cropped_within_mws
+    applies_to: vector
+    expression: "kh_cr_{year} <= 1.1 * area_in_ha / 100"
 
-  # Vector numeric columns include frequency/intensity/count/crop metrics.
-  - name: drought_vector_numeric_type
-    type: data_type
-    field_pattern: "*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*uid*"
-      - "id"
-      - "drlb_*"
-      - "m_ons_*"
-      - "geometry"
-    allow_missing_fields: true
-    applies_to: [vector]
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  # Excel numeric columns include weekly class counts and crop-area metrics.
-  # The export fills missing years with the string "0", which reads as 0.
-  - name: drought_excel_numeric_type
-    type: data_type
-    field_pattern: "*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*uid*"
-      - "monsoon_onset_*"
-    allow_missing_fields: true
-    applies_to: [excel]
+  # MWS area in hectares (see mws.yaml): 1 to 50,000 ha.
+  - name: area
+    applies_to: vector
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
+    fields: [area_in_ha]
 
-  # Drought counts and crop metrics should not be negative.
-  - name: drought_vector_non_negative
-    type: min_value
-    field_pattern: "*"
-    value: 0
-    exclude_field_patterns:
-      - "*uid*"
-      - "id"
-      - "drlb_*"
-      - "m_ons_*"
-      - "rd*"
-      - "geometry"
-    allow_missing_fields: true
-    applies_to: [vector]
+  # Weekly drought labels as JSON list text ("[1,1,2,...]"); label_count
+  # checks their number.
+  - name: weekly_labels
+    applies_to: vector
+    not_null: true
+    fields: ["drlb_20*"]
 
-  - name: drought_excel_non_negative
-    type: min_value
-    field_pattern: "*"
-    value: 0
-    exclude_field_patterns:
-      - "*uid*"
-      - "monsoon_onset_*"
-    allow_missing_fields: true
-    applies_to: [excel]
+  # Week counts within one season: per-class weeks and threshold
+  # frequencies. A year has at most 53 weeks.
+  - name: class_weeks
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    max_value: 53
+    not_null: true
+    fields: ["w_no_20*", "w_mld_20*", "w_mod_20*", "w_sev_20*", "frth*_20*"]
 
-  # Rainfall deviation (rdYY-MM-DD) is a percent departure from normal, so it
-  # cannot fall below -100 (no rain). It has no upper bound.
-  - name: drought_vector_rainfall_deviation_min
-    type: min_value
-    field_pattern: "rd*"
-    value: -100
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: class_weeks
+    applies_to: excel
+    data_type: integer
+    min_value: 0
+    max_value: 53
+    not_null: true
+    fields: ["no_drought_in_weeks_20*", "mild_in_weeks_20*", "moderate_in_weeks_20*", "severe_in_weeks_20*"]
 
-  # Percent columns are bounded; rainfall-deviation columns are excluded above.
-  - name: drought_vector_percent_max
-    type: max_value
-    field_pattern: "pcr_k_*"
-    value: 100
-    allow_missing_fields: true
-    applies_to: [vector]
+  # Season length in weeks: at least one week, at most a year.
+  - name: total_weeks
+    applies_to: vector
+    data_type: integer
+    min_value: 1
+    max_value: 53
+    not_null: true
+    fields: ["t_wks_20*"]
 
-  - name: drought_excel_percent_max
-    type: max_value
-    field_pattern: "*percent_*"
-    value: 100
-    allow_missing_fields: true
-    applies_to: [excel]
+  - name: total_weeks
+    applies_to: excel
+    data_type: integer
+    min_value: 1
+    max_value: 53
+    not_null: true
+    fields: ["total_weeks_20*"]
 
-  # Week counts (per-class weeks, threshold frequencies, total weeks, dry
-  # spells) are counted within one year, so none can exceed 53.
-  - name: drought_vector_class_weeks_max
-    type: max_value
-    field_pattern: "w_*"
-    value: 53
-    allow_missing_fields: true
-    applies_to: [vector]
+  # Longest dry spell in weeks (run length + 3, see dryspell_within_season),
+  # so at most 56. avg_dryspell is its mean over the years.
+  - name: dryspell
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    max_value: 56
+    not_null: true
+    fields: ["drysp_20*"]
 
-  - name: drought_vector_frequency_weeks_max
-    type: max_value
-    field_pattern: "frth*"
-    value: 53
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: avg_dryspell
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 56
+    not_null: true
+    fields: [avg_dryspell]
 
-  - name: drought_vector_total_weeks_max
-    type: max_value
-    field_pattern: "t_wks_*"
-    value: 53
-    allow_missing_fields: true
-    applies_to: [vector]
+  # The export writes the string "0" for a missing year, which data_type
+  # reports.
+  - name: dryspell
+    applies_to: excel
+    data_type: integer
+    min_value: 0
+    max_value: 56
+    not_null: true
+    fields: ["drysp_unit_4_weeks_20*"]
 
-  - name: drought_vector_dryspell_max
-    type: max_value
-    field_pattern: "drysp_*"
-    value: 53
-    allow_missing_fields: true
-    applies_to: [vector]
+  # Intensity at threshold k is the mean label over the weeks labelled k or
+  # worse, so it lies between 0 and 3 (severe).
+  - name: intensity
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 3
+    not_null: true
+    fields: ["inth*_20*"]
 
-  - name: drought_excel_weeks_max
-    type: max_value
-    field_pattern: "*weeks_*"
-    value: 53
-    allow_missing_fields: true
-    applies_to: [excel]
+  # Kharif cropped area in sq km; cropped_within_mws bounds it by the MWS.
+  # In the sheet, 500 sq km is the largest MWS (50,000 ha).
+  - name: cropped_area
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: ["kh_cr_20*"]
 
-  # Intensity (inth*) is a mean drought class, and classes run 0 (none) to
-  # 3 (severe).
-  - name: drought_vector_intensity_max
-    type: max_value
-    field_pattern: "inth*"
-    value: 3
-    allow_missing_fields: true
-    applies_to: [vector]
+  - name: cropped_area
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 500
+    not_null: true
+    fields: ["kharif_cropped_sqkm_20*"]
+
+  # Share of the croppable area cropped in kharif. The vector max allows
+  # float noise from x / total * 100 (prod has 100.00000000000003); the
+  # sheet is rounded to 2 decimals.
+  - name: cropped_percent
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 100.001
+    not_null: true
+    fields: ["pcr_k_20*"]
+
+  - name: cropped_percent
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    not_null: true
+    fields: ["kharif_cropped_area_percent_20*"]
+
+  # Monsoon onset date text ("2017-06-25"; the sheet has "2017-6-25").
+  - name: monsoon_onset
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: ["m_ons_20*"]
+
+  - name: monsoon_onset
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: ["monsoon_onset_20*"]
+
+  # Rainfall deviation (rdYY-M-D) is a percent departure from normal, so it
+  # cannot fall below -100 (no rain); it has no upper bound. Not not_null:
+  # the dates follow each MWS's monsoon onset, so where MWS onsets differ
+  # each MWS has values only for its own dates (Bhinay).
+  - name: rainfall_deviation
+    applies_to: vector
+    data_type: numeric
+    min_value: -100
+    fields: ["rd*-*-*"]

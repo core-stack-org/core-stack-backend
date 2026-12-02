@@ -1,148 +1,155 @@
-﻿layer_name: hydrological_annual
-sheet_names:
-  - hydrological_annual
+# Annual hydrology per MWS: the deltaG_well_depth vector
+# (computing/mws/well_depth.py, net_value.py, generate_hydrology_local.py)
+# and the stats_generator "hydrological_annual" sheet (create_excel_annual_mws).
+# The vector holds one JSON column per hydro-year ("2017_2018") with
+# Precipitation/ET/RunOff/DeltaG/G/WellDepth; the export flattens it to
+# <metric>_in_mm_<yyyy-yyyy> (welldepth_in_m_*), rounded to 2 decimals.
+layer_name: hydrological_annual
+sheet_names: [hydrological_annual]
 
-rules:
-  # Source: deltaG_well_depth vector (computing/mws/well_depth.py, net_value.py,
-  # generate_hydrology_local.py) and stats_generator create_excel_annual_mws.
-  - name: hydrological_annual_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  # Net<start>_<yy> are five-year sums of WellDepth (net_value.py). id,
+  # area_in_ha and the basin codes are carried over from the MWS layer.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, "20*_20*", "net20*_*"]
 
-  # Vector: one column per hydro-year ("2017_2018") holding a JSON string with
-  # Precipitation/ET/RunOff/DeltaG/G/WellDepth. The rules cannot look inside
-  # the JSON, so they only check the columns exist and are never empty. No
-  # type rule: gpd.read_file parses these to dicts for GeoJSON but keeps str
-  # for GPKG, so the dtype depends on the file format, not the data.
-  - name: hydrological_annual_vector_years_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "20??_20??"
+  # The specific-yield fraction is weighted_avg_yeild. The GEE pipeline
+  # publishes through a shapefile (computing/utils.py
+  # sync_layer_to_geoserver), which truncates it to weighted_a.
+  # Exactly one of them exists.
+  - name: yield_column
+    applies_to: vector
+    require_one_of: [weighted_avg_yeild, weighted_a]
 
-  - name: hydrological_annual_vector_years_not_null
-    applies_to: [vector]
-    type: not_null
-    field_pattern: "20??_20??"
-    allow_missing_fields: true
+  # Every metric family is required on its own. Missing metrics are written
+  # as "N/A", which the numeric type rules catch.
+  - name: schema
+    applies_to: excel
+    require_all: [uid, "precipitation_in_mm_20*-20*", "et_in_mm_20*-20*", "runoff_in_mm_20*-20*", "deltag_in_mm_20*-20*", "g_in_mm_20*-20*", "welldepth_in_m_20*-20*"]
 
-  # Vector scalar columns: Net<start>_<end> five-year sums, area_in_ha and the
-  # specific-yield fraction (weighted_avg_yeild, truncated to weighted_a in
-  # shapefile-sourced layers).
-  - name: hydrological_annual_vector_numeric_type
-    applies_to: [vector]
-    type: data_type
-    field_pattern: "*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*uid*"
-      - "id"
-      - "geometry"
-      - "20*"
-    allow_missing_fields: true
+  # Water balance: DeltaG = Precipitation - ET - RunOff (the hydrology
+  # pipeline computes it this way). Four values rounded to 2 decimals can
+  # be off by up to 0.02 together.
+  - name: water_balance
+    applies_to: excel
+    expression: "abs(`deltag_in_mm_{year}-{year}` - (`precipitation_in_mm_{year}-{year}` - `et_in_mm_{year}-{year}` - `runoff_in_mm_{year}-{year}`)) <= 0.03"
 
-  - name: hydrological_annual_vector_area_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "area_in_ha"
+  # Runoff is part of the rain that fell; it cannot exceed it.
+  - name: runoff_within_precipitation
+    applies_to: excel
+    expression: "`runoff_in_mm_{year}-{year}` <= `precipitation_in_mm_{year}-{year}`"
 
-  - name: hydrological_annual_vector_area_min
-    applies_to: [vector]
-    type: min_value
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
+
+  # The MWS source dataset's own feature id carried through the pipeline
+  # (an integer, one per MWS), not GeoServer's WFS feature id.
+  - name: source_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [id]
+
+  # Basin / sub-basin / watershed codes from the MWS layer ("2A", "BHG",
+  # "C2ABHG31"); see mws.yaml.
+  - name: codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
+
+  # Per-hydro-year JSON blobs. The rules cannot look inside the JSON, so they
+  # only check the columns are never empty. No type rule: gpd.read_file
+  # parses these to dicts for GeoJSON but keeps str for GPKG, so the dtype
+  # depends on the file format, not the data.
+  - name: years
+    applies_to: vector
+    not_null: true
+    fields: ["20*_20*"]
+
+  # MWS area in hectares (see mws.yaml): 1 to 50,000 ha.
+  - name: area
+    applies_to: vector
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
     fields: [area_in_ha]
-    value: 0
-    allow_missing_fields: true
 
-  # WellDepth = DeltaG / (yield * 1000), so the yield must be a fraction.
-  - name: hydrological_annual_vector_yield_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "weighted_a*"
+  # Specific yield of the MWS's aquifers, an area-weighted fraction.
+  # WellDepth = DeltaG / (yield * 1000), so it must be a fraction.
+  - name: specific_yield
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 1
+    not_null: true
+    fields: [weighted_avg_yeild, weighted_a]
 
-  - name: hydrological_annual_vector_yield_min
-    applies_to: [vector]
-    type: min_value
-    field_pattern: "weighted_a*"
-    value: 0
-    allow_missing_fields: true
+  # Five-year sums of the annual WellDepth change in metres. Water tables
+  # move at most tens of metres in a year, so a 5-year net beyond +-500 m
+  # means the yield or the water balance blew up. A null Net means
+  # WellDepth was a division by a zero yield.
+  - name: net_well_depth
+    applies_to: vector
+    data_type: numeric
+    min_value: -500
+    max_value: 500
+    not_null: true
+    fields: ["net20*_*"]
 
-  - name: hydrological_annual_vector_yield_max
-    applies_to: [vector]
-    type: max_value
-    field_pattern: "weighted_a*"
-    value: 1
-    allow_missing_fields: true
+  # Rainfall: India's wettest stations get about 12,000 mm a year.
+  - name: precipitation
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 15000
+    not_null: true
+    fields: ["precipitation_in_mm_20*-20*"]
 
-  # Excel: <metric>_in_mm_<yyyy-yyyy> (welldepth_in_m_*). Every metric family
-  # is required on its own; missing metrics are written as "N/A", which the
-  # numeric type rule catches.
-  - name: hydrological_annual_excel_precipitation_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "precipitation_in_mm_*"
+  # Evapotranspiration is a flux, never negative, and stays below potential
+  # ET, which is under about 2,500 mm a year anywhere in India.
+  - name: et
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 3000
+    not_null: true
+    fields: ["et_in_mm_20*-20*"]
 
-  - name: hydrological_annual_excel_et_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "et_in_mm_*"
+  # Runoff is a flux, never negative; its upper bound is the year's rainfall
+  # (runoff_within_precipitation).
+  - name: runoff
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: ["runoff_in_mm_20*-20*"]
 
-  - name: hydrological_annual_excel_runoff_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "runoff_in_mm_*"
+  # DeltaG (the year's storage change) and G (its running sum from the first
+  # year) are signed. DeltaG is bounded by water_balance; G has no physical
+  # bound of its own.
+  - name: storage_change
+    applies_to: excel
+    data_type: numeric
+    not_null: true
+    fields: ["deltag_in_mm_20*-20*", "g_in_mm_20*-20*"]
 
-  - name: hydrological_annual_excel_deltag_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "deltag_in_mm_*"
-
-  - name: hydrological_annual_excel_g_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "g_in_mm_*"
-
-  - name: hydrological_annual_excel_welldepth_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "welldepth_in_m_*"
-
-  - name: hydrological_annual_excel_numeric_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*uid*"
-    allow_missing_fields: true
-
-  # Precipitation, ET and runoff are fluxes and cannot be negative. DeltaG, G
-  # and WellDepth are signed changes and have no physical bound.
-  - name: hydrological_annual_excel_precipitation_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "precipitation_in_mm_*"
-    value: 0
-    allow_missing_fields: true
-
-  - name: hydrological_annual_excel_et_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "et_in_mm_*"
-    value: 0
-    allow_missing_fields: true
-
-  - name: hydrological_annual_excel_runoff_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "runoff_in_mm_*"
-    value: 0
-    allow_missing_fields: true
+  # Annual water-table change in metres, DeltaG / (specific yield * 1000).
+  # A water table cannot move 100 m in one year.
+  - name: well_depth
+    applies_to: excel
+    data_type: numeric
+    min_value: -100
+    max_value: 100
+    not_null: true
+    fields: ["welldepth_in_m_20*-20*"]

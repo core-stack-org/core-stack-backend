@@ -1,130 +1,159 @@
-﻿layer_name: administrative_boundaries
-sheet_names:
-  - social_economic_indicator
+# Admin boundaries (panchayat_boundaries layer): Census 2011 village polygons
+# of a tehsil. computing/misc/admin_boundary.py takes the district census file
+# (data/admin-boundary/input/<state>/<district>.geojson, checked by
+# admin_boundary_census_input) and copies one polygon per input row with the
+# village key, names, PC11 codes, census counts and the 2001/2011/2019 index
+# columns (ADI_, ASSET_, BF_, FC_, MSW_). Polygons without a census village
+# (forest, water) are placeholders with vill_ID 0 and every code and count 0.
+# If the tehsil isn't in the census file, the SOI fallback writes only
+# tehsil/district/state, so the schema rule fails loudly.
+# stats_generator create_excel_for_village_boun sums TOT_P, P_LIT, P_SC and
+# P_ST per (vill_ID, vill_name) into the social_economic_indicator sheet and
+# derives literacy/SC/ST percentages; it skips a vill_ID 0 group only when all
+# its values are 0.
+layer_name: administrative_boundaries
+sheet_names: [social_economic_indicator]
 
-rules:
-  # Source: computing/misc/admin_boundary.py (panchayat_boundaries layer, Census
-  # 2011 village polygons) and stats_generator create_excel_for_village_boun,
-  # which sums TOT_P/P_LIT/P_SC/P_ST per vill_ID into the
-  # social_economic_indicator sheet.
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [vill_ID, vill_name, state_cen, dist_cen, block_cen, state, district, tehsil, TOT_P, TOT_M, TOT_F, No_HH, P_SC, M_SC, F_SC, P_ST, M_ST, F_ST, P_LIT, M_LIT, F_LIT, P_ILL, M_ILL, F_ILL, "ADI_*", "ASSET_*", "BF_*", "FC_*", "MSW_*"]
 
-  # Vector: the village key and the census fields the Excel export reads. The
-  # SOI fallback writes only tehsil/district/state, so this fails loudly.
-  - name: admin_vector_schema_present
-    applies_to: [vector]
-    type: required_fields
-    value:
-      - vill_ID
-      - vill_name
-      - TOT_P
-      - P_LIT
-      - P_SC
-      - P_ST
+  # The API lowercases headers the export writes as total_SC_population_count
+  # etc.; matching ignores case.
+  - name: schema
+    applies_to: excel
+    require_all: [state_census_id, dist_census_id, block_census_id, village_id, village_name, total_population_count, total_sc_population_count, total_st_population_count, literacy_rate_percent, sc_percent, st_percent]
 
-  - name: admin_vector_village_id_not_null
-    applies_to: [vector]
-    type: not_null
-    field: vill_ID
+  # Census totals add up: males + females, and literate + illiterate.
+  - name: population_sum
+    applies_to: vector
+    expression: "TOT_M + TOT_F == TOT_P and P_LIT + P_ILL == TOT_P"
 
-  # Vector: census counts (TOT_*, P_/M_/F_*, No_HH) and the 2001/2011/2019
-  # index columns (ADI_, ASSET_, BF_, FC_, MSW_) are non-negative numbers.
-  - name: admin_vector_numeric_type
-    applies_to: [vector]
-    type: data_type
-    field_pattern: "*"
-    exclude_field_patterns: ["geometry", "id", "vill_name", "tehsil", "district", "state"]
-    expected_type: numeric
+  # Each group total is its male + female counts.
+  - name: sex_split_sum
+    applies_to: vector
+    expression: "M_SC + F_SC == P_SC and M_ST + F_ST == P_ST and M_LIT + F_LIT == P_LIT and M_ILL + F_ILL == P_ILL"
 
-  - name: admin_vector_count_min
-    applies_to: [vector]
-    type: min_value
-    field_pattern: "*"
-    exclude_field_patterns: ["geometry", "id", "vill_name", "tehsil", "district", "state"]
-    value: 0
+  # Real villages carry their PC11 state, district and sub-district codes;
+  # placeholders (vill_ID 0) carry 0 codes and no population.
+  - name: census_codes
+    applies_to: vector
+    expression: "(vill_ID == 0 and TOT_P == 0) or (state_cen > 0 and dist_cen > 0 and block_cen > 0)"
 
-  # Excel: village key and population columns. Patterns because the API
-  # lowercases names the export writes as total_SC_population_count etc.
-  - name: admin_excel_village_id_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value: ["village_id"]
+  # Excel placeholder rows (village_id 0) are reported by the village_id rule.
+  - name: census_codes
+    applies_to: excel
+    expression: "village_id == 0 or (state_census_id > 0 and dist_census_id > 0 and block_census_id > 0)"
 
-  - name: admin_excel_population_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value: ["total_population_count"]
+  # Excel percentages are the summed counts over the summed population (0
+  # when there is none); the API rounds them to 2 places.
+  - name: percent_formula
+    applies_to: excel
+    expression: "total_population_count == 0 or (abs(sc_percent - total_sc_population_count * 100 / total_population_count) < 0.01 and abs(st_percent - total_st_population_count * 100 / total_population_count) < 0.01)"
 
-  - name: admin_excel_percent_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value: ["*_percent"]
+column_rules:
+  # One polygon per census village. Placeholders (forest, water) carry id 0.
+  # A repeated id means census records were joined many-to-many onto
+  # polygons (e.g. a town's ward records each copied onto the town polygon),
+  # which multiplies the town's population in the Excel sums.
+  - name: village_id
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: [vill_ID]
 
-  - name: admin_excel_village_id_not_null
-    applies_to: [excel]
-    type: not_null
-    field_pattern: "village_id"
+  - name: village_id_unique
+    applies_to: vector
+    unique: true
+    ignore_values: [0]
+    fields: [vill_ID]
 
   # Excel: 0 is the admin layer's "no census village" placeholder; the export
-  # merges every such polygon into one fake village row (other village sheets
-  # drop village_id 0).
-  - name: admin_excel_village_id_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "village_id"
-    value: 1
-
-  - name: admin_excel_count_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*_count"
-    expected_type: numeric
-
-  - name: admin_excel_count_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*_count"
-    value: 0
-
-  # Excel: literacy/SC/ST shares of total population, in percent.
-  - name: admin_excel_percent_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*_percent"
-    expected_type: numeric
-
-  - name: admin_excel_percent_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "*_percent"
-    value: 0
-
-  - name: admin_excel_percent_max
-    applies_to: [excel]
-    type: max_value
-    field_pattern: "*_percent"
-    value: 100
-
-  # One polygon per census village. Placeholders (forest, water) carry id 0.
-  - name: admin_vector_village_id_unique
-    applies_to: [vector]
-    type: unique
-    fields: [vill_ID]
-    ignore_values: [0]
-
-  - name: admin_excel_village_id_unique
-    applies_to: [excel]
-    type: unique
+  # merges such polygons into fake village rows (other village sheets drop
+  # village_id 0).
+  - name: village_id
+    applies_to: excel
+    data_type: integer
+    min_value: 1
+    not_null: true
+    unique: true
     fields: [village_id]
 
-  - name: admin_vector_population_sum
-    applies_to: [vector]
-    type: expression
-    value: "TOT_M + TOT_F == TOT_P"
+  # Village names, set for placeholders too (they keep the polygon's name).
+  - name: village_name
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [vill_name]
+
+  - name: village_name
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: [village_name]
+
+  # Admin names of the tehsil.
+  - name: admin_names
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [state, district, tehsil]
+
+  # PC11 state, district and sub-district codes (0 on placeholders).
+  - name: census_code
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: [state_cen, dist_cen, block_cen]
+
+  - name: census_code
+    applies_to: excel
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: [state_census_id, dist_census_id, block_census_id]
+
+  # Census 2011 counts of people and households: whole, non-negative.
+  - name: census_count
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: ["TOT_*", No_HH, "P_*", "M_*", "F_*"]
+
+  # Index columns from the census input for 2001, 2011 and 2019 (meaning not
+  # documented in the repo): small whole scores, 0 on placeholders; ADI runs
+  # 0-14 and the others 0-3 in the sample tehsils.
+  - name: index_score
+    applies_to: vector
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: ["ADI_*", "ASSET_*", "BF_*", "FC_*", "MSW_*"]
+
+  - name: population_count
+    applies_to: excel
+    data_type: integer
+    min_value: 0
+    not_null: true
+    fields: [total_population_count, total_sc_population_count, total_st_population_count]
 
   # India's largest villages have well under 300,000 people; a larger value
   # means rows were summed (e.g. duplicated polygons).
-  - name: admin_excel_population_max
-    applies_to: [excel]
-    type: max_value
+  - name: population_cap
+    applies_to: excel
+    max_value: 300000
     fields: [total_population_count]
-    value: 300000
+
+  # Literacy/SC/ST shares of total population, in percent.
+  - name: percent
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    not_null: true
+    fields: [literacy_rate_percent, sc_percent, st_percent]

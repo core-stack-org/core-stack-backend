@@ -1,55 +1,77 @@
+# MWS layer: the microwatersheds of a tehsil. computing/mws/mws.py selects the
+# pan-India MWS dataset's features that touch the tehsil boundary (filterBounds,
+# no clipping) and publishes them unchanged (id, uid, area_in_ha, bacode,
+# sbcode, wsconc). stats_generator create_excel_for_mws writes them to the
+# "mws" sheet as UID, area_in_ha, watershed_code, basin_code and
+# sub_basin_code, writing "" when the layer lacks a code.
 layer_name: mws
-sheet_names:
-  - mws
+sheet_names: [mws]
 
-rules:
-  # Source: STAC hydrological boundary / microwatershed metadata.
-  # Pipeline: computing/mws/mws.py clips the pan-India MWS dataset (uid,
-  # area_in_ha, bacode, sbcode, wsconc). stats_generator renames the codes
-  # to basin_code, sub_basin_code and watershed_code.
-  - name: mws_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule.
+  - name: schema
+    applies_to: vector
+    require_all: [id, uid, area_in_ha, bacode, sbcode, wsconc]
 
-  - name: mws_uid_present
-    applies_to: [excel, vector]
-    type: required_any_field_pattern
-    value:
-      - "uid"
+  - name: schema
+    applies_to: excel
+    require_all: [uid, area_in_ha, watershed_code, basin_code, sub_basin_code]
 
-  # MWS area in hectares: present, numeric, never null or negative.
-  - name: mws_area_type
-    applies_to: [excel, vector]
-    type: data_type
-    field_pattern: "area_in_ha"
-    expected_type: numeric
+  # The watershed code is "C" + basin code + sub-basin code + a two-digit
+  # watershed number (C09PEU16 = basin 09, sub-basin PEU), so characters 4-6
+  # must be the sub-basin code. The basin part can't be compared: the engine
+  # reads an all-digit text column like bacode "09" as the number 9.
+  - name: watershed_code_parts
+    applies_to: vector
+    expression: "wsconc.str.slice(3, 6) == sbcode"
 
-  - name: mws_area_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "area_in_ha"
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  - name: mws_area_min
-    applies_to: [excel, vector]
-    type: min_value
-    field_pattern: "area_in_ha"
-    value: 0
+  # The source dataset's own feature id (e.g. 1191921), not GeoServer's
+  # "mws.1" WFS id: an integer, one per MWS.
+  - name: source_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [id]
 
-  # Basin / sub-basin / watershed codes, under raw names in the vector and
-  # renamed in Excel. Excel writes "" (null) when the source layer lacks them.
-  - name: mws_vector_codes_not_null
-    applies_to: [vector]
-    type: not_null
-    fields:
-      - bacode
-      - sbcode
-      - wsconc
+  # MWS area in hectares. Microwatersheds are a few hundred to a few thousand
+  # ha (the dataset merged pieces under ~500 ha into neighbours; the largest
+  # in the sample tehsils is ~5,500 ha), so 1 to 50,000 ha leaves wide margin.
+  - name: area
+    applies_to: vector_and_excel
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
+    fields: [area_in_ha]
 
-  - name: mws_excel_codes_not_null
-    applies_to: [excel]
-    type: not_null
-    fields:
-      - basin_code
-      - sub_basin_code
-      - watershed_code
+  # Basin / sub-basin / watershed codes are text ("09", "2A", "PEU",
+  # "C09PEU16"); the export writes "" when the layer lacks them.
+  - name: codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
+
+  - name: codes
+    applies_to: excel
+    data_type: string
+    not_null: true
+    fields: [sub_basin_code, watershed_code]
+
+  # Excel basin_code is not type-checked: the API returns a numeric-looking
+  # code as a number (Raptadu's "09" comes back as 9), so only its presence
+  # is checked.
+  - name: basin_code
+    applies_to: excel
+    not_null: true
+    fields: [basin_code]

@@ -266,6 +266,13 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(len(failed(run(df, [col("vill_name", {"not_null": True})]))), 1)
         self.assertEqual(failed(run(df, [col("vill_name", {"not_null": True}, allow_empty_strings=True)])), [])
 
+    def test_expression_keeps_codes_with_leading_zeros_as_text(self):
+        df = pd.DataFrame({"uid": ["a", "b"], "bacode": ["09", "10"], "wsconc": ["C09X", "C10Y"]})
+        report = run(df, [col("uid", {"not_null": True})], [
+            {"name": "e", "expression": "wsconc.str.slice(1, 3) == bacode"},
+        ])
+        self.assertEqual(failed(report), [])
+
     def test_expression_names_are_case_insensitive(self):
         # Old: suffix matched case-insensitively, column lookup didn't.
         df = pd.DataFrame({"uid": ["a"], "Total_Extraction_In_Bcm_2020": [1.0], "Availability_2020": [2.0]})

@@ -1,118 +1,116 @@
-﻿layer_name: hydrological_seasonal
-sheet_names:
-  - hydrological_seasonal
+# Fortnightly hydrology per MWS: the deltaG_fortnight vector
+# (computing/mws/delta_g.py, calculateG.py, generate_hydrology_local.py) and
+# the stats_generator "hydrological_seasonal" sheet (create_excel_seas_mws).
+# The vector holds one JSON column per fortnight start date ("2017-07-01")
+# with Precipitation/ET/RunOff/DeltaG/G; the export sums the fortnights per
+# season into <metric>_<kharif|rabi|zaid>_in_mm_<yyyy-yyyy>, rounded to 2
+# decimals. Seasons with no fortnights are zero-filled by the export, which
+# no rule can tell apart from real zeros.
+layer_name: hydrological_seasonal
+sheet_names: [hydrological_seasonal]
 
-rules:
-  # Source: deltaG_fortnight vector (computing/mws/delta_g.py, calculateG.py,
-  # generate_hydrology_local.py) and stats_generator create_excel_seas_mws.
-  - name: hydrological_seasonal_uid_not_null
-    applies_to: [excel, vector]
-    type: not_null
-    field_pattern: "*uid*"
+table_rules:
+  # Which columns must exist. Every form needs one require_all rule. id,
+  # area_in_ha and the basin codes are carried over from the MWS layer.
+  - name: schema
+    applies_to: vector
+    require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, "20*-*-*"]
 
-  # Vector: one column per fortnight start date ("2017-07-01") holding a JSON
-  # string with Precipitation/ET/RunOff/DeltaG/G. The rules cannot look inside
-  # the JSON, so they only check the columns exist and are never empty. No
-  # type rule: gpd.read_file parses these to dicts for GeoJSON but keeps str
-  # for GPKG, so the dtype depends on the file format, not the data.
-  - name: hydrological_seasonal_vector_fortnights_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "20??-??-??"
+  # Every metric family is required on its own.
+  - name: schema
+    applies_to: excel
+    require_all: [uid, "precipitation_*_in_mm_20*-20*", "et_*_in_mm_20*-20*", "runoff_*_in_mm_20*-20*", "delta g_*_in_mm_20*-20*", "g_*_in_mm_20*-20*"]
 
-  - name: hydrological_seasonal_vector_fortnights_not_null
-    applies_to: [vector]
-    type: not_null
-    field_pattern: "20??-??-??"
-    allow_missing_fields: true
+  # Water balance per fortnight, so also per season: DeltaG = Precipitation
+  # - ET - RunOff. Four values rounded to 2 decimals can be off by up to
+  # 0.02 together.
+  - name: water_balance
+    applies_to: excel
+    expression: "abs(`delta g_kharif_in_mm_{year}-{year}` - (`precipitation_kharif_in_mm_{year}-{year}` - `et_kharif_in_mm_{year}-{year}` - `runoff_kharif_in_mm_{year}-{year}`)) <= 0.03 and abs(`delta g_rabi_in_mm_{year}-{year}` - (`precipitation_rabi_in_mm_{year}-{year}` - `et_rabi_in_mm_{year}-{year}` - `runoff_rabi_in_mm_{year}-{year}`)) <= 0.03 and abs(`delta g_zaid_in_mm_{year}-{year}` - (`precipitation_zaid_in_mm_{year}-{year}` - `et_zaid_in_mm_{year}-{year}` - `runoff_zaid_in_mm_{year}-{year}`)) <= 0.03"
 
-  # Vector scalar columns (area_in_ha, id).
-  - name: hydrological_seasonal_vector_numeric_type
-    applies_to: [vector]
-    type: data_type
-    field_pattern: "*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*uid*"
-      - "geometry"
-      - "20*"
-    allow_missing_fields: true
+  # Runoff is part of the season's rain; it cannot exceed it.
+  - name: runoff_within_precipitation
+    applies_to: excel
+    expression: "`runoff_kharif_in_mm_{year}-{year}` <= `precipitation_kharif_in_mm_{year}-{year}` and `runoff_rabi_in_mm_{year}-{year}` <= `precipitation_rabi_in_mm_{year}-{year}` and `runoff_zaid_in_mm_{year}-{year}` <= `precipitation_zaid_in_mm_{year}-{year}`"
 
-  - name: hydrological_seasonal_vector_area_present
-    applies_to: [vector]
-    type: required_any_field_pattern
-    value:
-      - "area_in_ha"
+column_rules:
+  # One row per MWS in both forms.
+  - name: uid
+    applies_to: vector_and_excel
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [uid]
 
-  - name: hydrological_seasonal_vector_area_min
-    applies_to: [vector]
-    type: min_value
+  # The MWS source dataset's own feature id carried through the pipeline
+  # (an integer, one per MWS), not GeoServer's WFS feature id.
+  - name: source_id
+    applies_to: vector
+    data_type: integer
+    not_null: true
+    unique: true
+    fields: [id]
+
+  # Basin / sub-basin / watershed codes from the MWS layer ("2A", "BHG",
+  # "C2ABHG31"); see mws.yaml.
+  - name: codes
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [bacode, sbcode, wsconc]
+
+  # Per-fortnight JSON blobs. The rules cannot look inside the JSON, so they
+  # only check the columns are never empty. No type rule: gpd.read_file
+  # parses these to dicts for GeoJSON but keeps str for GPKG, so the dtype
+  # depends on the file format, not the data.
+  - name: fortnights
+    applies_to: vector
+    not_null: true
+    fields: ["20*-*-*"]
+
+  # MWS area in hectares (see mws.yaml): 1 to 50,000 ha.
+  - name: area
+    applies_to: vector
+    data_type: numeric
+    min_value: 1
+    max_value: 50000
+    not_null: true
     fields: [area_in_ha]
-    value: 0
-    allow_missing_fields: true
 
-  # Excel: <metric>_<kharif|rabi|zaid>_in_mm_<yyyy-yyyy>, fortnights summed per
-  # season. Every metric family is required on its own. Seasons with no
-  # fortnights are zero-filled by the export, which no rule can tell apart.
-  - name: hydrological_seasonal_excel_precipitation_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "precipitation_*_in_mm_*"
+  # Seasonal rainfall is at most the annual one: India's wettest stations
+  # get about 12,000 mm a year.
+  - name: precipitation
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 15000
+    not_null: true
+    fields: ["precipitation_*_in_mm_20*-20*"]
 
-  - name: hydrological_seasonal_excel_et_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "et_*_in_mm_*"
+  # Evapotranspiration is a flux, never negative, and a season's ET stays
+  # below the annual potential ET (under about 2,500 mm anywhere in India).
+  - name: et
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    max_value: 3000
+    not_null: true
+    fields: ["et_*_in_mm_20*-20*"]
 
-  - name: hydrological_seasonal_excel_runoff_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "runoff_*_in_mm_*"
+  # Runoff is a flux, never negative; its upper bound is the season's
+  # rainfall (runoff_within_precipitation).
+  - name: runoff
+    applies_to: excel
+    data_type: numeric
+    min_value: 0
+    not_null: true
+    fields: ["runoff_*_in_mm_20*-20*"]
 
-  - name: hydrological_seasonal_excel_deltag_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "delta g_*_in_mm_*"
-
-  - name: hydrological_seasonal_excel_g_present
-    applies_to: [excel]
-    type: required_any_field_pattern
-    value:
-      - "g_*_in_mm_*"
-
-  - name: hydrological_seasonal_excel_numeric_type
-    applies_to: [excel]
-    type: data_type
-    field_pattern: "*"
-    expected_type: numeric
-    exclude_field_patterns:
-      - "*uid*"
-    allow_missing_fields: true
-
-  # Precipitation, ET and runoff are fluxes and cannot be negative. DeltaG and
-  # G are signed and have no physical bound.
-  - name: hydrological_seasonal_excel_precipitation_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "precipitation_*_in_mm_*"
-    value: 0
-    allow_missing_fields: true
-
-  - name: hydrological_seasonal_excel_et_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "et_*_in_mm_*"
-    value: 0
-    allow_missing_fields: true
-
-  - name: hydrological_seasonal_excel_runoff_min
-    applies_to: [excel]
-    type: min_value
-    field_pattern: "runoff_*_in_mm_*"
-    value: 0
-    allow_missing_fields: true
+  # DeltaG (storage change) is signed and bounded by water_balance. The
+  # seasonal G is a sum of the fortnights' cumulative G, so it has no
+  # physical bound of its own.
+  - name: storage_change
+    applies_to: excel
+    data_type: numeric
+    not_null: true
+    fields: ["delta g_*_in_mm_20*-20*", "g_*_in_mm_20*-20*"]
