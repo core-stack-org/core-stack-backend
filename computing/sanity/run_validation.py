@@ -72,10 +72,21 @@ def _summarize_frame(df: pd.DataFrame, config: Config, validation_context: str) 
 
 
 def read_layer(layer_path: Union[str, Path]) -> pd.DataFrame:
-    """Read a vector layer, dropping GeoServer's WFS feature id column."""
+    """
+    Read a vector layer as served: GeoJSON date text stays text, and
+    GeoServer's WFS feature id column is dropped.
+
+    Without DATE_AS_STRING, GDAL types a GeoJSON column as a datetime when
+    every value looks like one and returns it reformatted
+    ("2024-10-29 16:12:59.8" comes back as "2024-10-29T16:12:59.800000"), so
+    date format checks would see the reader's format, not the layer's.
+    """
     import geopandas as gpd
 
-    gdf = gpd.read_file(layer_path)
+    options = {}
+    if str(layer_path).lower().endswith((".geojson", ".json")):
+        options["DATE_AS_STRING"] = "YES"
+    gdf = gpd.read_file(layer_path, **options)
     if "id" in gdf.columns:
         values = gdf["id"].dropna().astype(str)
         if len(values) and values.map(lambda v: bool(WFS_FEATURE_ID.match(v))).all():

@@ -94,7 +94,7 @@ def break_column(df: pd.DataFrame, rule: Rule, check: str, col: str) -> Optional
     row = broken.index[0]
     if check == "data_type":
         as_object(broken, col)
-        broken.loc[row, col] = 12345 if value == "string" else ("yes" if value == "boolean" else "not_a_number")
+        broken.loc[row, col] = {"string": 12345, "boolean": "yes", "date": "not a date"}.get(value, "not_a_number")
         if value == "integer":
             broken.loc[row, col] = 1.5
     elif check in ("min_value", "max_value"):

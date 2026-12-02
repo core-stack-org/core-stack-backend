@@ -121,6 +121,13 @@ class RunValidationTests(unittest.TestCase):
             self.assertEqual(reports["गाँव"]["report"]["status"], "PASSED")
             self.assertEqual(reports["dupes"]["report"]["status"], "PASSED")
 
+    def test_read_layer_keeps_dates_as_served(self):
+        # GDAL would otherwise turn an all-ISO column into "2024-10-29T16:12:59.800000".
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nrega.geojson"
+            write_layer(path, [dict(r, creation_time="2024-10-29 16:12:59.8") for r in DEM_ROWS])
+            self.assertEqual(run_validation.read_layer(path)["creation_time"].tolist(), ["2024-10-29 16:12:59.8"] * 2)
+
     def test_read_layer_keeps_numeric_ids(self):
         # Second review: a numeric id read as float ("1191921.0") looked like a WFS feature id.
         with tempfile.TemporaryDirectory() as tmp:

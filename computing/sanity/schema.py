@@ -7,6 +7,7 @@ the load, so a config can't silently check less than it appears to.
 """
 
 import ast
+from datetime import datetime
 import keyword
 import re
 from dataclasses import dataclass, field
@@ -34,7 +35,7 @@ COLUMN_CHECKS = (
     "max_null_fraction",
     "unique",
 )
-COLUMN_OPTIONS = ("ignore_values", "allow_empty_strings")
+COLUMN_OPTIONS = ("ignore_values", "allow_empty_strings", "date_formats")
 
 # Which checks take each option.
 OPTION_TAKERS = {
@@ -47,10 +48,11 @@ OPTION_TAKERS = {
     "column": {
         "ignore_values": {"min_value", "max_value", "max_null_fraction", "unique"},
         "allow_empty_strings": {"not_null", "max_null_fraction"},
+        "date_formats": {"data_type"},
     },
 }
 
-DATA_TYPES = ("integer", "numeric", "string", "boolean")
+DATA_TYPES = ("integer", "numeric", "string", "boolean", "date")
 PLACEHOLDERS = {
     "year": r"(\d{4})",
     "yy": r"(\d{2})",
@@ -478,6 +480,20 @@ def _rule_from_dict(raw: Any, kind: str, index: int, source: str, problems: List
         elif key == "allow_empty_strings":
             if not isinstance(value, bool):
                 problems.append(f"{at}: must be true or false, got {value!r}")
+        elif key == "date_formats":
+            if checks.get("data_type") != "date":
+                problems.append(f"{at}: only applies with data_type: date")
+            if not isinstance(value, list) or not value:
+                problems.append(f"{at}: expected a non-empty list of strptime formats, got {value!r}")
+            else:
+                for fmt in value:
+                    if not isinstance(fmt, str) or "%" not in fmt:
+                        problems.append(f"{at}: {fmt!r} is not a strptime format (e.g. \"%d/%m/%Y\")")
+                    else:
+                        try:
+                            datetime(2001, 2, 3, 4, 5, 6, 7).strftime(fmt)
+                        except ValueError as exc:
+                            problems.append(f"{at}: {fmt!r} is not a valid format: {exc}")
         elif key in ("min_rows", "suffix_min", "suffix_max"):
             if not _is_int(value):
                 problems.append(f"{at}: must be a whole number, got {value!r}")

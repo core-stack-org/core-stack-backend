@@ -13,6 +13,8 @@ or one Excel sheet. validate_frame() returns a report dict:
 Check ids are "<layer_name>.<form>.<rule name>.<check>".
 """
 
+import re
+from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -100,6 +102,52 @@ def _in_literals(series: pd.Series, kinds: pd.Series, literals: Iterable[Any]) -
         is_bool = kinds == BOOLEAN
         mask |= is_bool & series.where(is_bool).map(lambda v: bool(v) in booleans if v is not None else False).astype(bool)
     return mask
+
+
+# ISO 8601: a date, optionally a time after "T" or a space, and an offset.
+ISO_DATE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}"
+    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
+)
+
+
+def _is_date_text(text: str, formats: Optional[List[str]]) -> bool:
+    if formats:
+        for fmt in formats:
+            try:
+                datetime.strptime(text, fmt)
+                return True
+            except ValueError:
+                continue
+        return False
+    if not ISO_DATE.match(text):
+        return False
+    try:  # a real calendar date, not 2017-02-30
+        datetime.strptime(text[:10], "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+def _dates_ok(series: pd.Series, kinds: pd.Series, formats: Optional[List[str]]) -> pd.Series:
+    """
+    True where a value is a date: a datetime value, or text in one of formats
+    (strptime) or, without formats, in ISO 8601.
+    """
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return pd.Series(True, index=series.index)
+    ok = series.map(lambda v: isinstance(v, (datetime, np.datetime64, pd.Timestamp))).astype(bool)
+    strings = kinds == STRING
+    if strings.any():
+        cache: Dict[str, bool] = {}
+
+        def check(text: str) -> bool:
+            if text not in cache:
+                cache[text] = _is_date_text(text.strip(), formats)
+            return cache[text]
+
+        ok[strings] = series[strings].map(check).to_numpy(dtype=bool)
+    return ok.astype(bool)
 
 
 def _key_strings(series: pd.Series, kinds: pd.Series) -> pd.Series:
@@ -433,6 +481,8 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
                 ok = (kinds == NUMBER) & np.isfinite(numbers) & (numbers % 1 == 0)
             elif value == "string":
                 ok = kinds == STRING
+            elif value == "date":
+                ok = _dates_ok(series, kinds, options.get("date_formats"))
             else:
                 ok = kinds == BOOLEAN
             bad = present & ~ok

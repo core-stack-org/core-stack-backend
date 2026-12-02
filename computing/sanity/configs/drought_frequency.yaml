@@ -192,17 +192,20 @@ column_rules:
     not_null: true
     fields: ["kharif_cropped_area_percent_20*"]
 
-  # Monsoon onset date text ("2017-06-25"; the sheet has "2017-6-25").
+  # Monsoon onset date, unpadded in both forms ("2017-6-25"). strptime's
+  # %m and %d accept one or two digits.
   - name: monsoon_onset
     applies_to: vector
-    data_type: string
+    data_type: date
     not_null: true
+    date_formats: ["%Y-%m-%d"]
     fields: ["m_ons_20*"]
 
   - name: monsoon_onset
     applies_to: excel
-    data_type: string
+    data_type: date
     not_null: true
+    date_formats: ["%Y-%m-%d"]
     fields: ["monsoon_onset_20*"]
 
   # Rainfall deviation (rdYY-M-D) is a percent departure from normal, so it

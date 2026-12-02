@@ -73,6 +73,21 @@ class ColumnCheckTests(unittest.TestCase):
         bad = {(r["rule"], r["field"]): r["invalid_count"] for r in failed(report)}
         self.assertEqual(bad, {("s", "s"): 1, ("uid", "n"): 1})
 
+    def test_date_defaults_to_iso_8601(self):
+        df = pd.DataFrame({"uid": list("abcdefg"), "d": [
+            "2017-06-25", "2024-10-29T16:12:59.819641", "2020-02-15 14:22:44", pd.Timestamp("2017-01-01"),
+            "2017-6-25", "2017-02-30", None,
+        ]})
+        report = run(df, [col("d", {"data_type": "date"})])
+        self.assertEqual(failed(report)[0]["invalid_ids"], ["e", "f"])
+
+    def test_date_formats_lists_what_is_accepted(self):
+        df = pd.DataFrame({"uid": list("abcd"), "d": [
+            "05-MAR-21 12:38:17.752665", "19-DEC-16 06:03:55", "2024-10-29T16:12:59.819641", "-9",
+        ]})
+        report = run(df, [col("d", {"data_type": "date"}, date_formats=["%d-%b-%y %H:%M:%S.%f", "%d-%b-%y %H:%M:%S"])])
+        self.assertEqual(failed(report)[0]["invalid_ids"], ["c", "d"])
+
     def test_text_numbers_are_strings(self):
         report = run(pd.DataFrame({"uid": ["a"], "n": ["5"]}), [col("n", {"data_type": "numeric"})])
         self.assertEqual(len(failed(report, "data_type")), 1)

@@ -80,6 +80,12 @@ What the grammar enforces, and what that means for you:
 
 Things the grammar doesn't catch, which have bitten before:
 
+- Inspect layers with `run_validation.read_layer`, not a bare
+  `gpd.read_file`: GDAL turns an all-date-looking GeoJSON column into
+  datetimes and hands back its own format ("2017-5-21" becomes
+  "2017-05-21", "2024-10-29 16:12:59.8" becomes "2024-10-29T16:12:59.800000"),
+  so format findings would describe the reader, not the layer.
+  `read_layer` reads GeoJSON with `DATE_AS_STRING=YES`.
 - GeoJSON values that look like JSON (hydrology's per-year metric blobs) load
   as text or dicts depending on the reader; check presence and `not_null`, not
   type.

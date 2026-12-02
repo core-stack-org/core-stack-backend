@@ -46,7 +46,7 @@ ColumnRule    = "-" "name:" Ident
                     ColumnChecks
                     ColumnOptions
                     "fields:" FieldList ;
-ColumnChecks  = [ "data_type:" ( "integer" | "numeric" | "string" | "boolean" ) ]
+ColumnChecks  = [ "data_type:" ( "integer" | "numeric" | "string" | "boolean" | "date" ) ]
                 [ "min_value:" Num ]
                 [ "max_value:" Num ]
                 [ "allowed_values:" List ]
@@ -54,7 +54,8 @@ ColumnChecks  = [ "data_type:" ( "integer" | "numeric" | "string" | "boolean" ) 
                 [ "max_null_fraction:" Fraction ]
                 [ "unique:" "true" ] ;                (* at least one *)
 ColumnOptions = [ "ignore_values:" List ]
-                [ "allow_empty_strings:" Bool ] ;
+                [ "allow_empty_strings:" Bool ]
+                [ "date_formats:" "[" Str { "," Str } "]" ] ;   (* strptime formats; needs data_type: date *)
 
 Form          = "vector" | "excel" | "vector_and_excel" ;
 FieldList     = "[" Glob { "," Glob } "]" ;
@@ -79,7 +80,7 @@ Ident         = letter or "_", then letters, digits or "_" ;
 
 | Check | Value | Options | Fails when, for a matched column |
 |---|---|---|---|
-| `data_type` | `integer`, `numeric`, `string`, `boolean` | | a value has another type. Checked per value; `5.0` is an integer, `"5"` is a string |
+| `data_type` | `integer`, `numeric`, `string`, `boolean`, `date` | `date_formats` | a value has another type. Checked per value; `5.0` is an integer, `"5"` is a string. A `date` is a datetime value or text in one of `date_formats` (Python strptime), or in ISO 8601 when there are none (`2017-06-25`, optionally with a time after `T` or a space) |
 | `min_value` | number | `ignore_values` | a value is below it |
 | `max_value` | number | `ignore_values` | a value is above it |
 | `allowed_values` | list | | a value is outside the list |
@@ -100,6 +101,7 @@ such as `(uid, swb_uid)`, use `unique_together`.
 - There are no optional columns. A config describes exactly what the current pipeline writes: change it in the same PR as a pipeline change that adds, renames or removes a column, and expect layers produced before that change to fail until they are regenerated. `require_one_of` is for alternatives the current pipeline really produces (e.g. two naming variants), not for older layer versions.
 - A table with no rows fails once, as `<layer_name>.<form>.empty`, and no other check runs. (An empty layer over WFS has no columns either, so every check would otherwise fail on its own.)
 - Checks skip null values and values in `ignore_values`. `min_value` and `max_value` also skip values that aren't numbers (booleans included), and `allowed_values` skips a value whose kind (number, string or boolean) appears nowhere in the list; `data_type` reports those values.
+- `date_formats` lists the formats the layer's consumer actually parses (e.g. the Excel export's strptime list), so a format change that the consumer can't read fails here instead of silently dropping rows. strptime accepts unpadded numbers (`%m` matches `6`); the ISO default doesn't.
 - Values are compared like with like: the number `0` matches `0.0` but not the string `"0"` or `false`.
 - An option applies to every check in its rule that takes it.
 - Each check reports as `<layer_name>.<form>.<rule name>.<check>`. Two rules may share a name only when their forms don't overlap. Coverage reports as `<layer_name>.<form>.coverage`, and a `fields` entry that matches nothing as `<layer_name>.<form>.<rule name>.fields`.

@@ -131,6 +131,16 @@ class LoadErrorTests(unittest.TestCase):
         rule = column_rule(not_null=True, allow_empty_strings="yes", fields=["uid"])
         self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "true or false")
 
+    def test_date_formats(self):
+        rule = column_rule(data_type="string", date_formats=["%Y"], fields=["uid"])
+        self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "only applies with data_type: date")
+        rule = column_rule(data_type="date", date_formats=["YYYY-MM-DD"], fields=["uid"])
+        self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "not a strptime format")
+        rule = column_rule(not_null=True, date_formats=["%Y"], fields=["uid"])
+        self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "no check in this rule takes it")
+        ok = column_rule(data_type="date", date_formats=["%d/%m/%Y"], fields=["uid"])
+        config_from_dict(config(column_rules=BASE["column_rules"] + [ok]))
+
     def test_min_above_max(self):
         rule = column_rule(min_value=10, max_value=1, fields=["uid"])
         self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "above max_value")

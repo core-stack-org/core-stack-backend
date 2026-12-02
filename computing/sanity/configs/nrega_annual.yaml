@@ -62,12 +62,14 @@ column_rules:
     not_null: true
     fields: [Asset_ID]
 
-  # Assets without a parseable creation time are silently skipped by the
-  # export. Formats vary by source ("05-MAR-21 12:38:17.75", ISO).
+  # creation_time formats in the layers GeoServer serves: the source
+  # district files' "YYYY-MM-DD HH:MM:SS[.f]" and, for older records,
+  # "DD-MON-YY HH:MM:SS[.f]", passed through as text.
   - name: creation_time
     applies_to: vector
-    data_type: string
+    data_type: date
     not_null: true
+    date_formats: ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%d-%b-%y %H:%M:%S", "%d-%b-%y %H:%M:%S.%f"]
     fields: [creation_time]
 
   # Categories the export maps (prod spells "Agri Impact - HH,  Community" with
