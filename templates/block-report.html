@@ -641,6 +641,23 @@
                 max-height: none !important;
             }
 
+            .map.has-print-snapshot .ol-viewport {
+                display: none !important;
+            }
+
+            .print-map-snapshot {
+                display: block !important;
+                width: 100% !important;
+                height: 100% !important;
+                object-fit: cover !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+
+            .toggle-desc-btn {
+                display: none !important;
+            }
+
             #mainMap canvas,
             #swbMap canvas {
                 width: 100% !important;
@@ -1950,6 +1967,7 @@ document.getElementById("health-total-mws").textContent =
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -1977,6 +1995,7 @@ document.getElementById("health-total-mws").textContent =
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2004,6 +2023,7 @@ document.getElementById("health-total-mws").textContent =
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2031,6 +2051,7 @@ document.getElementById("health-total-mws").textContent =
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2058,6 +2079,7 @@ document.getElementById("health-total-mws").textContent =
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2086,6 +2108,7 @@ document.getElementById("health-total-mws").textContent =
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2113,6 +2136,7 @@ document.getElementById("health-total-mws").textContent =
                 url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                 maxZoom: 30,
                 transition: 500,
+                        crossOrigin: 'anonymous',
             }),
             preload: 4,
         })
@@ -2141,6 +2165,7 @@ document.getElementById("health-total-mws").textContent =
                 url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                 maxZoom: 30,
                 transition: 500,
+                        crossOrigin: 'anonymous',
             }),
             preload: 4,
         })
@@ -2169,6 +2194,7 @@ const FodderRiskMap = new ol.Map({
                 url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                 maxZoom: 30,
                 transition: 500,
+                        crossOrigin: 'anonymous',
             }),
             preload: 4,
         })
@@ -2197,6 +2223,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2224,6 +2251,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2251,6 +2279,7 @@ const ForestDegradMap = new ol.Map({
                 url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                 maxZoom: 30,
                 transition: 500,
+                        crossOrigin: 'anonymous',
             }),
             preload: 4,
         })
@@ -2278,6 +2307,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2305,6 +2335,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2332,6 +2363,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2359,6 +2391,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2396,6 +2429,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2423,6 +2457,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -2450,6 +2485,7 @@ const ForestDegradMap = new ol.Map({
                         url: `https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}`,
                         maxZoom: 30,
                         transition: 500,
+                        crossOrigin: 'anonymous',
                     }),
                     preload: 4,
                 })
@@ -3642,44 +3678,113 @@ if (!hasMiningData && !hasHealthData) {
             hideSection('fishery-section');
         }
 
-        // Print Report Function
-        function printReport() {
-            console.log('Print button clicked!');
+        function getAllReportMaps() {
+            return [
+                mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
+                AgriYieldMap, SoilHealthMap, SiltationMap, WaterScarcityMap, FodderRiskMap,
+                ForestDegradMap, MiningMap, CasteMap, WaterSecurityMap,
+                /* NREGAMap, */ FisheryMap, AgroforestryMap, AquiferMap,
+                SogeMap, wellDepthMap
+            ];
+        }
+
+        // Snapshot each OpenLayers map (satellite tiles + vectors) to a decoded PNG <img> before window.print()
+        async function createMapPrintSnapshot(map) {
+            if (!map) return;
+            const targetEl = map.getTargetElement();
+            if (!targetEl || targetEl.offsetWidth === 0 || targetEl.offsetHeight === 0) return;
 
             try {
-                // Trigger print
-                window.print();
+                map.renderSync();
+                const size = map.getSize();
+                if (!size || size[0] === 0 || size[1] === 0) return;
 
+                const mapCanvas = document.createElement('canvas');
+                mapCanvas.width = size[0];
+                mapCanvas.height = size[1];
+                const mapContext = mapCanvas.getContext('2d');
+
+                const canvases = targetEl.querySelectorAll('.ol-layer canvas');
+                canvases.forEach(function (canvas) {
+                    if (canvas.width > 0 && canvas.height > 0) {
+                        const opacity = (canvas.parentNode && canvas.parentNode.style.opacity) || canvas.style.opacity;
+                        mapContext.globalAlpha = opacity === '' ? 1 : Number(opacity);
+                        const transform = canvas.style.transform;
+                        let matrix;
+                        if (transform && transform.startsWith('matrix(')) {
+                            matrix = transform
+                                .match(/^matrix\(([^)]+)\)$/)[1]
+                                .split(',')
+                                .map(Number);
+                        } else {
+                            matrix = [
+                                (parseFloat(canvas.style.width) || size[0]) / canvas.width,
+                                0, 0,
+                                (parseFloat(canvas.style.height) || size[1]) / canvas.height,
+                                0, 0
+                            ];
+                        }
+                        mapContext.setTransform.apply(mapContext, matrix);
+                        mapContext.drawImage(canvas, 0, 0);
+                    }
+                });
+                mapContext.globalAlpha = 1;
+                mapContext.setTransform(1, 0, 0, 1, 0, 0);
+
+                const dataUrl = mapCanvas.toDataURL('image/png');
+                const existing = targetEl.querySelector('.print-map-snapshot');
+                if (existing) existing.remove();
+
+                const img = document.createElement('img');
+                img.className = 'print-map-snapshot';
+                img.style.display = 'none';
+                img.src = dataUrl;
+                await img.decode();
+                targetEl.appendChild(img);
+                targetEl.classList.add('has-print-snapshot');
+            } catch (e) {
+                console.log('Could not snapshot map for print:', e);
+            }
+        }
+
+        // Print Report Function
+        async function printReport() {
+            console.log('Print button clicked!');
+            const btn = document.querySelector('.print-button');
+            const origHtml = btn ? btn.innerHTML : null;
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Preparing PDF...';
+            }
+
+            try {
+                await Promise.all(getAllReportMaps().map(m => createMapPrintSnapshot(m)));
+                window.print();
             } catch (error) {
                 console.error('Error in printReport:', error);
-                // Fallback - just print
                 window.print();
+            } finally {
+                if (btn && origHtml !== null) {
+                    btn.disabled = false;
+                    btn.innerHTML = origHtml;
+                }
             }
         }
 
         // Also attach to window object as backup
         window.printReport = printReport;
 
-        // Update the beforeprint event handler to force map rendering
+        // Update the beforeprint event handler (fallback for Ctrl+P without wiping tile canvases)
         window.addEventListener('beforeprint', function () {
             console.log('Preparing for print...');
-            const allMaps = [
-                mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap,    FodderRiskMap,
- ForestDegradMap, MiningMap, CasteMap,WaterSecurityMap,
-                /* NREGAMap, */ FisheryMap, AgroforestryMap, AquiferMap,
-                SogeMap, wellDepthMap
-            ];
-
-            allMaps.forEach(function (map) {
+            getAllReportMaps().forEach(function (map) {
                 if (map) {
+                    const targetEl = map.getTargetElement();
+                    if (targetEl && targetEl.classList.contains('has-print-snapshot')) return;
                     try {
-                        // Force the map to recalculate its size
-                        map.updateSize();
-                        // Force synchronous rendering
                         map.renderSync();
                     } catch (e) {
-                        console.log('Error updating map:', e);
+                        console.log('Error rendering map:', e);
                     }
                 }
             });
@@ -3688,6 +3793,9 @@ if (!hasMiningData && !hasHealthData) {
         window.addEventListener('afterprint', function () {
             console.log('Print complete');
 
+            document.querySelectorAll('.print-map-snapshot').forEach(el => el.remove());
+            document.querySelectorAll('.has-print-snapshot').forEach(el => el.classList.remove('has-print-snapshot'));
+
             // Remove the print-visible class after printing (if you add this feature later)
             const printVisibleItems = document.querySelectorAll('.print-visible');
             printVisibleItems.forEach(item => {
@@ -3695,13 +3803,7 @@ if (!hasMiningData && !hasHealthData) {
             });
 
             // Force maps to restore to normal size
-            const allMaps = [
-                mainMap, AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap, ForestDegradMap, MiningMap, CasteMap,WaterSecurityMap,
-                /* NREGAMap, */ FisheryMap, AgroforestryMap, AquiferMap,
-                SogeMap, wellDepthMap,WaterScarcityMap,    FodderRiskMap,
-
-            ];
+            const allMaps = getAllReportMaps();
 
             setTimeout(function () {
                 allMaps.forEach(function (map) {
