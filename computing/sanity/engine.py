@@ -154,7 +154,7 @@ class _Run:
         self.results: List[Dict[str, Any]] = []
         self.matches: Dict[str, Dict[str, List[str]]] = {}
         self._kinds: Dict[str, pd.Series] = {}
-        self._numeric: Dict[str, Optional[pd.Series]] = {}
+        self._numeric: Dict[Tuple[str, Tuple[str, ...]], Optional[pd.Series]] = {}
         self._ignored: Dict[Tuple[str, Tuple[str, ...]], pd.Series] = {}
 
     def kinds(self, column: str) -> pd.Series:
@@ -162,11 +162,19 @@ class _Run:
             self._kinds[column] = value_kinds(self.df[column])
         return self._kinds[column]
 
-    def numeric(self, column: str) -> Optional[pd.Series]:
-        """The column as numbers (numeric text converted), or None if it isn't all numbers."""
-        if column not in self._numeric:
-            self._numeric[column] = _as_numbers(self.df[column], self.kinds(column))
-        return self._numeric[column]
+    def numeric(self, column: str, skip_literals: Iterable[Any] = ()) -> Optional[pd.Series]:
+        """
+        The column as numbers (numeric text converted), or None if it isn't all
+        numbers. Values equal to skip_literals (sentinels such as "NA") are set
+        aside first and become NaN.
+        """
+        skip_literals = list(skip_literals or ())
+        key = (column, tuple(map(repr, skip_literals)))
+        if key not in self._numeric:
+            kinds = self.kinds(column)
+            skip = _in_literals(self.df[column], kinds, skip_literals) if skip_literals else None
+            self._numeric[key] = _as_numbers(self.df[column], kinds, skip)
+        return self._numeric[key]
 
     def ignored(self, column: str, literals: List[Any]) -> pd.Series:
         """Rows whose value is one of the literals; numeric text matches numbers."""
@@ -174,7 +182,7 @@ class _Run:
         if key not in self._ignored:
             mask = _in_literals(self.df[column], self.kinds(column), literals)
             numbers = [float(v) for v in literals if _kind_of(v) == NUMBER]
-            converted = self.numeric(column)
+            converted = self.numeric(column, literals)
             if numbers and converted is not None:
                 mask = mask | converted.isin(numbers)
             self._ignored[key] = mask
@@ -291,17 +299,23 @@ def _distinct(run: _Run, rule: Rule, entries: List[str]) -> None:
         run.add(rule.name, "distinct", True, ", ".join(str(c) for c in cols))
 
 
-def _as_numbers(series: pd.Series, kinds: pd.Series) -> Optional[pd.Series]:
+def _as_numbers(series: pd.Series, kinds: pd.Series, skip: Optional[pd.Series] = None) -> Optional[pd.Series]:
     """
-    The column as numbers when every non-null value is a number or numeric
-    text, else None. Text with a leading zero ("09") is a code, not a number.
+    The column as numbers when every non-null value outside skip (e.g. an
+    ignored "NA") is a number or numeric text, else None. Skipped rows become
+    NaN. Text with a leading zero ("09") is a code, not a number.
     """
     if pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
         return None
     if pd.api.types.is_numeric_dtype(series):
         return series
     present = kinds != NULL
-    if not present.any() or (kinds[present] == BOOLEAN).any():
+    if skip is not None:
+        present &= ~skip
+    if not present.any():
+        # Nothing but nulls and sentinels: no value to check, nothing to compare.
+        return pd.Series(np.nan, index=series.index)
+    if (kinds[present] == BOOLEAN).any():
         return None
     text = series[present].astype(str).str.strip()
     if text.str.match(r"^-?0\d").any():
@@ -360,7 +374,7 @@ def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
                     message=f"no column named {', '.join(missing)}" + (f" for suffix {label}" if suffix else ""))
             continue
         cols = [lookup[n.lower()] for n in names]
-        numbers = {i: run.numeric(col) for i, col in enumerate(cols)}
+        numbers = {i: run.numeric(col, ignore or ()) for i, col in enumerate(cols)}
         as_number = {i for i in expr.numeric_slots if numbers[i] is not None}
         for group in expr.compared_groups:
             if all(numbers[i] is not None for i in group):

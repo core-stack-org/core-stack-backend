@@ -308,6 +308,20 @@ class ReviewRegressionTests(unittest.TestCase):
                 report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": expression}])
                 self.assertEqual([r["invalid_ids"] for r in failed(report)], [bad] if bad else [])
 
+    def test_expression_bounds_numeric_text_next_to_ignored_sentinels(self):
+        df = pd.DataFrame({"uid": list("abcd"), "year": ["1957.0", "NA", "None", "19570"]})
+        rules = [{"name": "e", "expression": "1800 <= year <= 2030", "ignore_values": ["NA", "None"]}]
+        report = run(df, [col("uid", {"not_null": True})], rules)
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["d"]])
+        # Without ignore_values the column isn't all numbers, so it stays text
+        # and comparing it with numbers can't be evaluated.
+        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "1800 <= year <= 2030"}])
+        self.assertEqual(len(failed(report)), 1)
+        # A column that holds only sentinels has nothing to check, so it passes.
+        df = pd.DataFrame({"uid": list("ab"), "year": ["NA", "None"]})
+        report = run(df, [col("uid", {"not_null": True})], rules)
+        self.assertEqual(failed(report), [])
+
     def test_expression_compares_numeric_text_columns_as_numbers(self):
         df = pd.DataFrame({"uid": ["a"], "small": ["9"], "big": ["10"]})
         report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "small < big"}])
