@@ -26,16 +26,21 @@ import numpy as np
 import pandas as pd
 import cucim.skimage.transform as cimg
 
+from typing import Any, Iterator
+
+from shapely.geometry.base import BaseGeometry
+
+from ..utils import GeoTIFFHandler
 from . import GenericDownloader, ee, Logger
 
 class DownloaderBase(GenericDownloader):
-    def __init__(self):
+    def __init__(self) -> None:
 
         super().__init__()
         self.zarr_path = os.path.join(cfg.RAINFALL_FOLDER, "rainfall_archive.zarr")
         pathlib.Path(self.zarr_path).parent.mkdir(parents=True, exist_ok=True)
 
-    def load_region_gdf(self):
+    def load_region_gdf(self) -> gpd.GeoDataFrame:
         gdf = gpd.read_file(cfg.BOUNDARY_GEOJSON_PATH)
         if gdf.empty:
             raise ValueError(f"No geometries found in {cfg.BOUNDARY_GEOJSON_PATH}")
@@ -46,13 +51,13 @@ class DownloaderBase(GenericDownloader):
             gdf = gdf.to_crs("EPSG:4326")
         return gdf
 
-    def load_local_region_geometry(self):
+    def load_local_region_geometry(self) -> BaseGeometry:
         gdf = self.load_region_gdf()
         if hasattr(gdf.geometry, "union_all"):
             return gdf.geometry.union_all()
         return gdf.unary_union
 
-    def load_buffered_bounds_geometry(self, buffer_m=12000):
+    def load_buffered_bounds_geometry(self, buffer_m: int = 12000) -> ee.Geometry:
         """
         Build a small EE rectangle from local bounds instead of sending the full
         boundary polygon to Earth Engine. Large pan-India polygons can exceed
@@ -66,7 +71,7 @@ class DownloaderBase(GenericDownloader):
         self.logger.info("Using local buffered boundary bounds: [%s, %s, %s, %s]", west, south, east, north)
         return ee.Geometry.Rectangle([west, south, east, north], proj="EPSG:4326", geodesic=False)
 
-    def init_zarr(self, dates, dummy_da):
+    def init_zarr(self, dates: pd.DatetimeIndex, dummy_da: xr.DataArray) -> None:
         """
         Initializes a Zarr store with the full time extent to allow parallel region writes.
         """
@@ -103,7 +108,7 @@ class DownloaderBase(GenericDownloader):
         self.logger.info(f"Initialized Zarr skeleton at {self.zarr_path} with {len(dates)} slots.")
 
 
-    def save_geozarr(self, flat_data, timestamp, dummy_da, t):
+    def save_geozarr(self, flat_data: np.ndarray, timestamp: str, dummy_da: xr.DataArray, t: int) -> None:
         """
         Saves data as a 3D (Time, Y, X) chunked array with full spatial coordinates.
         """
@@ -133,7 +138,7 @@ class DownloaderBase(GenericDownloader):
 
         ds.to_zarr(self.zarr_path, region={"time": slice(t, t + 1)})
 
-    def load_geozarr(self):
+    def load_geozarr(self) -> xr.Dataset | None:
         """
         Loads the Zarr archive as a standard Xarray Dataset.
         """
@@ -147,10 +152,10 @@ class DownloaderBase(GenericDownloader):
         return ds
 
 class Download_to_database(DownloaderBase):
-    def main(self):
+    def main(self) -> None:
         self.ingest_rainfall_to_zarr()
 
-    def ingest_rainfall_to_zarr(self):
+    def ingest_rainfall_to_zarr(self) -> None:
         """
         Part 1: Purely fetches data, sums it on GPU, and saves to GeoZarr.
         """
@@ -236,7 +241,7 @@ class Download_to_database(DownloaderBase):
         ASK_BUFF = 50
         WORKERS = 20
 
-        def process_slice(t, ticket_num):
+        def process_slice(t: int, ticket_num: int) -> None:
             da_slice = da.isel(time=slice(t, min(t + K, N)))
 
             # Extract raw data and sum on GPU
@@ -280,7 +285,7 @@ class Download_to_database(DownloaderBase):
         self.logger.info("Ingestion complete.")
 
 
-def transform_from_center_coords(x_values, y_values):
+def transform_from_center_coords(x_values: np.ndarray, y_values: np.ndarray) -> Affine:
     if len(x_values) < 2 or len(y_values) < 2:
         raise ValueError("Rainfall archive must have at least two x and y coordinates")
 
@@ -289,7 +294,13 @@ def transform_from_center_coords(x_values, y_values):
     return Affine.translation(float(x_values[0]) - dx / 2, float(y_values[0]) - dy / 2) * Affine.scale(dx, dy)
 
 
-def build_reference_index_map(source_shape, original_size, src_transform, src_crs, tif_handler):
+def build_reference_index_map(
+    source_shape: tuple[int, int],
+    original_size: int,
+    src_transform: Affine,
+    src_crs: Any,
+    tif_handler: GeoTIFFHandler,
+) -> np.ndarray:
     source_indices = np.arange(original_size, dtype=np.int32).reshape(source_shape)
     mapped_indices = np.full(
         (tif_handler.height, tif_handler.width),
@@ -312,7 +323,7 @@ def build_reference_index_map(source_shape, original_size, src_transform, src_cr
 
 class Load_from_database(DownloaderBase):
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.tif_handler = self.tif_loader
         self.ds = self.load_geozarr()
@@ -342,12 +353,12 @@ class Load_from_database(DownloaderBase):
             "original_size": self.original_size,
         }
 
-    def main(self):
+    def main(self) -> Iterator[dict[str, Any]]:
         self.logger.info("Starting rainfall load from GeoZarr onto reference grid")
 
         yield from self.stream_reprojected_rainfall()
 
-    def stream_reprojected_rainfall(self):
+    def stream_reprojected_rainfall(self) -> Iterator[dict[str, Any]]:
         for i in tqdm(range(len(self.ds.time))):
             # Extract 2D slice and flatten for the GPU LUT
             hourly_slice = self.ds.precipitation.isel(time=i)
@@ -370,7 +381,7 @@ class Load_from_database(DownloaderBase):
 
 
 class LoadTile_from_database(DownloaderBase):
-    def __init__(self, tif_handler):
+    def __init__(self, tif_handler: GeoTIFFHandler) -> None:
         super().__init__()
         self.tif_handler = tif_handler
         self.ds = self.load_geozarr()
@@ -392,11 +403,11 @@ class LoadTile_from_database(DownloaderBase):
             self.tif_handler,
         ))
 
-    def main(self):
+    def main(self) -> Iterator[dict[str, Any]]:
         self.logger.info("Starting tiled rainfall load from GeoZarr")
         yield from self.stream_reprojected_rainfall()
 
-    def stream_reprojected_rainfall(self):
+    def stream_reprojected_rainfall(self) -> Iterator[dict[str, Any]]:
         for i in tqdm(range(len(self.ds.time)), desc="Projecting rainfall tile"):
             hourly_slice = self.ds.precipitation.isel(time=i)
             flat_cpu = hourly_slice.values.ravel()

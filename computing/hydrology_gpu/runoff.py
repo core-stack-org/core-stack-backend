@@ -1,8 +1,12 @@
 import shutil
+from argparse import Namespace
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
-from .downloads import lulc, soil
+from typing import Any
+from types import SimpleNamespace
+from .downloads import GenericDownloader, lulc, soil
 from .algorithms import tiled_timeseries, timeseries
 from .downloads import rainfall
 from . import config as cfg
@@ -22,7 +26,7 @@ PAN_INDIA_DEFAULT_TILE_SIZE = 11264
 STATE_DEFAULT_TILE_SIZE = 4096
 
 
-def format_elapsed(seconds):
+def format_elapsed(seconds: float) -> str:
     if seconds < 60:
         return f"{seconds:.2f}s"
     minutes, seconds = divmod(seconds, 60)
@@ -33,7 +37,7 @@ def format_elapsed(seconds):
 
 
 @contextmanager
-def timed_stage(name):
+def timed_stage(name: str) -> Iterator[None]:
     start_time = perf_counter()
     logger.info("Starting %s", name)
     try:
@@ -45,7 +49,7 @@ def timed_stage(name):
         logger.info("Finished %s in %s", name, format_elapsed(perf_counter() - start_time))
 
 
-def validate_local_raster(path_value, option_name):
+def validate_local_raster(path_value: str | Path | None, option_name: str) -> None:
     if not path_value:
         return
 
@@ -62,7 +66,7 @@ def validate_local_raster(path_value, option_name):
             raise ValueError(f"{option_name} directory has no GeoTIFF files: {path}")
 
 
-def resolve_boundary(args):
+def resolve_boundary(args: Namespace | SimpleNamespace) -> None:
     selectors = [args.pan_india, args.state, args.district, args.tehsil]
     if not any(selectors):
         return
@@ -153,14 +157,14 @@ def resolve_boundary(args):
         feature_count,
     )
 
-def _required_arg(args, name):
+def _required_arg(args: Namespace | SimpleNamespace, name: str) -> Any:
     value = getattr(args, name, None)
     if value is None:
         raise ValueError(f"{name} is required")
     return value
 
 
-def modify_cfg(args):
+def modify_cfg(args: Namespace | SimpleNamespace) -> None:
     cfg.BOUNDARY_GEOJSON_PATH = _required_arg(args, "boundary")
     cfg.MICROWATERSHEDS_PATH = _required_arg(args, "microwatersheds")
     cfg.LULC_SOURCE = args.lulc_source
@@ -182,8 +186,8 @@ def modify_cfg(args):
     cfg.ARG_END_DATE = args.end
     cfg.TILE_SIZE = args.tile_size
 
-def prereq(args):
-    downloaders = []
+def prereq(args: Namespace | SimpleNamespace) -> None:
+    downloaders: list[type[GenericDownloader]] = []
     if args.local_lulc:
         logger.info("Using local LULC from %s; skipping downloads.lulc.Downloader", args.local_lulc)
     else:
