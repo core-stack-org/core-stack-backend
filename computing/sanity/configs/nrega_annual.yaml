@@ -120,10 +120,11 @@ column_rules:
     fields: [Total_persons, Total_persondays, Unskilled_persons, Unskilled_Persondays, "Semi-skilled_persons", "Semi-skilled_Persondays"]
 
   # Expenditure in rupees, -1 when the source has none (so -1 is the lowest
-  # valid value). The bound applies where the layer stores numbers; text
-  # values are checked by expenditure_sum.
+  # valid value). The GEE path writes these as text, which data_type and the
+  # bound report.
   - name: expenditure
     applies_to: vector
+    data_type: numeric
     min_value: -1
     not_null: true
     fields: [Total_Expenditure, Material, Skilled, Semi-Skilled, Unskilled]
@@ -132,6 +133,7 @@ column_rules:
   # source extract.
   - name: estimate
     applies_to: vector
+    data_type: numeric
     min_value: -1
     fields: [Estimated_Cost, Contingency]
 
@@ -139,6 +141,7 @@ column_rules:
   # leftovers (unique per row), null on rows from the older extract.
   - name: panchayat_id
     applies_to: vector
+    data_type: integer
     min_value: 1
     fields: [Panchayat_ID]
 

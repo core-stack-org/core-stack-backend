@@ -70,14 +70,33 @@ def load_frames(tehsil_dir: Path, stem: str, config):
         vector_df = read_layer(vector)
     workbook = tehsil_dir / "stats.xlsx"
     if "excel" in config.forms and workbook.is_file():
-        xls = pd.ExcelFile(workbook)
+        sheets = read_workbook(workbook)
         try:
-            sheet = _resolve_sheet_name(xls, stem, config, None)
+            sheet = _resolve_sheet_name(_SheetNames(list(sheets)), stem, config, None)
         except ValueError:
             sheet = None
         if sheet is not None:
-            excel_df = pd.read_excel(xls, sheet_name=sheet)
+            excel_df = sheets[sheet].copy()
     return vector_df, excel_df
+
+
+class _SheetNames:
+    """What _resolve_sheet_name needs from a workbook: its sheet names."""
+
+    def __init__(self, names):
+        self.sheet_names = names
+
+
+_WORKBOOKS: dict = {}
+
+
+def read_workbook(path: Path) -> dict:
+    """Every sheet of a workbook, read once per run and then reused."""
+    key = str(path)
+    if key not in _WORKBOOKS:
+        with pd.ExcelFile(path) as xls:
+            _WORKBOOKS[key] = {name: pd.read_excel(xls, sheet_name=name) for name in xls.sheet_names}
+    return _WORKBOOKS[key]
 
 
 def indent(text: str, prefix: str = "  ") -> str:

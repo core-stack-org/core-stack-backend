@@ -309,8 +309,9 @@ def _unique_together(run: _Run, rule: Rule, names: List[str]) -> None:
         usable &= kinds != NULL
         usable &= ~_in_literals(run.df[col], kinds, rule.options.get("ignore_values"))
         keys.append(_key_strings(run.df[col], kinds))
-    key = pd.concat(keys, axis=1).agg("|".join, axis=1)
-    dup = usable & key.where(usable).duplicated(keep=False) & usable
+    key_frame = pd.concat(keys, axis=1)
+    dup = pd.Series(False, index=run.df.index)
+    dup[usable] = key_frame[usable].duplicated(keep=False).to_numpy()
     field = ", ".join(str(c) for c in cols)
     if dup.any():
         shown = run.df.loc[dup, cols].astype(str).agg(" / ".join, axis=1).value_counts().head(5)
@@ -435,22 +436,77 @@ def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
                 usable &= ~run.ignored(col, ignore)
             frame[f"_c{i}"] = numbers[i] if i in as_number else run.df[col]
         text = expr.render([f"_c{i}" for i in range(len(names))])
-        try:
-            outcome = pd.DataFrame(frame, index=run.df.index).eval(text, engine="python")
-        except Exception as exc:
-            run.add(rule.name, "expression", False, label, message=f"could not be evaluated: {exc}")
-            continue
-        checked = outcome[usable] if isinstance(outcome, pd.Series) else outcome
-        if not isinstance(outcome, pd.Series) or not (
-            pd.api.types.is_bool_dtype(checked) or checked.map(lambda v: isinstance(v, (bool, np.bool_))).all()
-        ):
-            run.add(rule.name, "expression", False, label,
-                    message="the expression doesn't give true or false for each row")
-            continue
-        invalid = usable & ~outcome.eq(True)
+        data = pd.DataFrame(frame, index=run.df.index)
         shown = expr.source if not suffix else _fill_source(expr, suffix)
-        run.add(rule.name, "expression", not invalid.any(), label, mask=invalid,
-                message=f"{int(invalid.sum())} rows make it false: {shown}")
+        outcome, _ = _evaluate(data, text, usable)
+        broken = pd.Series(False, index=run.df.index)
+        if outcome is None:
+            numeric_cols = [f"_c{i}" for i in range(len(names))
+                            if i in expr.numeric_slots or any(i in g for g in expr.compared_groups)]
+            outcome, broken, problem = _evaluate_rows(data, text, usable, numeric_cols)
+            if broken.any():
+                run.add(rule.name, "expression", False, label, mask=broken,
+                        message=f"{int(broken.sum())} rows can't be evaluated ({problem}): {shown}")
+        invalid = usable & ~broken & ~outcome.eq(True)
+        if not broken.any() or invalid.any():
+            run.add(rule.name, "expression", not invalid.any(), label, mask=invalid,
+                    message=f"{int(invalid.sum())} rows make it false: {shown}")
+
+
+def _is_bool(value: Any) -> bool:
+    return isinstance(value, (bool, np.bool_))
+
+
+def _evaluate(data: pd.DataFrame, text: str, usable: pd.Series):
+    """Evaluate on the whole frame. Returns (outcome, None) or (None, problem)."""
+    try:
+        outcome = data.eval(text, engine="python")
+    except Exception as exc:
+        return None, str(exc)
+    if not isinstance(outcome, pd.Series):
+        return None, "the expression doesn't give a value per row"
+    checked = outcome[usable]
+    if not (pd.api.types.is_bool_dtype(checked) or checked.map(_is_bool).all()):
+        return None, "the expression doesn't give true or false for each row"
+    return outcome, None
+
+
+def _row_number(value: Any) -> Any:
+    """Numeric text as a number (not codes like "09"); anything else unchanged."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text and not re.match(r"^-?0\d", text):
+            try:
+                return float(text)
+            except ValueError:
+                return value
+    return value
+
+
+def _evaluate_rows(data: pd.DataFrame, text: str, usable: pd.Series, numeric_cols: List[str]):
+    """
+    Evaluate usable rows one at a time, after a whole-frame evaluation failed.
+    Numeric text in columns the expression uses as numbers is converted per
+    row. Returns (outcome, broken rows, first problem): a row whose value
+    can't be evaluated, or doesn't give true/false, is broken, not just false.
+    """
+    outcome = pd.Series(False, index=data.index)
+    broken = pd.Series(False, index=data.index)
+    problem = None
+    for idx in data.index[usable]:
+        row = data.loc[[idx]].copy()
+        for col in numeric_cols:
+            row[col] = row[col].astype(object).map(_row_number)
+        try:
+            value = row.eval(text, engine="python")
+            value = value.iloc[0] if isinstance(value, pd.Series) else value
+            if not _is_bool(value):
+                raise TypeError(f"gives {value!r}, not true or false")
+            outcome[idx] = bool(value)
+        except Exception as exc:
+            broken[idx] = True
+            problem = problem or str(exc)
+    return outcome, broken, problem
 
 
 def _fill_source(expr: Expression, suffix: Tuple[str, ...]) -> str:
@@ -469,8 +525,11 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
     present = kinds != NULL
     checks, options = rule.checks, rule.options
     ignored = _in_literals(series, kinds, options.get("ignore_values"))
-    allow_blank = options.get("allow_empty_strings", False)
-    blank = _blank(series, kinds)
+    allow_blank = bool(options.get("allow_empty_strings", False))
+    if allow_blank or not {"not_null", "max_null_fraction"} & set(checks):
+        blank = pd.Series(False, index=series.index)
+    else:
+        blank = _blank(series, kinds)
 
     for check, value in checks.items():
         if check == "data_type":
@@ -488,20 +547,28 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
             bad = present & ~ok
             message = f"values that aren't {value}, e.g. {_examples(series[bad])}"
         elif check in ("min_value", "max_value"):
+            # A bound is invalid for a value that isn't a number, so it fails.
             numbers = _numbers(series, kinds)
-            usable = (kinds == NUMBER) & ~ignored
-            bad = usable & ((numbers < value) if check == "min_value" else (numbers > value))
+            usable = present & ~ignored
+            not_number = usable & (kinds != NUMBER)
+            outside = usable & (kinds == NUMBER) & ((numbers < value) if check == "min_value" else (numbers > value))
+            bad = not_number | outside
             word = "below" if check == "min_value" else "above"
-            message = f"values {word} {value}, e.g. {_examples(series[bad])}"
+            parts = []
+            if outside.any():
+                parts.append(f"values {word} {value}, e.g. {_examples(series[outside])}")
+            if not_number.any():
+                wrong = ", ".join(sorted(set(kinds[not_number])))
+                parts.append(f"{check} is invalid for {wrong} values, e.g. {_examples(series[not_number])}")
+            message = "; ".join(parts)
         elif check == "allowed_values":
-            allowed_kinds = {_kind_of(v) for v in value}
-            bad = present & kinds.isin(allowed_kinds) & ~_in_literals(series, kinds, value)
+            bad = present & ~_in_literals(series, kinds, value)
             message = f"values outside the allowed list, e.g. {_examples(series[bad].drop_duplicates())}"
         elif check == "not_null":
-            bad = ~present | (blank & ~allow_blank)
-            message = "null or blank values" if not allow_blank else "null values"
+            bad = ~present | blank
+            message = "null values" if allow_blank else "null or blank values"
         elif check == "max_null_fraction":
-            missing = ~present | ignored | (blank & ~allow_blank)
+            missing = ~present | ignored | blank
             share = float(missing.mean()) if len(series) else 0.0
             passed = share <= value
             run.add(rule.name, check, passed, str(col), count=int(missing.sum()),
@@ -510,7 +577,7 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
         elif check == "unique":
             usable = present & ~ignored
             keys = _key_strings(series, kinds)
-            bad = usable & keys.where(usable).duplicated(keep=False) & usable
+            bad = usable & keys.where(usable).duplicated(keep=False)
             counts = series[bad].astype(str).value_counts().head(5)
             message = "repeated values (rows): " + ", ".join(f"{k} ({n})" for k, n in counts.items())
         else:  # pragma: no cover - the schema rejects unknown checks

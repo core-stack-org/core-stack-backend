@@ -118,6 +118,11 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def _construct_mapping(loader, node, deep=False):
     seen = set()
     for key_node, _ in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            raise ConfigError(
+                [f"line {key_node.start_mark.line + 1}: YAML merge keys (<<) aren't allowed; "
+                 "write the rule out in full so every check is visible where it's read"]
+            )
         key = loader.construct_object(key_node, deep=deep)
         try:
             hash(key)
@@ -358,7 +363,7 @@ def _usage(tree: ast.AST):
         if isinstance(node, ast.BinOp) and isinstance(node.op, _ARITHMETIC):
             return "number"
         if isinstance(node, ast.Call):
-            return "number"
+            return "number" if isinstance(node.func, ast.Name) else None
         return None
 
     for node in ast.walk(tree):
@@ -369,7 +374,7 @@ def _usage(tree: ast.AST):
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
             if slot(node.operand) is not None:
                 numeric.add(slot(node.operand))
-        elif isinstance(node, ast.Call):
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             numeric.update(s for s in map(slot, node.args) if s is not None)
         elif isinstance(node, ast.Compare):
             operands = [node.left] + list(node.comparators)
@@ -461,6 +466,15 @@ def _rule_from_dict(raw: Any, kind: str, index: int, source: str, problems: List
             if not _is_number(value) or not 0 <= value <= 1:
                 problems.append(f"{at}: must be a fraction from 0 to 1, got {value!r}")
 
+    data_type = checks.get("data_type")
+    if data_type in ("string", "boolean", "date") and ({"min_value", "max_value"} & set(checks)):
+        problems.append(f"{where}: min_value/max_value can't apply to data_type {data_type}")
+    if data_type in DATA_TYPES and isinstance(checks.get("allowed_values"), list):
+        want = {"integer": "number", "numeric": "number", "string": "string", "boolean": "boolean",
+                "date": "string"}[data_type]
+        wrong = [v for v in checks["allowed_values"] if _kind(v) != want]
+        if wrong:
+            problems.append(f"{where}: allowed_values {wrong!r} don't match data_type {data_type}")
     if "not_null" in checks and "max_null_fraction" in checks:
         problems.append(f"{where}: use either not_null or max_null_fraction, not both")
     if _is_number(checks.get("min_value")) and _is_number(checks.get("max_value")):

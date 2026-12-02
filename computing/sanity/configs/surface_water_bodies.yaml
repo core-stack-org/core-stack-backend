@@ -51,145 +51,12 @@ table_rules:
     applies_to: excel
     expression: "`total_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `kharif_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `rabi_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `zaid_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02"
 
-  # Water Body Census quantities are text ("1957.0") with "NA"/"None"
-  # for missing values. With those sentinels ignored, the rest are read as
-  # numbers, so each quantity is bounded here: one expression per column,
-  # since a row is skipped when any column an expression names is missing.
-  # Present storage can exceed the original (desilting) and irrigation
-  # potential can exceed the command area (several seasons), so those
-  # aren't relations.
-
-  # Inside India's latitude range.
-  - name: census_latitude
-    applies_to: vector
-    expression: "6 <= latitude_dec <= 38"
-    ignore_values: ["NA", "None"]
-
-  # Inside India's longitude range.
-  - name: census_longitude
-    applies_to: vector
-    expression: "68 <= longitude_dec <= 98"
-    ignore_values: ["NA", "None"]
-
-  - name: census_construction_year
-    applies_to: vector
-    expression: "1800 <= construcion_year <= 2030"
-    ignore_values: ["NA", "None"]
-
-  - name: census_renovation_year
-    applies_to: vector
-    expression: "1800 <= renovation_year <= 2030"
-    ignore_values: ["NA", "None"]
-
-  - name: census_scheme_inclusion_year
-    applies_to: vector
-    expression: "1800 <= scheme_inclusion_year <= 2030"
-    ignore_values: ["NA", "None"]
-
-  - name: census_targeted_completion_year
-    applies_to: vector
-    expression: "1800 <= targeted_completion_year <= 2030"
-    ignore_values: ["NA", "None"]
-
-  # A water body is renovated after it is built.
+  # Water Body Census: a water body is renovated after it is built. The
+  # census values are text with "NA"/"None" for missing; ignored here so the
+  # rest are compared as numbers.
   - name: census_renovated_after_construction
     applies_to: vector
     expression: "renovation_year >= construcion_year"
-    ignore_values: ["NA", "None"]
-
-  # Costs are rupees.
-  - name: census_construction_cost
-    applies_to: vector
-    expression: "construction_cost >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_renovation_cost
-    applies_to: vector
-    expression: "renovation_cost >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_estimated_cost
-    applies_to: vector
-    expression: "estimated_cost >= 0"
-    ignore_values: ["NA", "None"]
-
-  # Counts of people, villages, towns and user associations.
-  - name: census_people_benefited
-    applies_to: vector
-    expression: "no_people_benefited_by_water_body >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_villages_benefited
-    applies_to: vector
-    expression: "no_villages_benefited >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_towns_benefited
-    applies_to: vector
-    expression: "no_town_cities_benefited >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_wua_formed
-    applies_to: vector
-    expression: "number_of_wua_formed >= 0"
-    ignore_values: ["NA", "None"]
-
-  # Serial number of the water body within its village or town.
-  - name: census_serial_number
-    applies_to: vector
-    expression: "si_no_of_water_body_within_village_town >= 1"
-    ignore_values: ["NA", "None"]
-
-  # Depth when full, in metres.
-  - name: census_max_depth
-    applies_to: vector
-    expression: "0 <= max_depth_water_body_fully_filled <= 100"
-    ignore_values: ["NA", "None"]
-
-  # Areas (ha) and storage capacities are non-negative.
-  - name: census_water_spread
-    applies_to: vector
-    expression: "water_spread_area_of_water_body >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_storage_original
-    applies_to: vector
-    expression: "storage_capacity_water_body_original >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_storage_present
-    applies_to: vector
-    expression: "storage_capacity_water_body_present >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_cca
-    applies_to: vector
-    expression: "cca_water_body >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_ipc
-    applies_to: vector
-    expression: "ipc_water_body >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_wua_area
-    applies_to: vector
-    expression: "extent_of_area_covered_by_wua >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_potential_revived
-    applies_to: vector
-    expression: "irrigation_potential_revived >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_target_potential
-    applies_to: vector
-    expression: "target_potential_revival >= 0"
-    ignore_values: ["NA", "None"]
-
-  - name: census_encroached_percent
-    applies_to: vector
-    expression: "0 <= area_encroached_percentage <= 100"
     ignore_values: ["NA", "None"]
 
 column_rules:
@@ -325,14 +192,58 @@ column_rules:
     allow_empty_strings: true
     fields: [census_id, unique_id, "State Name", "District Name", "Block/Tehsil Name", "Village Name", basin_name, sub_basin_name, town_municipalty_name, ward_name, rural_or_urban, khasra_number, water_body_name, water_body_loc_name, water_body_nature_name, water_body_ownership_name, manmade_water_body_type_name, nature_of_storage, filled_up_storage_name, filled_up_storage_space_name, ref_water_body_type_id_name, ref_water_body_in_use_id_name, ref_reason_water_body_in_use_id1_name, reason_water_body_in_use_name2, reason_water_body_in_use_name3, ref_selection_id_dip_sip_exists_name, ref_selection_id_encroachment_assessed_name, ref_selection_id_water_body_encroached_name, ref_selection_id_wua_exists_name, ref_water_body_under_repair_renovation_restoration_id_name, scheme_status_reason_name, scheme_under_revival_is_done]
 
-  # Census numbers (location, years, costs, people and villages served,
-  # depth, spread, storage, irrigation figures). The census asset stores
-  # them as text ("1957.0", "26.1477") next to "NA"/"None"; the census_*
-  # table rules bound them as numbers.
-  - name: census_number_text
+  # Water Body Census quantities. They should be numbers with null for
+  # missing; the current layers store text ("1957.0") with "NA"/"None", which
+  # data_type and the bounds report until the pipeline writes numbers.
+  - name: census_latitude
     applies_to: vector
-    data_type: string
-    fields: [latitude_dec, longitude_dec, construcion_year, renovation_year, construction_cost, renovation_cost, no_people_benefited_by_water_body, no_villages_benefited, si_no_of_water_body_within_village_town, max_depth_water_body_fully_filled, water_spread_area_of_water_body, storage_capacity_water_body_original, storage_capacity_water_body_present, cca_water_body, ipc_water_body, no_town_cities_benefited, extent_of_area_covered_by_wua, number_of_wua_formed, area_encroached_percentage, estimated_cost, irrigation_potential_revived, scheme_inclusion_year, target_potential_revival, targeted_completion_year]
+    data_type: numeric
+    min_value: 6
+    max_value: 38
+    fields: [latitude_dec]
+
+  - name: census_longitude
+    applies_to: vector
+    data_type: numeric
+    min_value: 68
+    max_value: 98
+    fields: [longitude_dec]
+
+  - name: census_years
+    applies_to: vector
+    data_type: numeric
+    min_value: 1800
+    max_value: 2030
+    fields: [construcion_year, renovation_year, scheme_inclusion_year, targeted_completion_year]
+
+  # Costs (rupees), counts, areas (ha) and capacities are non-negative.
+  - name: census_quantities
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    fields: [construction_cost, renovation_cost, estimated_cost, no_people_benefited_by_water_body, no_villages_benefited, no_town_cities_benefited, number_of_wua_formed, water_spread_area_of_water_body, storage_capacity_water_body_original, storage_capacity_water_body_present, cca_water_body, ipc_water_body, extent_of_area_covered_by_wua, irrigation_potential_revived, target_potential_revival]
+
+  # Serial number of the water body within its village or town.
+  - name: census_serial_number
+    applies_to: vector
+    data_type: numeric
+    min_value: 1
+    fields: [si_no_of_water_body_within_village_town]
+
+  # Depth when full (m) and share encroached (%).
+  - name: census_depth
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    fields: [max_depth_water_body_fully_filled]
+
+  - name: census_encroached_percent
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 100
+    fields: [area_encroached_percentage]
 
   # The census's own 0/1 missing flag, as text.
   - name: census_missing_flag

@@ -18,12 +18,11 @@ table_rules:
     require_all: [uid, area_in_ha, watershed_code, basin_code, sub_basin_code]
 
   # The watershed code is "C" + basin code + sub-basin code + a two-digit
-  # watershed number (C09PEU16 = basin 09, sub-basin PEU), so characters 4-6
-  # must be the sub-basin code. The basin part can't be compared: the engine
-  # reads an all-digit text column like bacode "09" as the number 9.
+  # watershed number (C09PEU16 = basin 09, sub-basin PEU), so characters 2-3
+  # are the basin code and 4-6 the sub-basin code.
   - name: watershed_code_parts
     applies_to: vector
-    expression: "wsconc.str.slice(3, 6) == sbcode"
+    expression: "wsconc.str.slice(1, 3) == bacode and wsconc.str.slice(3, 6) == sbcode"
 
 column_rules:
   # One row per MWS in both forms.

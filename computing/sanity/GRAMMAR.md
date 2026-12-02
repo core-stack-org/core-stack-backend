@@ -100,7 +100,7 @@ such as `(uid, swb_uid)`, use `unique_together`.
 - Coverage: on each form, every column must be matched by some column rule, or the run fails and names the uncovered columns. Table rules don't count, since they don't look at values. The vector `geometry` column is exempt. A column that appears in a new layer version therefore fails until someone decides about it.
 - There are no optional columns. A config describes exactly what the current pipeline writes: change it in the same PR as a pipeline change that adds, renames or removes a column, and expect layers produced before that change to fail until they are regenerated. `require_one_of` is for alternatives the current pipeline really produces (e.g. two naming variants), not for older layer versions.
 - A table with no rows fails once, as `<layer_name>.<form>.empty`, and no other check runs. (An empty layer over WFS has no columns either, so every check would otherwise fail on its own.)
-- Checks skip null values and values in `ignore_values`. `min_value` and `max_value` also skip values that aren't numbers (booleans included), and `allowed_values` skips a value whose kind (number, string or boolean) appears nowhere in the list; `data_type` reports those values.
+- Checks skip null values and values in `ignore_values`. Nothing else is skipped: `min_value` and `max_value` are invalid for a string or boolean value (numeric text like `"5"` is a string), so such a value fails the bound; and a value of another kind fails `allowed_values`. Numeric text is text everywhere except inside expressions.
 - `date_formats` lists the formats the layer's consumer actually parses (e.g. the Excel export's strptime list), so a format change that the consumer can't read fails here instead of silently dropping rows. strptime accepts unpadded numbers (`%m` matches `6`); the ISO default doesn't.
 - Values are compared like with like: the number `0` matches `0.0` but not the string `"0"` or `false`.
 - An option applies to every check in its rule that takes it.
@@ -128,6 +128,13 @@ case-insensitively.
   with a leading zero (`"09"`) is a code and stays text.
 - Division by zero gives infinity or NaN, which fails a comparison; guard
   it in the expression (`b == 0 or a / b <= 1`).
+- A row the expression can't be evaluated on (e.g. text compared with a
+  number) is reported separately, with its id; the other rows are still
+  checked.
+- Numeric text is converted only where the expression uses it as a number:
+  in arithmetic, in a plain function call like `abs()`, or compared with a
+  number. A `.str` method's result, a comparison with a string, or a
+  comparison between columns that aren't all numbers keeps text as text.
 
 A column name may contain `{year}` (four digits), `{yy}` (two digits) or
 `{date}` (`yyyy-mm-dd`). The rule then runs once per suffix found among the
@@ -145,10 +152,11 @@ list can't contain `{` or `}`.
 The loader reports every problem in a config at once, each with the file and
 rule name.
 
-- a mapping key given twice, an unknown key, or keys out of the order above
+- a mapping key given twice, a YAML merge key (`<<`), an unknown key, or keys out of the order above
 - a rule with no check, or a table rule with `fields`, or a column rule without
 - a check in the wrong list
 - a check value of the wrong type, such as `max_value: "9000"` or `max_null_fraction: 50`
+- `min_value` or `max_value` with `data_type` `string`, `boolean` or `date`, or `allowed_values` whose values don't match the rule's `data_type`
 - `not_null` or `unique` with any value but `true`
 - `min_value` above `max_value`, or `suffix_min` above `suffix_max`
 - `not_null` and `max_null_fraction` in one rule

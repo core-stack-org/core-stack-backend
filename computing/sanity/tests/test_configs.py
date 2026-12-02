@@ -79,6 +79,38 @@ class RunValidationTests(unittest.TestCase):
             code, out = run_cli(good, "--rule", "dem", "--vector", "--json")
             self.assertEqual(json.loads(out)["dem"]["status"], "PASSED")
 
+    def test_check_configs(self):
+        code, out = run_cli("--check-configs")
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 broken", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.yaml"
+            bad.write_text("layer_name: bad\ntable_rules: []\ncolumn_rules: []\n")
+            code, out = run_cli("--check-configs", bad)
+            self.assertEqual(code, 2, out)
+            self.assertIn("FAIL bad.yaml", out)
+
+    def test_workbook_continues_past_a_broken_config(self):
+        # Review: one config that broke the grammar aborted the whole workbook.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stats.xlsx"
+            pd.DataFrame({"UID": ["12_1"], "min_elevation_in_m": [1.0], "max_elevation_in_m": [3.0],
+                          "mean_elevation_in_m": [2.0]}).to_excel(path, sheet_name="dem", index=False)
+            original = run_validation._load_config
+
+            def fake_load(name):
+                if name == "broken":
+                    raise run_validation.ConfigError(["broken.yaml: unknown key 'x'"])
+                return original(name)
+
+            run_validation._load_config = fake_load
+            try:
+                reports = run_validation.run_excel_workbook_validation(path, ["broken", "dem"])
+            finally:
+                run_validation._load_config = original
+            self.assertEqual(reports["dem"]["report"]["status"], "PASSED")
+            self.assertEqual(reports["<config broken>"]["report"]["status"], "FAILED")
+
     def test_read_layer_drops_only_wfs_feature_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             wfs, own = Path(tmp) / "wfs.geojson", Path(tmp) / "own.geojson"

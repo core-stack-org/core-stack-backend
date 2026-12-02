@@ -92,20 +92,36 @@ class ColumnCheckTests(unittest.TestCase):
         report = run(pd.DataFrame({"uid": ["a"], "n": ["5"]}), [col("n", {"data_type": "numeric"})])
         self.assertEqual(len(failed(report, "data_type")), 1)
 
-    def test_bounds_skip_nulls_ignored_and_non_numbers(self):
+    def test_bounds_skip_nulls_and_ignored_but_fail_non_numbers(self):
         df = pd.DataFrame({"uid": list("abcde"), "x": [1, -9999, None, "oops", -1]})
         report = run(df, [col("x", {"min_value": 0}, ignore_values=[-9999])])
-        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["e"]])
+        bad = failed(report)
+        self.assertEqual([r["invalid_ids"] for r in bad], [["d", "e"]])
+        self.assertIn("min_value is invalid for string values", bad[0]["message"])
         report = run(df, [col("x", {"max_value": 0})])
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["a", "d"]])
+        # Numeric text is still text, and a bound is invalid for it.
+        report = run(pd.DataFrame({"uid": ["a"], "x": ["5"]}), [col("x", {"min_value": 0})])
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["a"]])
+        self.assertIn("min_value is invalid for string values", failed(report)[0]["message"])
 
     def test_allowed_values_compare_like_with_like(self):
         df = pd.DataFrame({"uid": list("abcd"), "c": ["Safe", "Unknown", 1, None]})
         report = run(df, [col("c", {"allowed_values": ["Safe", "Critical"]})])
-        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["b"]])  # 1 is a number: skipped
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["b", "c"]])  # 1 isn't "Safe"
         df = pd.DataFrame({"uid": list("abc"), "c": [0, 0.0, False]})
         report = run(df, [col("c", {"allowed_values": [0]})])
-        self.assertEqual(failed(report), [])
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])  # false isn't 0
+
+    def test_expression_marks_rows_it_cannot_evaluate(self):
+        # Review: one stray value used to disable the whole expression.
+        df = pd.DataFrame({"uid": list("abcd"), "x": ["5", "NA", "x", "50"]})
+        report = run(df, [col("uid", {"not_null": True})], [
+            {"name": "e", "expression": "0 <= x <= 10", "ignore_values": ["NA"]},
+        ])
+        bad = {tuple(r["invalid_ids"]): r["message"] for r in failed(report)}
+        self.assertEqual(sorted(bad), [("c",), ("d",)])
+        self.assertIn("can't be evaluated", bad[("c",)])
 
     def test_not_null_counts_blank(self):
         df = pd.DataFrame({"uid": list("abcd"), "name": ["x", "", "  ", None]})
@@ -328,10 +344,9 @@ class ReviewRegressionTests(unittest.TestCase):
         rules = [{"name": "e", "expression": "1800 <= year <= 2030", "ignore_values": ["NA", "None"]}]
         report = run(df, [col("uid", {"not_null": True})], rules)
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["d"]])
-        # Without ignore_values the column isn't all numbers, so it stays text
-        # and comparing it with numbers can't be evaluated.
+        # Without ignore_values the sentinels are rows that can't be evaluated.
         report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "1800 <= year <= 2030"}])
-        self.assertEqual(len(failed(report)), 1)
+        self.assertEqual(sorted(tuple(r["invalid_ids"]) for r in failed(report)), [("b", "c"), ("d",)])
         # A column that holds only sentinels has nothing to check, so it passes.
         df = pd.DataFrame({"uid": list("ab"), "year": ["NA", "None"]})
         report = run(df, [col("uid", {"not_null": True})], rules)
@@ -341,6 +356,14 @@ class ReviewRegressionTests(unittest.TestCase):
         df = pd.DataFrame({"uid": ["a"], "small": ["9"], "big": ["10"]})
         report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "small < big"}])
         self.assertEqual(failed(report), [])
+
+    def test_str_method_result_compared_with_digit_codes(self):
+        # Review: .str.slice() was taken for a number, so "12" became 12.0 and every row failed.
+        df = pd.DataFrame({"uid": ["a", "b"], "bacode": ["12", "12"], "wsconc": ["C12PEU16", "C13X"]})
+        report = run(df, [col("uid", {"not_null": True})], [
+            {"name": "e", "expression": "wsconc.str.slice(1, 3) == bacode"},
+        ])
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["b"]])
 
     def test_expression_names_are_case_insensitive(self):
         # Old: suffix matched case-insensitively, column lookup didn't.

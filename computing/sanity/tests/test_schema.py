@@ -141,6 +141,35 @@ class LoadErrorTests(unittest.TestCase):
         ok = column_rule(data_type="date", date_formats=["%d/%m/%Y"], fields=["uid"])
         config_from_dict(config(column_rules=BASE["column_rules"] + [ok]))
 
+    def test_checks_that_contradict_the_data_type(self):
+        for keys, fragment in (
+            (dict(data_type="string", min_value=0), "can't apply to data_type string"),
+            (dict(data_type="date", max_value=1), "can't apply to data_type date"),
+            (dict(data_type="integer", allowed_values=["0", 1]), "don't match data_type integer"),
+            (dict(data_type="string", allowed_values=[1]), "don't match data_type string"),
+        ):
+            with self.subTest(keys=keys):
+                rule = column_rule(fields=["uid"], **keys)
+                self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), fragment)
+        ok = column_rule(data_type="integer", min_value=0, allowed_values=[0, 1], fields=["uid"])
+        config_from_dict(config(column_rules=BASE["column_rules"] + [ok]))
+
+    def test_yaml_merge_keys(self):
+        text = """
+layer_name: layer
+table_rules:
+  - name: schema
+    applies_to: vector
+    require_all: [uid]
+column_rules:
+  - &base {name: uid, applies_to: vector, not_null: true, fields: [uid]}
+  - <<: *base
+    name: uid_again
+"""
+        with self.assertRaises(ConfigError) as ctx:
+            parse_config(text, source="merge.yaml")
+        self.assertIn("merge keys (<<) aren't allowed", str(ctx.exception))
+
     def test_min_above_max(self):
         rule = column_rule(min_value=10, max_value=1, fields=["uid"])
         self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "above max_value")

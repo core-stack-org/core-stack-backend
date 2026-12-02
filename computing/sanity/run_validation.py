@@ -6,6 +6,9 @@ Run from the repository root:
   python -m computing.sanity.run_validation path/to/workbook.xlsx --rule dem [--sheet dem]
   python -m computing.sanity.run_validation path/to/workbook.xlsx --workbook
 
+  python -m computing.sanity.run_validation --check-configs [configs/x.yaml ...]
+
+--check-configs loads configs through the grammar without reading any data.
 The exit status is 0 when everything passes, 1 when a check fails and 2 when
 a config breaks the grammar.
 """
@@ -22,11 +25,11 @@ import pandas as pd
 import yaml
 
 try:
-    from .engine import ID_COLUMNS, validate_frame
+    from .engine import ID_COLUMNS, id_column, validate_frame
     from .report import format_report
     from .schema import Config, ConfigError, config_from_dict, load_config
 except ImportError:
-    from engine import ID_COLUMNS, validate_frame
+    from engine import ID_COLUMNS, id_column, validate_frame
     from report import format_report
     from schema import Config, ConfigError, config_from_dict, load_config
 
@@ -133,7 +136,7 @@ def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Optional[Config]
         seen.add(name.lower())
         return True
 
-    id_col = next((c for c in df.columns if str(c).lower() in ID_COLUMNS), None)
+    id_col = id_column(df)
     id_col = id_col if usable(id_col) else None
     numeric = [
         c for c in df.columns
@@ -161,6 +164,28 @@ def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Optional[Config]
         },
         source=f"<generic config for sheet {sheet_name}>",
     )
+
+
+def _config_error_report(rule_name: str, exc: ConfigError) -> Dict[str, Any]:
+    """A FAILED report standing in for a config that breaks the grammar."""
+    return {
+        "layer": rule_name, "form": "config", "rows": 0, "status": "FAILED", "results": [],
+        "errors": [{"rule": f"{rule_name}.config", "field": "", "invalid_count": len(exc.problems),
+                    "invalid_uids": [], "message": "; ".join(exc.problems)}],
+        "matches": {}, "uncovered": [],
+    }
+
+
+def check_configs(paths: Optional[Iterable[Path]] = None) -> Dict[str, list]:
+    """Load every config without reading any data; map file name -> problems (empty if fine)."""
+    results = {}
+    for path in sorted(paths or CONFIG_DIR.glob("*.yaml")):
+        try:
+            load_config(path)
+            results[Path(path).name] = []
+        except ConfigError as exc:
+            results[Path(path).name] = exc.problems
+    return results
 
 
 def run_layer_validation(layer_path: Union[str, Path], rule_name: str) -> Dict[str, Any]:
@@ -199,8 +224,14 @@ def run_excel_workbook_validation(
     rule_names = list(rule_names or sorted(p.stem for p in CONFIG_DIR.glob("*.yaml")))
 
     configured: Dict[str, Tuple[str, Config]] = {}
+    broken: Dict[str, Dict[str, Any]] = {}
     for rule_name in rule_names:
-        config = _load_config(rule_name)
+        try:
+            config = _load_config(rule_name)
+        except ConfigError as exc:
+            # One broken config shouldn't stop the other sheets being checked.
+            broken[f"<config {rule_name}>"] = {"rule_name": rule_name, "report": _config_error_report(rule_name, exc)}
+            continue
         if "excel" not in config.forms:
             continue
         try:
@@ -208,7 +239,7 @@ def run_excel_workbook_validation(
         except ValueError:
             logger.warning("Skipping rule '%s': no matching workbook sheet", rule_name)
 
-    workbook_report: Dict[str, Dict[str, Any]] = {}
+    workbook_report: Dict[str, Dict[str, Any]] = dict(broken)
     for sheet, df in sheets.items():
         if sheet in configured:
             rule_name, config = configured[sheet]
@@ -229,13 +260,28 @@ def run_excel_workbook_validation(
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("path", help="Vector layer file or stats-generator workbook")
+    parser.add_argument("path", nargs="?", help="Vector layer file or stats-generator workbook")
     parser.add_argument("--rule", help="Config stem, layer name or sheet name")
     parser.add_argument("--vector", action="store_true", help="Validate a vector layer (default: Excel)")
     parser.add_argument("--sheet", help="Explicit sheet name")
     parser.add_argument("--workbook", action="store_true", help="Validate every sheet in the workbook")
     parser.add_argument("--json", action="store_true", help="Print the full report as JSON")
+    parser.add_argument("--check-configs", nargs="*", metavar="CONFIG",
+                        help="Only check that configs follow the grammar (all of them, or the given "
+                        "files); reads no data. Exit 2 if any is broken.")
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.check_configs is not None:
+        results = check_configs([Path(c) for c in args.check_configs] or None)
+        for name, problems in results.items():
+            print(f"{'ok  ' if not problems else 'FAIL'} {name}")
+            for problem in problems:
+                print(f"       {problem}")
+        bad = sum(1 for problems in results.values() if problems)
+        print(f"{len(results)} configs, {bad} broken")
+        return 2 if bad else 0
+    if not args.path:
+        parser.error("a layer or workbook path is required (or use --check-configs)")
 
     try:
         if args.workbook:
