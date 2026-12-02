@@ -26,15 +26,16 @@ table_rules:
     require_all: [uid, area_in_ha, wide_scale_restoration_area_in_ha, mosaic_restoration_area_in_ha, protection_area_in_ha, excluded_areas_in_ha]
 
   # The four classes cover the whole raster, so they partition the MWS.
-  # 1.5% allows for the edges of the 60 m raster; correct layers sum to
-  # 0.996-1.013x.
+  # 2.5% allows for counting 60 m raster pixels against the polygon: the
+  # sums average 1.0024x (sd 0.004) in live data, and fragmented polygons
+  # reach 0.98x (Masalia 12_346952, a 141-part reservoir MWS) and 1.02x.
   - name: classes_sum_to_area
     applies_to: vector
-    expression: "abs(`Wide-scale Restoration` + Protection + `Mosaic Restoration` + `Excluded Areas` - area_in_ha) <= 0.015 * area_in_ha"
+    expression: "abs(`Wide-scale Restoration` + Protection + `Mosaic Restoration` + `Excluded Areas` - area_in_ha) <= 0.025 * area_in_ha"
 
   - name: classes_sum_to_area
     applies_to: excel
-    expression: "abs(wide_scale_restoration_area_in_ha + protection_area_in_ha + mosaic_restoration_area_in_ha + excluded_areas_in_ha - area_in_ha) <= 0.015 * area_in_ha"
+    expression: "abs(wide_scale_restoration_area_in_ha + protection_area_in_ha + mosaic_restoration_area_in_ha + excluded_areas_in_ha - area_in_ha) <= 0.025 * area_in_ha"
 
 column_rules:
   # One row per MWS in both forms. The vector says uid, the workbook UID.

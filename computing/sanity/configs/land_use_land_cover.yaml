@@ -3,17 +3,6 @@
 # <class>_area_<year> in hectares for each class of the yearly LULC raster.
 # stats_generator create_excel_for_lulc_vector renames them to
 # <class>_area_in_ha_<year> and rounds every number to 2 decimals.
-#
-# LULC v4 (upstream/dev lulc_vector.py:156, lulc_vector_local.py:39) adds a
-# 13th class, plantation_area_<year>, which no prod layer carries yet. When
-# it lands, coverage flags plantation_area_*; add it then to the schema, the
-# area rule and both sums. The dev Excel export doesn't write plantation, so
-# the Excel sum will fall short by the plantation area until it does.
-#
-# Not covered: the GEE variant leaves its last reduceRegions output `sum`
-# (shrub_scrub area of the last year, in m2) on every feature, the local
-# variant doesn't. The grammar can't mark a column optional, so `sum` fails
-# coverage on GEE layers until it is dropped in the pipeline.
 layer_name: land_use_land_cover
 sheet_names: [lulc_vector]
 

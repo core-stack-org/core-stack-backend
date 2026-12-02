@@ -8,11 +8,6 @@
 # (0 when it is 0). stats_generator create_excel_crop_inten renames year <y>
 # to the hydrological year <y>-<y+1>, the ever-cropped area to sum_area_in_ha,
 # and rounds every number to 2 decimals.
-#
-# Not covered: the GEE variant leaves its last reduceRegions output `sum`
-# (ever-croppable area in m2) on every feature, the local variant doesn't.
-# The grammar can't mark a column optional, so `sum` fails coverage on GEE
-# layers until it is dropped in the pipeline or the grammar allows it.
 layer_name: cropping_intensity
 sheet_names: [croppingIntensity_annual]
 

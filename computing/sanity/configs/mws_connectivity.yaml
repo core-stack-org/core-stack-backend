@@ -63,8 +63,10 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Flow direction code 0..8 (0 = no direction, 1..8 = NE clockwise to N;
-  # see create_excel_for_mws_connectivity).
+  # Flow direction code 0..8, a D8 code (0 = no direction). Measured on live
+  # data, 1..8 run counterclockwise from NE: 1 NE, 2 N, 3 NW, 4 W, 5 SW, 6 S,
+  # 7 SE, 8 E. The docstring in stats_generator create_excel_for_mws_connectivity
+  # (NE clockwise to N) is the mirror image and doesn't match the data.
   - name: direction
     applies_to: vector_and_excel
     data_type: integer

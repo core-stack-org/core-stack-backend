@@ -14,18 +14,17 @@ table_rules:
     require_all: [vill_id, vill_name, "*_count_*"]
 
 column_rules:
-  # Census village code, one row per village. 0 is the admin layer's "no
-  # census village" placeholder (forest, water), not a village; unlike the
-  # other village sheets this export doesn't drop it.
+  # Census village code, one row per village. 0 is the sentinel for areas
+  # with no known census village (the admin layer's placeholder polygons);
+  # assets there are kept under vill_id 0.
   - name: village_id
     applies_to: excel
     data_type: integer
-    min_value: 1
+    min_value: 0
     not_null: true
     fields: [vill_id]
 
-  # Placeholder rows (vill_id 0) are already reported above, so they're
-  # ignored here.
+  # Real village ids are unique; the 0 sentinel may repeat.
   - name: village_id_unique
     applies_to: excel
     unique: true

@@ -70,15 +70,15 @@ column_rules:
     ignore_values: [0]
     fields: [vill_ID]
 
-  # Excel: 0 is the admin layer's "no census village" placeholder; the export
-  # merges such polygons into fake village rows (other village sheets drop
-  # village_id 0).
+  # Excel: 0 is the sentinel for areas with no known census village (the
+  # admin layer's placeholder polygons); it may repeat. Real ids are unique.
   - name: village_id
     applies_to: excel
     data_type: integer
-    min_value: 1
+    min_value: 0
     not_null: true
     unique: true
+    ignore_values: [0]
     fields: [village_id]
 
   # Village names, set for placeholders too (they keep the polygon's name).

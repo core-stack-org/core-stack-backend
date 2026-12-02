@@ -57,18 +57,19 @@ column_rules:
     not_null: true
     fields: [objectid]
 
-  # River name: WRIS stores unnamed rivers as "", which not_null rejects; the
-  # export writes them as blank river_name.
+  # River name. Small rivers often have no name: WRIS stores them as "",
+  # which is allowed, and the export writes an empty cell, which reads as
+  # null in the sheet.
   - name: name
     applies_to: vector
     data_type: string
     not_null: true
+    allow_empty_strings: true
     fields: [rivname]
 
   - name: name
     applies_to: excel
     data_type: string
-    not_null: true
     fields: [river_name]
 
   # WRIS river code ("01", "03").

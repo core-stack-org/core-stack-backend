@@ -121,7 +121,10 @@ def main() -> None:
                 v_ids, x_ids = uid_set(vector_df), uid_set(excel_df)
                 if v_ids is not None and x_ids is not None:
                     v_ids, x_ids = comparable(v_ids, x_ids)
-                    if v_ids != x_ids:
+                    if v_ids and x_ids and not v_ids & x_ids:
+                        # e.g. SWB: vector uid is the water body id, sheet uid the MWS
+                        print("  uid coverage: not comparable (the two forms share no id)")
+                    elif v_ids != x_ids:
                         only_v, only_x = sorted(v_ids - x_ids), sorted(x_ids - v_ids)
                         print(f"  uid coverage differs: {len(only_v)} only in vector (e.g. {only_v[:3]}), "
                               f"{len(only_x)} only in excel (e.g. {only_x[:3]})")

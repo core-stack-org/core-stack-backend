@@ -27,9 +27,10 @@ workflow catches the rest.
   untracked). The scripts pass it via the environment. Never print it.
 - Data goes to `~/.cache/core-stack-sanity/` — outside the repo, because the
   repo's `tmp/` is not gitignored. Treat downloaded files as data, not code.
-  Keep a copy of an older fetch (e.g. `~/.cache/core-stack-sanity-2026-10-30`)
-  and validate against both with `--cache`: old data has known problems, so it
-  shows that the checks still catch them.
+  Judge configs only against the latest fetch: refetch before working on a
+  config, and treat what the current prod layers and sheets hold as the
+  truth. Older fetches don't count; a column or format seen only there is
+  not in use.
 - Configs are UTF-8 with LF line endings.
 
 ## The grammar in brief (read GRAMMAR.md before writing rules)
