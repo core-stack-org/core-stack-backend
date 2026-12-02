@@ -39,7 +39,7 @@ ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 EXPECTED_MWS_FORTNIGHT_UNITS = {
     "time": "iso8601",
-    "time_step": "15_days",
+    "time_step": "14_days",
     "et": "mm",
     "runoff": "mm",
     "precipitation": "mm",

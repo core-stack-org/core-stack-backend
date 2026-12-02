@@ -462,7 +462,8 @@ LOCAL_COMPUTE_API_URL = env("LOCAL_COMPUTE_API_URL")
 # Signed download serving for locally generated (unsynced) layers
 LOCAL_LAYER_DOWNLOAD_BASE_URL = env("LOCAL_LAYER_DOWNLOAD_BASE_URL", default="").rstrip("/")
 LOCAL_LAYER_SIGNING_SECRET = env("LOCAL_LAYER_SIGNING_SECRET", default="")
-LOCAL_LAYER_URL_TTL_SECONDS = env.int("LOCAL_LAYER_URL_TTL_SECONDS", default=21600)
+LOCAL_LAYER_URL_TTL_SECONDS = env.int("LOCAL_LAYER_URL_TTL_SECONDS", default=0)
+LOCAL_LAYER_TLS_VERIFY = env("LOCAL_LAYER_TLS_VERIFY", default="true")
 LOCAL_LAYER_SENDFILE_HEADER = env("LOCAL_LAYER_SENDFILE_HEADER", default="").strip()
 LOCAL_LAYER_ACCEL_PREFIX = env("LOCAL_LAYER_ACCEL_PREFIX", default="/internal_layers").rstrip("/")
 

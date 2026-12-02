@@ -356,6 +356,16 @@ class EnvelopeAndTransformerTests(SimpleTestCase):
         self.assertEqual(len(payload["layers"]), 1)
         self.assertEqual(payload["layer_field_units"], dict(GENERATED_LAYER_FIELD_UNITS))
 
+    def test_flat_generated_layers_payload_hides_server_paths(self):
+        payload = flat_generated_layers_payload(
+            [
+                {"layer_name": "a", "gee_asset_path": "/home/corestk/developer/repos/x.gpkg"},
+                {"layer_name": "b", "gee_asset_path": "projects/ee-corestackdev/assets/b"},
+            ]
+        )
+        paths = [layer["gee_asset_path"] for layer in payload["layers"]]
+        self.assertEqual(paths, [None, "projects/ee-corestackdev/assets/b"])
+
     def test_flat_report_geometry_village_and_locations(self):
         report = flat_mws_report_url_payload(
             {"Mws_report_url": "https://example.test/report.pdf"}
