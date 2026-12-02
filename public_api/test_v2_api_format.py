@@ -709,6 +709,41 @@ class TehsilDataV2Tests(V2ApiTestCase):
                             EXCEL_SHEET_BY_KEY[kw.value.slice.value]
                         )
 
+        # Shared writers take the key as a parameter
+        # (sheet_name=EXCEL_SHEET_BY_KEY[layer_key]); read the keys from their call sites.
+        key_param_index = {}
+        for func in ast.walk(tree):
+            if not isinstance(func, ast.FunctionDef):
+                continue
+            params = [arg.arg for arg in func.args.args]
+            for node in ast.walk(func):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "to_excel"
+                ):
+                    for kw in node.keywords:
+                        if (
+                            kw.arg == "sheet_name"
+                            and isinstance(kw.value, ast.Subscript)
+                            and isinstance(kw.value.value, ast.Name)
+                            and kw.value.value.id == "EXCEL_SHEET_BY_KEY"
+                            and isinstance(kw.value.slice, ast.Name)
+                            and kw.value.slice.id in params
+                        ):
+                            key_param_index[func.name] = params.index(
+                                kw.value.slice.id
+                            )
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in key_param_index
+            ):
+                key = node.args[key_param_index[node.func.id]]
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    discovered_sheets.add(EXCEL_SHEET_BY_KEY[key.value])
+
         self.assertEqual(discovered_sheets, set(PIPELINE_EXCEL_SHEETS))
 
         # 2. Every pipeline sheet must pass parse_tehsil_data_filter and match filter_tehsil_payload.
