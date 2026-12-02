@@ -294,6 +294,32 @@ def evaluate_pattern(pattern, row):
     intensity = int(evaluate_node(pattern["Intensity"], signal_results))
     return trigger, intensity
 
+
+def _format_signal_num(signal_id):
+    """Convert 'sig_01' -> '1' so reports show regular numerals instead of sig_XX."""
+    if not signal_id:
+        return ""
+    match = re.fullmatch(r"sig_0*(\d+)", str(signal_id).strip())
+    return match.group(1) if match else str(signal_id)
+
+
+def _format_pattern_description(comment):
+    """Extract pattern description before 'Further validation' and remove (sig_XX) references."""
+    desc = (comment or "").split("Further validation")[0].strip()
+    desc = re.sub(r"\s*\(\s*sig_\d+\s*\)", "", desc, flags=re.IGNORECASE)
+    return re.sub(r"\s+([,.;:])", r"\1", desc).strip()
+
+
+def _get_active_signals(pattern, row):
+    """Return formatted list of active signal descriptions for one MWS row."""
+    active = []
+    for signal in pattern.get("Signals", []):
+        if evaluate_signal(signal, row):
+            desc = signal.get("description") or signal.get("template")
+            if desc:
+                active.append(f"{_format_signal_num(signal.get('id'))}. {desc}")
+    return active
+
 # ? MARK: MAIN SECTION
 def get_tehsil_data(state, district, block):
     try:
@@ -382,7 +408,17 @@ def get_tehsil_data(state, district, block):
             )
 
             try:
-                response = requests.get(OVERPASS_URL, params={"data": overpass_query})
+                headers = {
+                    "Accept": "application/json",
+                    "User-Agent": "CoreStack-GIS/1.0",
+                }
+                response = requests.post(
+                    OVERPASS_URL,
+                    data={"data": overpass_query},
+                    headers=headers,
+                    timeout=60,
+                )
+                response.raise_for_status()
                 response = response.json()
 
                 block_detail = Overpass_Block_Details.objects.create(
@@ -391,7 +427,7 @@ def get_tehsil_data(state, district, block):
                 logger.info(f"Response saved to DB for location: {district}_{block}")
 
             except Exception as e:
-                logger.info("Not able to fetch the Overpass API Info", e)
+                logger.info("Not able to fetch the Overpass API Info: %s", e)
 
         # dictionary for storage
         names = {
@@ -847,8 +883,8 @@ def get_tehsil_data(state, district, block):
         return parameter_block
 
     except Exception as e:
-        logger.info("The geojson is empty !", e)
-        return "", ""
+        logger.info("The geojson is empty ! %s", e)
+        return f"The Tehsil {block.capitalize()} lies in district {district.capitalize()} in {state.capitalize()}."
 
 
 def get_pattern_intensity(state, district, block, kyl_mws_data=None):
@@ -1716,6 +1752,7 @@ def get_agri_water_stress_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         total_matched_area = 0.0
         total_all_area = 0.0
 
@@ -1727,21 +1764,23 @@ def get_agri_water_stress_data(state, district, block, kyl_mws_data=None):
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
             mws_pattern[uid] = trigger
             mws_intensity[uid] = round(intensity / max_intensity, 2) if trigger else 0.0
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
             if trigger:
                 total_matched_area += area
 
         groundwater_conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
-        groundwater_description = (
-            pattern.get("Comment", "").split("Further validation")[0].strip()
+        groundwater_description = _format_pattern_description(
+            pattern.get("Comment", "")
         )
 
         return {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": total_matched_area,
             "total_all_area": total_all_area,
             "year_range": year_range,
@@ -1994,6 +2033,7 @@ def get_agri_water_drought_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
         matched_signal_ids = set()
         total_matched_area = 0.0
@@ -2007,6 +2047,7 @@ def get_agri_water_drought_data(state, district, block, kyl_mws_data=None):
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
             mws_pattern[uid] = trigger
             mws_intensity[uid] = round(intensity / max_intensity, 2) if trigger else 0.0
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 matched_uids.add(uid)
@@ -2049,17 +2090,18 @@ def get_agri_water_drought_data(state, district, block, kyl_mws_data=None):
                 if denominator > 0 else 0.0
             )
         drought_conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("id") in matched_signal_ids and signal.get("description")
         ]
-        drought_description = (
-            pattern.get("Comment", "").split("Further validation")[0].strip()
+        drought_description = _format_pattern_description(
+            pattern.get("Comment", "")
         )
 
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": total_matched_area,
             "total_all_area": total_all_area,
             "year_range": (
@@ -2347,6 +2389,7 @@ def get_agri_water_irrigation_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
         matched_signal_ids = set()
         total_matched_area = 0.0
@@ -2369,6 +2412,7 @@ def get_agri_water_irrigation_data(state, district, block, kyl_mws_data=None):
             mws_intensity[uid] = (
                 round(intensity / max_intensity, 2) if trigger else 0.0
             )
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 matched_uids.add(uid)
@@ -2445,21 +2489,20 @@ def get_agri_water_irrigation_data(state, district, block, kyl_mws_data=None):
                 seasonal_timeline["zaid"][year] = 0.0
 
         irrigation_conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("id") in matched_signal_ids
             and signal.get("description")
         ]
 
-        irrigation_description = (
+        irrigation_description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
 
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": total_matched_area,
             "total_all_area": total_all_area,
             "year_range": (
@@ -2521,6 +2564,7 @@ def get_tehsil_soil_health_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
 
         total_matched_area = 0.0
@@ -2539,6 +2583,7 @@ def get_tehsil_soil_health_data(state, district, block, kyl_mws_data=None):
                 area = 0.0
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 mws_pattern[uid] = True
@@ -2549,20 +2594,19 @@ def get_tehsil_soil_health_data(state, district, block, kyl_mws_data=None):
                 total_matched_area += area
 
         soil_health_conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
-        soil_health_description = (
+        soil_health_description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
 
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": round(total_matched_area, 2),
             "total_all_area": round(total_all_area, 2),
             "year_range": "",
@@ -2800,6 +2844,7 @@ def get_agri_low_yield_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
 
         # Evaluate JSON trigger and intensity for every MWS
@@ -2808,6 +2853,7 @@ def get_agri_low_yield_data(state, district, block, kyl_mws_data=None):
             mws_intensity[uid] = 0.0
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             mws_intensity[uid] = round(
                 intensity / max_intensity, 2
@@ -2885,15 +2931,13 @@ def get_agri_low_yield_data(state, district, block, kyl_mws_data=None):
         }
 
         yield_conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
-        yield_description = (
+        yield_description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
         print("LOW YIELD DEBUG:", {
             "total_mws": len(kyl_rows),
@@ -2906,6 +2950,7 @@ def get_agri_low_yield_data(state, district, block, kyl_mws_data=None):
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": round(
                 total_to_barren + total_to_scrub, 2
             ),
@@ -2968,6 +3013,7 @@ def get_tehsil_siltation_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
 
         for uid, kyl_row in kyl_rows.items():
@@ -2975,25 +3021,25 @@ def get_tehsil_siltation_data(state, district, block, kyl_mws_data=None):
 
             mws_pattern[uid] = trigger
             mws_intensity[uid] = round(intensity / max_intensity, 2)
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 matched_uids.add(uid)
 
         conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
-        description = (
+        description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
 
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_mws": len(kyl_rows),
             "matched_mws": len(matched_uids),
             "conditions": conditions,
@@ -3054,6 +3100,7 @@ def get_tehsil_water_scarcity_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
 
         for uid, kyl_row in kyl_rows.items():
@@ -3061,25 +3108,25 @@ def get_tehsil_water_scarcity_data(state, district, block, kyl_mws_data=None):
 
             mws_pattern[uid] = trigger
             mws_intensity[uid] = round(intensity / max_intensity, 2)
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 matched_uids.add(uid)
 
         conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
-        description = (
+        description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
 
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_mws": len(kyl_rows),
             "matched_mws": len(matched_uids),
             "conditions": conditions,
@@ -3151,6 +3198,7 @@ def get_tehsil_fodder_risk_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = []
 
         for uid, kyl_row in kyl_rows.items():
@@ -3158,6 +3206,7 @@ def get_tehsil_fodder_risk_data(state, district, block, kyl_mws_data=None):
             mws_intensity[uid] = 0.0
 
             trigger, intensity = evaluate_pattern(pattern, kyl_row)
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 mws_pattern[uid] = True
@@ -3167,18 +3216,17 @@ def get_tehsil_fodder_risk_data(state, district, block, kyl_mws_data=None):
                 matched_uids.append(uid)
 
         conditions = [
-            signal.get("description", "")
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description', '')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
-        description = pattern.get("Comment", "")
-        if "Further validation" in description:
-            description = description.split("Further validation")[0].strip()
+        description = _format_pattern_description(pattern.get("Comment", ""))
 
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_mws": len(kyl_rows),
             "matched_mws": len(matched_uids),
             "conditions": conditions,
@@ -3401,6 +3449,7 @@ def get_forest_degrad_data(
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
 
         total_matched_area = 0.0
         total_to_barren = 0.0
@@ -3481,6 +3530,7 @@ def get_forest_degrad_data(
             mws_intensity[uid] = (
                 float(intensity) if is_matched else 0.0
             )
+            mws_signals[uid] = _get_active_signals(forest_pattern, row)
 
             # Read Forest Degradation values from JSON
             degradation_area = safe_float(
@@ -3511,17 +3561,15 @@ def get_forest_degrad_data(
 
         # Conditions from Forest Degradation pattern JSON
         conditions = [
-            f"{signal.get('id')}: "
+            f"{_format_signal_num(signal.get('id'))}. "
             f"{signal.get('description') or signal.get('template')}"
             for signal in forest_pattern.get("Signals", [])
             if signal.get("description") or signal.get("template")
         ]
 
         # Description from Forest Degradation pattern JSON
-        description = (
+        description = _format_pattern_description(
             forest_pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
         # Prepare Sankey data
         forest_sankey = {
@@ -3565,6 +3613,7 @@ def get_forest_degrad_data(
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": round(total_matched_area, 2),
             "total_all_area": round(total_all_area, 2),
             "year_range": year_range,
@@ -3934,6 +3983,7 @@ def get_socio_economic_caste_data(
         # --------------------------------------------------
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
 
         for mws_id, mws_row in mws_data.items():
             row = dict(mws_row)
@@ -3995,17 +4045,18 @@ def get_socio_economic_caste_data(
 
             mws_pattern[mws_id] = trigger
             mws_intensity[mws_id] = intensity
+            mws_signals[mws_id] = _get_active_signals(caste_pattern, row)
 
         # --------------------------------------------------
         # 5. Pattern description and conditions
         # --------------------------------------------------
         conditions = [
-            signal.get("description") or signal.get("template")
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description') or signal.get('template')}"
             for signal in caste_pattern.get("Signals", [])
+            if signal.get("description") or signal.get("template")
         ]
 
-        comment = caste_pattern.get("Comment", "")
-        description = comment.split("Further validation")[0].strip()
+        description = _format_pattern_description(caste_pattern.get("Comment", ""))
 
         # --------------------------------------------------
         # 6. Final response
@@ -4017,6 +4068,7 @@ def get_socio_economic_caste_data(
             "total_villages": len(matched_villages),
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "conditions": conditions,
             "description": description,
         }
@@ -4074,6 +4126,7 @@ def get_water_security_safety_domestic_use_data(
 
     mws_pattern = {}
     mws_intensity = {}
+    mws_signals = {}
 
     for mws_id, row in mws_data.items():
         row = row.copy()
@@ -4089,21 +4142,20 @@ def get_water_security_safety_domestic_use_data(
 
         mws_pattern[mws_id] = triggered
         mws_intensity[mws_id] = intensity
+        mws_signals[mws_id] = _get_active_signals(pattern, row)
 
     conditions = [
-        signal.get("description") or signal.get("template")
+        f"{_format_signal_num(signal.get('id'))}. {signal.get('description') or signal.get('template')}"
         for signal in pattern.get("Signals", [])
+        if signal.get("description") or signal.get("template")
     ]
 
-    description = (
-        pattern.get("Comment", "")
-        .split("Further validation")[0]
-        .strip()
-    )
+    description = _format_pattern_description(pattern.get("Comment", ""))
 
     return {
         "mws_pattern": mws_pattern,
         "mws_intensity": mws_intensity,
+        "mws_signals": mws_signals,
         "total_mws": len(mws_data),
         "matched_mws": sum(mws_pattern.values()),
         "conditions": conditions,
@@ -4613,6 +4665,7 @@ def get_fishery_water_potential_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = []
 
         # Evaluate Fishery pattern for every MWS
@@ -4623,22 +4676,21 @@ def get_fishery_water_potential_data(state, district, block, kyl_mws_data=None):
             mws_intensity[uid] = (
                 round(intensity / max_intensity, 2) if trigger else 0.0
             )
+            mws_signals[uid] = _get_active_signals(pattern, kyl_row)
 
             if trigger:
                 matched_uids.append(uid)
 
         # Conditions from pattern JSON
         conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
         # Description from pattern JSON
-        description = (
+        description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
 
         # Calculate seasonal water availability
@@ -4737,6 +4789,7 @@ def get_fishery_water_potential_data(state, district, block, kyl_mws_data=None):
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": (
                 round((matched_mws / total_mws) * 100, 2)
                 if total_mws else 0
@@ -5048,6 +5101,7 @@ def get_agroforestry_transition_data(state, district, block, kyl_mws_data=None):
 
         mws_pattern = {}
         mws_intensity = {}
+        mws_signals = {}
         matched_uids = set()
 
         total_matched_area = 0.0
@@ -5131,6 +5185,12 @@ def get_agroforestry_transition_data(state, district, block, kyl_mws_data=None):
 
             mws_pattern[uid] = trigger
             mws_intensity[uid] = intensity
+            mws_signals[uid] = [
+                f"{_format_signal_num(signal.get('id'))}. {signal.get('description') or signal.get('template')}"
+                for signal in pattern.get("Signals", [])
+                if signal_results.get(signal.get("id"))
+                and (signal.get("description") or signal.get("template"))
+            ]
 
             if not trigger:
                 continue
@@ -5159,16 +5219,14 @@ def get_agroforestry_transition_data(state, district, block, kyl_mws_data=None):
 
         # Conditions from pattern JSON
         conditions = [
-            f"{signal.get('id')}: {signal.get('description')}"
+            f"{_format_signal_num(signal.get('id'))}. {signal.get('description')}"
             for signal in pattern.get("Signals", [])
             if signal.get("description")
         ]
 
         # Description from pattern JSON
-        description = (
+        description = _format_pattern_description(
             pattern.get("Comment", "")
-            .split("Further validation")[0]
-            .strip()
         )
 
         # Sankey 1: Single Cropping Transitions
@@ -5279,6 +5337,7 @@ def get_agroforestry_transition_data(state, district, block, kyl_mws_data=None):
         result = {
             "mws_pattern": mws_pattern,
             "mws_intensity": mws_intensity,
+            "mws_signals": mws_signals,
             "total_area": round(total_matched_area, 2),
             "total_all_area": round(total_all_area, 2),
             "total_mws": len(mws_rows),

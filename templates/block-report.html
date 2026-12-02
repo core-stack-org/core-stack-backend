@@ -265,6 +265,31 @@
             font-weight: 700;
         }
 
+        .pattern-desc-text {
+            display: none;
+            margin: 6px 0 0 0;
+            font-size: 0.9rem;
+            color: #856404;
+            line-height: 1.55;
+        }
+
+        .toggle-desc-btn {
+            margin-top: 12px;
+            padding: 5px 12px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: #856404;
+            background-color: #ffe69c;
+            border: 1px solid #e0a800;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+        }
+
+        .toggle-desc-btn:hover {
+            background-color: #ffd966;
+        }
+
         /* Pattern Recommendations Box */
         .pattern-recommendations {
             flex: 1;
@@ -540,7 +565,7 @@
 
             /* Target all OpenLayers elements inside maps */
             .map,
-            .map>div,
+            .map>div:not(.map-legend-overlay),
             .map .ol-viewport,
             .map .ol-overlaycontainer,
             .map .ol-overlaycontainer-stopevent {
@@ -602,11 +627,18 @@
 
             /* Target specific map IDs */
             #mainMap,
-            #mainMap>div,
+            #mainMap>div:not(.map-legend-overlay),
             #mainMap .ol-viewport {
                 width: 100% !important;
                 height: 500px !important;
                 min-height: 500px !important;
+            }
+
+            .map-legend-overlay {
+                width: auto !important;
+                height: auto !important;
+                min-height: 0 !important;
+                max-height: none !important;
             }
 
             #mainMap canvas,
@@ -879,11 +911,12 @@
                 </p>
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="groundwater-conditions">
                             <li>Stage of groundwater extraction is <strong>unsafe</strong></li>
                             <li>Water balance trend is <strong>negative</strong></li>
                         </ul>
+                        <p id="groundwater-description" class="pattern-desc-text"></p>
                     </div>
                     <div class="pattern-recommendations">
                         <h4>Suggestions:</h4>
@@ -894,7 +927,6 @@
                         </ul>
                     </div>
                 </div>
-                <p id="groundwater-description"></p>
                 <p>
                     Data analysed over the years <span id="GWStressyearRange"></span>. Stressed micro-watersheds are
                     colored from green to red based on how many conditions are met, with red showing the most.
@@ -933,8 +965,9 @@
                 </p>
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="drought-conditions"></ul>
+                        <p id="drought-description" class="pattern-desc-text"></p>
                     </div>
 
                     <div class="pattern-recommendations">
@@ -946,7 +979,6 @@
                         </ul>
                     </div>
                 </div>
-                <p id="drought-description"></p>
                 <p>Areas where there have been at least two drought years or at least two intensive dry-spell years
                     during the <span class="HDIncidenceyearRange"></span>, are color coded as <span
                         class="stress-yellow">yellow</span>. Areas which
@@ -984,9 +1016,10 @@
                 </p>
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="irrigation-conditions">
                         </ul>
+                        <p id="irrigation-description" class="pattern-desc-text"></p>
                     </div>
                     <div class="pattern-recommendations">
                         <h4>Suggestions:</h4>
@@ -998,7 +1031,6 @@
                         </ul>
                     </div>
                 </div>
-                <p id="irrigation-description"></p>
                 <p>Areas where the surface water availability during Rabi season is less than 30% or where surface water
                     availability trend is negative over the years <span id="HIrriRiskyearRange"></span>, are color coded
                     as <span class="stress-yellow">yellow</span>. Areas which experienced both of these conditions are
@@ -1026,7 +1058,6 @@
                     micro-watersheds where farmland areas that
                     have undergone degradation and reduction in the number of crop cycles both exceeding 30 hectares are
                     marked in <span class="stress-red">red</span>.</p>
-                <p id="yield-description"></p>
                 <p class="pattern-summary">
                     <span id="yield-area" class="number-class"></span> hectares in the tehsil appears to have had a
                     reduction in cropping area.
@@ -1037,8 +1068,9 @@
                 </p>
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="yield-conditions"></ul>
+                        <p id="yield-description" class="pattern-desc-text"></p>
                     </div>
                     <div class="pattern-recommendations">
                         <h4>Suggestions:</h4>
@@ -1084,9 +1116,10 @@
 
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="soil-health-conditions">
                         </ul>
+                        <p id="soil-health-description" class="pattern-desc-text"></p>
                     </div>
 
                     <div class="pattern-recommendations">
@@ -1099,8 +1132,6 @@
                         </ul>
                     </div>
                 </div>
-
-                <p id="soil-health-description"></p>
 
                 <p>
                     Micro-watersheds where at least two out of four soil health
@@ -1136,8 +1167,9 @@
 
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="siltation-conditions"></ul>
+                        <p id="siltation-description" class="pattern-desc-text"></p>
                     </div>
 
                     <div class="pattern-recommendations">
@@ -1149,8 +1181,6 @@
                         </ul>
                     </div>
                 </div>
-
-                <p id="siltation-description"></p>
 
                 <div id="siltationMap" class="map map-only"></div>
             </div>
@@ -1171,8 +1201,9 @@
 
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul id="water-scarcity-conditions"></ul>
+                        <p id="water-scarcity-description" class="pattern-desc-text"></p>
                     </div>
 
                     <div class="pattern-recommendations">
@@ -1185,8 +1216,6 @@
                         </ul>
                     </div>
                 </div>
-
-                <p id="water-scarcity-description"></p>
 
                 <div id="waterScarcityMap" class="map map-only"></div>
             </div>
@@ -1204,8 +1233,9 @@
 
     <div class="pattern-info-container">
         <div class="pattern-conditions">
-            <h4>Stress Pattern identified where:</h4>
+            <h4>Stress pattern identified on the basis of:</h4>
             <ul id="fodder-risk-conditions"></ul>
+            <p id="fodder-risk-description" class="pattern-desc-text"></p>
         </div>
 
         <div class="pattern-recommendations">
@@ -1219,8 +1249,6 @@
             </ul>
         </div>
     </div>
-
-    <p id="fodder-risk-description"></p>
 
     <div id="fodderRiskMap" class="map map-only"></div>
 </div>
@@ -1239,8 +1267,9 @@
             </p>
             <div class="pattern-info-container">
              <div class="pattern-conditions">
-    <h4>Stress Pattern identified where:</h4>
+    <h4>Stress pattern identified on the basis of:</h4>
     <ul id="forest-conditions"></ul>
+    <p id="forest-description" class="pattern-desc-text"></p>
 </div>
                 <div class="pattern-recommendations">
                     <h4>Suggestions:</h4>
@@ -1250,7 +1279,6 @@
                     </ul>
                 </div>
             </div>
-            <p id="forest-description"></p>
             <div class="map-chart-container">
                 <div id="forestDegradMap" class="map"></div>
                 <div class="chart-container">
@@ -1276,7 +1304,7 @@
             </p>
             <div class="pattern-info-container">
                 <div class="pattern-conditions">
-                    <h4>Stress Pattern identified where:</h4>
+                    <h4>Stress pattern identified on the basis of:</h4>
                     <ul>
                         <li>Mining or industrial activities are <strong>present</strong></li>
                     </ul>
@@ -1314,12 +1342,11 @@
 
     <div class="pattern-info-container">
         <div class="pattern-conditions">
-            <h4>Stress Pattern identified where:</h4>
+            <h4>Stress pattern identified on the basis of:</h4>
             <ul id="health-conditions"></ul>
+            <p id="health-description" class="pattern-desc-text"></p>
         </div>
     </div>
-
-    <p id="health-description"></p>
 
     <div id="waterSecurityMap" class="map"></div>
 </div>
@@ -1340,9 +1367,10 @@
 
     <div class="pattern-info-container">
         <div class="pattern-conditions">
-            <h4>Stress Pattern identified where:</h4>
+            <h4>Stress pattern identified on the basis of:</h4>
             <ul id="caste-conditions">
             </ul>
+            <p id="caste-description" class="pattern-desc-text"></p>
         </div>
 
          <div class="pattern-recommendations">
@@ -1353,9 +1381,6 @@
                         </ul>
                     </div>
     </div>
-<div class="pattern-description">
-    <p id="caste-description"></p>
-</div>
     <div class="map-chart-container">
         <div id="casteMap" class="map"></div>
 
@@ -1380,7 +1405,7 @@
                     during <span id="NREGAyearRange"></span>.</p>
                 <div class="pattern-info-container">
                     <div class="pattern-conditions">
-                        <h4>Stress Pattern identified where:</h4>
+                        <h4>Stress pattern identified on the basis of:</h4>
                         <ul>
                             <li>Number of NREGA works is <strong>&lt; 100</strong></li>
                         </ul>
@@ -1436,6 +1461,7 @@
         <div class="pattern-conditions">
             <h4>Conditions for Good Water Potential:</h4>
             <ul id="fishery-conditions"></ul>
+            <p id="fishery-description" class="pattern-desc-text"></p>
         </div>
 
         <div class="pattern-recommendations">
@@ -1449,9 +1475,6 @@
         </div>
 
     </div>
-
-    <!-- Dynamic pattern description -->
-    <p id="fishery-description"></p>
 
     <!-- Existing map and chart - kept unchanged -->
     <div class="map-chart-container">
@@ -1483,8 +1506,9 @@
 
     <div class="pattern-info-container">
         <div class="pattern-conditions">
-            <h4>Conditions identified where:</h4>
+            <h4>Conditions identified on the basis of:</h4>
             <ul id="agroforestry-conditions"></ul>
+            <p id="agroforestry-description" class="pattern-desc-text"></p>
         </div>
 
         <div class="pattern-recommendations">
@@ -1497,8 +1521,6 @@
             </ul>
         </div>
     </div>
-
-    <p id="agroforestry-description"></p>
 
     <div id="agroforestryMap" class="map map-only"></div>
 </div>
@@ -1818,6 +1840,30 @@ document.getElementById("health-matched-mws").textContent =
 
 document.getElementById("health-total-mws").textContent =
     healthData.total_mws ?? 0;
+
+        // Wire up Show Pattern Description / Show Signals toggle inside each yellow box
+        document.querySelectorAll(".pattern-conditions").forEach(box => {
+            const list = box.querySelector("ul");
+            const desc = box.querySelector(".pattern-desc-text");
+            if (!list || !desc || !desc.textContent.trim()) return;
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "toggle-desc-btn";
+            btn.textContent = "Show Pattern Description";
+
+            let showingDescription = false;
+            btn.addEventListener("click", () => {
+                showingDescription = !showingDescription;
+                list.style.display = showingDescription ? "none" : "";
+                desc.style.display = showingDescription ? "block" : "none";
+                btn.textContent = showingDescription
+                    ? "Show Signals"
+                    : "Show Pattern Description";
+            });
+
+            box.appendChild(btn);
+        });
 
         const intensityValues = Object.values(mwsPatternIntensity);
         const minIntensity = Math.min(...intensityValues);
@@ -3574,9 +3620,9 @@ if (!hasHealthData) {
     hideSection('water-security-section');
 }
 
-// if (!hasMiningData && !hasHealthData) {
-//     hideSection('health-section');
-// }
+if (!hasMiningData && !hasHealthData) {
+    hideSection('health-section');
+}
 
         // Socio-economic subsections
         if (!hasSectionData(socioCaste)) {
@@ -3756,13 +3802,36 @@ if (!hasHealthData) {
         }
 
         // ============ SIMPLE POPUP FOR SECTION MAPS ============
-        function buildSimplePopupHTML(uid, feature) {
+        function buildSimplePopupHTML(uid, feature, patternData) {
             const areaHa = feature.get('area_in_ha') || feature.get('area_ha') || feature.get('area') || 'N/A';
             const formattedArea = typeof areaHa === 'number' ? areaHa.toFixed(2) : areaHa;
             const currentState = "{{ state }}";
             const currentDistrict = "{{ district }}";
             const currentBlock = "{{ block }}";
             const MWSReportUrl = `https://geoserver.core-stack.org/api/v1/generate_mws_report/?state=${currentState}&district=${currentDistrict}&block=${currentBlock}&uid=${uid}`;
+
+            let signalsHtml = '';
+            if (patternData && patternData.mws_signals) {
+                const signals = patternData.mws_signals[uid] || patternData.mws_signals[String(uid)] || [];
+                if (signals.length > 0) {
+                    signalsHtml = `
+                        <div style="margin-bottom: 10px;">
+                            <div style="font-weight: 600; color: #856404; font-size: 11px; margin-bottom: 4px;">
+                                Active Signals (${signals.length}):
+                            </div>
+                            <div style="max-height: 160px; overflow-y: auto;">
+                                ${signals.map(sig => `
+                                    <div style="padding: 3px 0 3px 8px; border-left: 3px solid #ffc107;
+                                        margin-bottom: 3px; font-size: 11.5px; color: #444;">${sig}</div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    signalsHtml = `<div style="color: #27ae60; font-size: 12px; padding: 4px 0 8px 0;">✓ No active signals</div>`;
+                }
+            }
+
             return `
         <div style="display: flex; justify-content: space-between; align-items: center;
                     border-bottom: 1px solid #eee; padding-bottom: 8px; margin-bottom: 8px;">
@@ -3770,10 +3839,11 @@ if (!hasHealthData) {
             <span class="popup-close-btn" style="cursor: pointer; font-size: 16px; color: #999;
                 line-height: 1; padding: 0 4px;" title="Close">✕</span>
         </div>
-        <div style="font-size: 11px; color: #666; margin-bottom: 10px;">
+        <div style="font-size: 11px; color: #666; margin-bottom: 8px;">
             <span style="font-weight: bold;">Area:</span> ${formattedArea} ha
         </div>
-        <div style="text-align: center;">
+        ${signalsHtml}
+        <div style="text-align: center; border-top: 1px solid #eee; padding-top: 8px;">
             <a href="${MWSReportUrl}" target="_blank" style="
                 display: inline-block; background-color: #3498db; color: white;
                 padding: 6px 16px; border-radius: 20px; text-decoration: none;
@@ -3841,14 +3911,14 @@ if (!hasHealthData) {
         }
 
         // ============ ATTACH POPUP TO A MAP ============
-        function initPopupForMap(map, isMainMap) {
+        function initPopupForMap(map, isMainMap, patternData) {
             if (!map) return;
 
             const popupElement = document.createElement('div');
             popupElement.style.cssText = `
         background: white; border-radius: 6px; padding: 12px;
         box-shadow: 0 2px 10px rgba(0,0,0,0.2); border: 1px solid #ddd;
-        min-width: 250px; max-width: 300px; font-size: 12px;
+        min-width: 250px; max-width: 320px; font-size: 12px;
         pointer-events: auto; line-height: 1.5;
     `;
 
@@ -3868,7 +3938,7 @@ if (!hasHealthData) {
                     const uid = feature.get('uid') || feature.get('UID') || feature.getId() || 'Unknown';
                     popupElement.innerHTML = isMainMap
                         ? buildFullPopupHTML(uid, feature)
-                        : buildSimplePopupHTML(uid, feature);
+                        : buildSimplePopupHTML(uid, feature, patternData);
                     popup.setPosition(evt.coordinate);
 
                     const closeBtn = popupElement.querySelector('.popup-close-btn');
@@ -3892,12 +3962,24 @@ if (!hasHealthData) {
 
         // ============ INIT ALL MAPS ============
         function initClickPopup() {
-            initPopupForMap(mainMap, true);
+            initPopupForMap(mainMap, true, null);
             const sectionMaps = [
-                AgricultureMap, AgriDroughtMap, AgriIrrigationMap,
-                AgriYieldMap, SoilHealthMap, SiltationMap,WaterScarcityMap, FodderRiskMap,ForestDegradMap, MiningMap, WaterSecurityMap,FisheryMap
+                [AgricultureMap, groundwaterStress],
+                [AgriDroughtMap, highDroughtIncidence],
+                [AgriIrrigationMap, highIrrigationRisk],
+                [AgriYieldMap, lowYield],
+                [SoilHealthMap, soilHealth],
+                [SiltationMap, siltation],
+                [WaterScarcityMap, waterScarcity],
+                [FodderRiskMap, fodderRisk],
+                [ForestDegradMap, forestDegradation],
+                [MiningMap, null],
+                [WaterSecurityMap, healthData],
+                [CasteMap, socioCaste],
+                [FisheryMap, fisheryPotential],
+                [AgroforestryMap, agroforestryTransition]
             ];
-            sectionMaps.forEach(map => initPopupForMap(map, false));
+            sectionMaps.forEach(([map, patternData]) => initPopupForMap(map, false, patternData));
             console.log('Popups initialized for all maps');
         }
 
