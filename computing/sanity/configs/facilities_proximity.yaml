@@ -181,12 +181,14 @@ column_rules:
   # found; "no village id available" rows still get distances.
   - name: status
     applies_to: vector
+    data_type: string
     allowed_values: [computed, "no village id available", "no data available for this village"]
     not_null: true
     fields: [facilities_status]
 
   - name: status
     applies_to: excel
+    data_type: string
     allowed_values: [computed, "no data available for this village"]
     not_null: true
     fields: [data_availability_status]
@@ -195,6 +197,7 @@ column_rules:
   # outputs, "inventory" and "nearest", are separate layers).
   - name: layer_kind
     applies_to: vector
+    data_type: string
     allowed_values: [village_service]
     not_null: true
     fields: [facilities_layer_kind]
@@ -239,18 +242,21 @@ column_rules:
   # (facility_classifications.yaml l3_classes).
   - name: selected_class
     applies_to: vector
+    data_type: string
     allowed_values: [school_primary, school_upper_primary, school_secondary, school_higher_secondary, college, universities, health_sub_cen, health_phc, health_chc, health_dis_h, health_s_t_h, pds, csc, bank_mitra, bank_branch, bank_atm, apmc, agri_industry_markets_trading, agri_industry_storage_warehousing, agri_industry_distribution_utilities, agri_industry_agri_processing, agri_industry_industrial_manufacturing, agri_industry_co_operatives_societies, agri_industry_dairy_animal_husbandry, agri_industry_agri_support_infrastructure]
     not_null: true
     fields: ["l2_*_selected_l3"]
 
   - name: selected_class_label
     applies_to: vector
+    data_type: string
     allowed_values: [Primary School, Upper Primary School, Secondary School, Higher Secondary School, College, University-Type Institution, Health Sub-Centre, Primary Health Centre, Community Health Centre, District Hospital, Specialist Or Tertiary Hospital, Public Distribution System, Common Service Centre, Bank Mitra, Bank Branch, Bank ATM, APMC, Agriculture Markets And Trading, Storage And Warehousing, Distribution Utilities, Agriculture Processing, Industrial Manufacturing, Cooperatives And Societies, Dairy And Animal Husbandry, Agriculture Support Infrastructure]
     not_null: true
     fields: ["l2_*_selected_l3_label"]
 
   - name: selected_class_label
     applies_to: excel
+    data_type: string
     allowed_values: [Primary School, Upper Primary School, Secondary School, Higher Secondary School, College, University-Type Institution, Health Sub-Centre, Primary Health Centre, Community Health Centre, District Hospital, Specialist Or Tertiary Hospital, Public Distribution System, Common Service Centre, Bank Mitra, Bank Branch, Bank ATM, APMC, Agriculture Markets And Trading, Storage And Warehousing, Distribution Utilities, Agriculture Processing, Industrial Manufacturing, Cooperatives And Societies, Dairy And Animal Husbandry, Agriculture Support Infrastructure]
     not_null: true
     fields: ["*_facility_label"]

@@ -117,6 +117,12 @@ def _construct_mapping(loader, node, deep=False):
     seen = set()
     for key_node, _ in node.value:
         key = loader.construct_object(key_node, deep=deep)
+        try:
+            hash(key)
+        except TypeError:
+            raise ConfigError(
+                [f"line {key_node.start_mark.line + 1}: a mapping key must be a plain value, got {key!r}"]
+            ) from None
         if key in seen:
             raise ConfigError(
                 [f"line {key_node.start_mark.line + 1}: key '{key}' appears twice in one mapping"]
@@ -228,6 +234,10 @@ class Expression:
     template: str  # the expression with column name i replaced by "\x00i\x00"
     names: Tuple[str, ...]  # column names as written, placeholders included
     placeholders: Tuple[str, ...]  # placeholder sequence shared by placeholder names
+    # How each column name is used, by index into names (see _usage):
+    numeric_slots: frozenset = frozenset()  # in arithmetic, or compared with a number
+    text_slots: frozenset = frozenset()  # with .str or compared with a string
+    compared_groups: Tuple[frozenset, ...] = ()  # names compared only with each other
 
     def names_for(self, suffix: Tuple[str, ...]) -> List[str]:
         return [fill_placeholders(name, suffix) for name in self.names]
@@ -306,12 +316,70 @@ def parse_expression(source: str) -> Expression:
 
     probe = _SLOT.sub(lambda m: f"_c{m.group(1)}", template)
     try:
-        ast.parse(probe, mode="eval")
+        tree = ast.parse(probe, mode="eval")
     except SyntaxError as exc:
         raise ValueError(f"not valid Python syntax: {exc.msg}") from None
     if not names:
         raise ValueError("names no column")
-    return Expression(source, template, tuple(names), placeholders)
+    numeric, text, groups = _usage(tree)
+    return Expression(source, template, tuple(names), placeholders, numeric, text, groups)
+
+
+_ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
+
+
+def _usage(tree: ast.AST):
+    """
+    Which column names an expression uses as numbers and which as text, so
+    the engine reads numeric text as numbers only where the expression
+    treats it as a number. Names compared only with each other are grouped:
+    they are read as numbers together or not at all.
+    """
+    numeric, text, groups = set(), set(), []
+
+    def slot(node):
+        if isinstance(node, ast.Name) and node.id.startswith("_c") and node.id[2:].isdigit():
+            return int(node.id[2:])
+        return None
+
+    def kind(node):
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                return "text"
+            if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+                return "number"
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            return kind(node.operand)
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            kinds = {kind(e) for e in node.elts}
+            return "text" if "text" in kinds else ("number" if "number" in kinds else None)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, _ARITHMETIC):
+            return "number"
+        if isinstance(node, ast.Call):
+            return "number"
+        return None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and slot(node.value) is not None:
+            text.add(slot(node.value))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, _ARITHMETIC):
+            numeric.update(s for s in (slot(node.left), slot(node.right)) if s is not None)
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            if slot(node.operand) is not None:
+                numeric.add(slot(node.operand))
+        elif isinstance(node, ast.Call):
+            numeric.update(s for s in map(slot, node.args) if s is not None)
+        elif isinstance(node, ast.Compare):
+            operands = [node.left] + list(node.comparators)
+            slots = {s for s in map(slot, operands) if s is not None}
+            kinds = {kind(o) for o in operands}
+            if "text" in kinds:
+                text.update(slots)
+            elif "number" in kinds:
+                numeric.update(slots)
+            elif len(slots) > 1:
+                groups.append(frozenset(slots))
+    return frozenset(numeric - text), frozenset(text), tuple(g - text for g in groups if g - text)
 
 
 def _rule_from_dict(raw: Any, kind: str, index: int, source: str, problems: List[str]) -> Optional[Rule]:

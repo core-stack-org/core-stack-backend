@@ -273,6 +273,35 @@ class ReviewRegressionTests(unittest.TestCase):
         ])
         self.assertEqual(failed(report), [])
 
+    def test_expression_str_methods_skip_null_rows(self):
+        # Second review: a null row made every .str expression fail with "doesn't give true or false".
+        df = pd.DataFrame({"uid": ["a", "b", "c"], "node": ["1_2", None, "x"]})
+        report = run(df, [col("uid", {"not_null": True})], [
+            {"name": "e", "expression": "node.str.fullmatch('[0-9]+_[0-9]+')"},
+        ])
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])
+
+    def test_expression_reads_text_as_numbers_only_where_used_as_numbers(self):
+        # Second review: converting each column on its own broke text comparisons.
+        df = pd.DataFrame({"uid": ["a", "b"], "ab": ["12", "13"], "cd": ["12", "13x"],
+                           "code": ["10", "10"], "lst": ["1,2", "3"]})
+        cases = {
+            "ab == cd": ["b"],
+            "code == '10'": [],
+            "lst.str.count(',') <= 1": [],
+            "ab + 1 > 12": [],
+            "ab < 13": ["b"],
+        }
+        for expression, bad in cases.items():
+            with self.subTest(expression=expression):
+                report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": expression}])
+                self.assertEqual([r["invalid_ids"] for r in failed(report)], [bad] if bad else [])
+
+    def test_expression_compares_numeric_text_columns_as_numbers(self):
+        df = pd.DataFrame({"uid": ["a"], "small": ["9"], "big": ["10"]})
+        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "small < big"}])
+        self.assertEqual(failed(report), [])
+
     def test_expression_names_are_case_insensitive(self):
         # Old: suffix matched case-insensitively, column lookup didn't.
         df = pd.DataFrame({"uid": ["a"], "Total_Extraction_In_Bcm_2020": [1.0], "Availability_2020": [2.0]})

@@ -95,12 +95,14 @@ column_rules:
 
   - name: status
     applies_to: vector
+    data_type: string
     allowed_values: [matched, "no village id available", "no data available for this village"]
     not_null: true
     fields: [livestock_status]
 
   - name: status
     applies_to: excel
+    data_type: string
     allowed_values: [matched, "no data available for this village"]
     not_null: true
     fields: [data_availability_status]

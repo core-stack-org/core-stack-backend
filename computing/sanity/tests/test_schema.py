@@ -68,6 +68,10 @@ class LoadErrorTests(unittest.TestCase):
             parse_config(text, source="dup.yaml")
         self.assertIn("appears twice", str(ctx.exception))
 
+    def test_unhashable_key_is_a_config_error(self):
+        with self.assertRaises(ConfigError):
+            parse_config("{[1]: 2}", source="bad.yaml")
+
     def test_unknown_key(self):
         rule = column_rule(not_null=True, fields=["uid"], allow_missing_fields=True)
         self.assertLoadError(config(column_rules=BASE["column_rules"] + [rule]), "unknown key 'allow_missing_fields'")

@@ -106,6 +106,7 @@ column_rules:
   # Size class from swb1.py.
   - name: category
     applies_to: vector
+    data_type: string
     allowed_values: ["0-500", "500-1000", "1000-5000", "5000 and above"]
     not_null: true
     fields: [category_sq_m]
@@ -139,6 +140,7 @@ column_rules:
   # and canal assets are missing).
   - name: waterbody_type
     applies_to: vector
+    data_type: string
     allowed_values: [individual, river, canal, unknown]
     not_null: true
     fields: [waterbody_type]
@@ -206,6 +208,7 @@ column_rules:
   # the duplicates need mapping.
   - name: census_truncated_duplicates
     applies_to: vector
+    data_type: string
     allowed_values: ["NA", "None"]
     fields: ["Block/Tehs", "District N", "Village Na", area_encro, cca_water_, construcio, constructi, estimated_, extent_of_, filled_u_1, filled_up_, id, ipc_water_, irrigation, khasra_num, latitude_d, layer, longitude_, manmade_wa, max_depth_, nature_of_, no_people_, no_town_ci, no_village, number_of_, path, reason_w_1, reason_wat, ref_reason, ref_sele_1, ref_sele_2, ref_sele_3, ref_select, ref_wate_1, ref_wate_2, ref_water_, renovati_1, renovation, rural_or_u, scheme_inc, scheme_sta, scheme_und, si_no_of_w, storage__1, storage_ca, sub_basin_, target_pot, targeted_c, town_munic, water_bo_1, water_bo_2, water_bo_3, water_body, water_spre]
 

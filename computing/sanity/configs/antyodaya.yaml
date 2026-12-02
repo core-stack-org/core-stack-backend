@@ -83,12 +83,14 @@ column_rules:
 
   - name: status
     applies_to: vector
+    data_type: string
     allowed_values: [matched, "no village id available", "no data available for this village"]
     not_null: true
     fields: [antyodaya_status]
 
   - name: status
     applies_to: excel
+    data_type: string
     allowed_values: [matched, "no data available for this village"]
     not_null: true
     fields: [data_availability_status]
@@ -96,6 +98,7 @@ column_rules:
   # Category clusters are normalized to HIGH/MEDIUM/LOW (null when unmatched).
   - name: category_cluster
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [HIGH, MEDIUM, LOW]
     fields: ["*_cat_cluster"]
 
@@ -138,51 +141,61 @@ column_rules:
   # aren't scored by level; their options are the ones seen in five tehsils.
   - name: answer_fpos_pacs
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [FPO, PACS, Both]
     fields: [availability_of_fpos_pacs]
 
   - name: answer_information_board
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: ["Available and updated", "Available but not updated", "Not Available"]
     fields: [availability_of_public_information_board]
 
   - name: answer_electricity_hours
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [">12 hrs", "8-12 hrs", "4-8 hrs", "1-4 hrs", "No electricity"]
     fields: [availablility_hours_of_domestic_electricity]
 
   - name: answer_pucca_road
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: ["Fully covered", "Partially covered", "Not covered"]
     fields: [availability_of_internal_pucca_road]
 
   - name: answer_public_transport
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [Bus, Auto, Van]
     fields: [availability_of_public_transport]
 
   - name: answer_piped_water
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: ["100% habitations", "50-100%", "<50%", "Only one habitation", "Not Covered"]
     fields: [availability_of_piped_tap_water]
 
   - name: answer_drainage
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [Closed, "Open pucca covered", "Open pucca uncovered", "Open kuccha", "No drainage"]
     fields: [availability_of_drainage_system]
 
   - name: answer_livestock_extension
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: ["Livestock Extension Officer", "PashuSakhi/Mitra", "Not Available"]
     fields: [availability_of_livestock_extension_services]
 
   - name: answer_irrigation_source
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [Canal, "Surface water", "Ground water", Other]
     fields: [availability_of_major_source_of_irrigation]
 
   - name: answer_market
     applies_to: vector_and_excel
+    data_type: string
     allowed_values: [Mandis, "Regular market", "Weekly haat"]
     fields: [availability_of_market]
 

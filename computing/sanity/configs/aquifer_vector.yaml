@@ -126,12 +126,14 @@ column_rules:
   # has no aquifer.
   - name: class
     applies_to: vector
+    data_type: string
     allowed_values: [Alluvium, "Hard-Rock", None, "No Data"]
     not_null: true
     fields: [aquifer_class]
 
   - name: class
     applies_to: excel
+    data_type: string
     allowed_values: [Alluvium, "Hard Rock"]
     not_null: true
     fields: [aquifer_class]

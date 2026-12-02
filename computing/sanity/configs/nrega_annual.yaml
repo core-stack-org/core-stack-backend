@@ -82,6 +82,7 @@ column_rules:
   # Excel export.
   - name: work_category
     applies_to: vector
+    data_type: string
     allowed_values: ["SWC - Landscape level impact", "Agri Impact - HH, Community", "Agri Impact - HH,  Community", Plantation, "Irrigation - Site level impact", "Irrigation Site level - Non RWH", "Household Livelihood", "Others - HH, Community", "Un Identified"]
     not_null: true
     fields: [WorkCategory]

@@ -203,7 +203,9 @@ def table_trials(df: pd.DataFrame, config, rule: Rule, check: str, form: str, ba
                 return run(broken, f"{a}, {b}")
             trials.append((f"{matched[0]}, {matched[1]}", copy_pair))
     elif check == "expression":
-        for label, cols in baseline["matches"].get(rule.name, {}).items():
+        labels = [r["field"] for r in baseline["results"] if r["rule"] == rule.name and r["check"] == "expression"]
+        for label in dict.fromkeys(labels):
+            cols = baseline["matches"].get(rule.name, {}).get(label, [])
             if not cols:
                 continue
             if fails(baseline, rule.name, "expression", label):

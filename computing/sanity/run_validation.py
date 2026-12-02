@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path(__file__).resolve().parent / "configs"
 # GeoServer WFS feature ids ("dumka_masalia_dem_vector.1"), which GDAL reads
 # into an "id" column. They are transport, not layer data.
-WFS_FEATURE_ID = re.compile(r"^.+\.\d+$")
+WFS_FEATURE_ID = re.compile(r"^[^.]*[A-Za-z_][^.]*\.\d+$")
 
 
 def _config_path(rule_name: str) -> Path:
@@ -101,29 +101,46 @@ def _resolve_sheet_name(
     )
 
 
-def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Config:
+class _Sheets:
+    """Stand-in for pd.ExcelFile in _resolve_sheet_name once the workbook is read."""
+
+    def __init__(self, sheet_names):
+        self.sheet_names = sheet_names
+
+
+def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Optional[Config]:
     """
     Fallback rules for a sheet without a config: the id column must be set, and
     numeric columns must hold numbers. Coverage isn't enforced for these.
+    Returns None when the sheet has no column these rules can name.
     """
+    seen = set()
+
     def usable(name):
-        return isinstance(name, str) and len(name.replace("*", "")) >= 2 and not set("*{}") & set(name)
+        if not isinstance(name, str) or set("*{}") & set(name) or name.lower() in seen:
+            return False
+        seen.add(name.lower())
+        return True
 
     id_col = next((c for c in df.columns if str(c).lower() in ID_COLUMNS), None)
-    numeric = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and usable(c)]
-    required = [id_col] if usable(id_col) else [c for c in df.columns if usable(c)][:1]
-    name = re.sub(r"\W", "_", sheet_name) or "sheet"
+    id_col = id_col if usable(id_col) else None
+    numeric = [
+        c for c in df.columns
+        if c != id_col and pd.api.types.is_numeric_dtype(df[c]) and usable(c)
+    ]
+    required = [id_col] if id_col else numeric[:1]
+    if not required:
+        return None
+    name = re.sub(r"[^A-Za-z0-9_]", "_", sheet_name)
     if not re.match(r"^[A-Za-z_]", name):
         name = "sheet_" + name
     column_rules = []
-    if usable(id_col):
+    if id_col:
         column_rules.append({"name": "id", "applies_to": "excel", "not_null": True, "fields": [id_col]})
     if numeric:
         column_rules.append(
             {"name": "numbers", "applies_to": "excel", "data_type": "numeric", "not_null": True, "fields": numeric}
         )
-    if not column_rules and required:
-        column_rules.append({"name": "present", "applies_to": "excel", "max_null_fraction": 1, "fields": required})
     return config_from_dict(
         {
             "layer_name": name,
@@ -147,11 +164,12 @@ def run_excel_validation(
     sheet_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Validate one workbook sheet with its config's excel rules."""
-    xls = pd.ExcelFile(excel_path)
     config = _load_config(rule_name)
-    resolved = _resolve_sheet_name(xls, rule_name, config, sheet_name)
-    logger.info("Reading sheet '%s' from workbook '%s'", resolved, excel_path)
-    return _summarize_frame(pd.read_excel(xls, sheet_name=resolved), config, "excel")
+    with pd.ExcelFile(excel_path) as xls:
+        resolved = _resolve_sheet_name(xls, rule_name, config, sheet_name)
+        logger.info("Reading sheet '%s' from workbook '%s'", resolved, excel_path)
+        df = pd.read_excel(xls, sheet_name=resolved)
+    return _summarize_frame(df, config, "excel")
 
 
 def run_excel_workbook_validation(
@@ -164,7 +182,9 @@ def run_excel_workbook_validation(
 
     Returns a dict keyed by sheet name with "rule_name" and "report".
     """
-    xls = pd.ExcelFile(excel_path)
+    with pd.ExcelFile(excel_path) as xls:
+        sheet_names = list(xls.sheet_names)
+        sheets = {sheet: pd.read_excel(xls, sheet_name=sheet) for sheet in sheet_names}
     rule_names = list(rule_names or sorted(p.stem for p in CONFIG_DIR.glob("*.yaml")))
 
     configured: Dict[str, Tuple[str, Config]] = {}
@@ -173,19 +193,25 @@ def run_excel_workbook_validation(
         if "excel" not in config.forms:
             continue
         try:
-            configured[_resolve_sheet_name(xls, rule_name, config)] = (rule_name, config)
+            configured[_resolve_sheet_name(_Sheets(sheet_names), rule_name, config)] = (rule_name, config)
         except ValueError:
             logger.warning("Skipping rule '%s': no matching workbook sheet", rule_name)
 
     workbook_report: Dict[str, Dict[str, Any]] = {}
-    for sheet in xls.sheet_names:
-        df = pd.read_excel(xls, sheet_name=sheet)
+    for sheet, df in sheets.items():
         if sheet in configured:
             rule_name, config = configured[sheet]
             report = validate_frame(df, config, "excel")
         else:
             rule_name, config = sheet, _generic_excel_config(sheet, df)
-            report = validate_frame(df, config, "excel", coverage=False)
+            if config is None:
+                report = {
+                    "layer": sheet, "form": "excel", "rows": len(df), "status": "PASSED",
+                    "results": [], "errors": [], "matches": {}, "uncovered": [],
+                    "note": "no config, and no id or numeric column to check",
+                }
+            else:
+                report = validate_frame(df, config, "excel", coverage=False)
         workbook_report[sheet] = {"rule_name": rule_name, "report": report}
     return workbook_report
 

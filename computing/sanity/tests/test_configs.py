@@ -106,5 +106,27 @@ class RunValidationTests(unittest.TestCase):
             self.assertNotIn("coverage", {r["check"] for r in generic["results"]})
 
 
+    def test_generic_rules_survive_awkward_sheets(self):
+        # Second review: an empty sheet, a non-ASCII name or case-duplicate headers
+        # raised ConfigError and stopped the whole workbook run.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stats.xlsx"
+            with pd.ExcelWriter(path) as writer:
+                pd.DataFrame().to_excel(writer, sheet_name="empty", index=False)
+                pd.DataFrame({"x": [1]}).to_excel(writer, sheet_name="गाँव", index=False)
+                pd.DataFrame({"Uid": [1], "uid": [2], "n": [3]}).to_excel(writer, sheet_name="dupes", index=False)
+            reports = run_validation.run_excel_workbook_validation(path, ["dem"])
+            self.assertEqual(reports["empty"]["report"]["status"], "PASSED")
+            self.assertIn("note", reports["empty"]["report"])
+            self.assertEqual(reports["गाँव"]["report"]["status"], "PASSED")
+            self.assertEqual(reports["dupes"]["report"]["status"], "PASSED")
+
+    def test_read_layer_keeps_numeric_ids(self):
+        # Second review: a numeric id read as float ("1191921.0") looked like a WFS feature id.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mws.geojson"
+            write_layer(path, [dict(r, id=v) for r, v in zip(DEM_ROWS, (1191921, None))])
+            self.assertIn("id", run_validation.read_layer(path).columns)
+
 if __name__ == "__main__":
     unittest.main()

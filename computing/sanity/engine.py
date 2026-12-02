@@ -154,11 +154,31 @@ class _Run:
         self.results: List[Dict[str, Any]] = []
         self.matches: Dict[str, Dict[str, List[str]]] = {}
         self._kinds: Dict[str, pd.Series] = {}
+        self._numeric: Dict[str, Optional[pd.Series]] = {}
+        self._ignored: Dict[Tuple[str, Tuple[str, ...]], pd.Series] = {}
 
     def kinds(self, column: str) -> pd.Series:
         if column not in self._kinds:
             self._kinds[column] = value_kinds(self.df[column])
         return self._kinds[column]
+
+    def numeric(self, column: str) -> Optional[pd.Series]:
+        """The column as numbers (numeric text converted), or None if it isn't all numbers."""
+        if column not in self._numeric:
+            self._numeric[column] = _as_numbers(self.df[column], self.kinds(column))
+        return self._numeric[column]
+
+    def ignored(self, column: str, literals: List[Any]) -> pd.Series:
+        """Rows whose value is one of the literals; numeric text matches numbers."""
+        key = (column, tuple(map(repr, literals)))
+        if key not in self._ignored:
+            mask = _in_literals(self.df[column], self.kinds(column), literals)
+            numbers = [float(v) for v in literals if _kind_of(v) == NUMBER]
+            converted = self.numeric(column)
+            if numbers and converted is not None:
+                mask = mask | converted.isin(numbers)
+            self._ignored[key] = mask
+        return self._ignored[key]
 
     def ids(self, mask: pd.Series) -> List[Any]:
         if self.id_col is None:
@@ -271,22 +291,27 @@ def _distinct(run: _Run, rule: Rule, entries: List[str]) -> None:
         run.add(rule.name, "distinct", True, ", ".join(str(c) for c in cols))
 
 
-def _coerce_numeric(series: pd.Series, kinds: pd.Series) -> pd.Series:
-    """Turn a text column into numbers when every non-null value is numeric."""
-    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+def _as_numbers(series: pd.Series, kinds: pd.Series) -> Optional[pd.Series]:
+    """
+    The column as numbers when every non-null value is a number or numeric
+    text, else None. Text with a leading zero ("09") is a code, not a number.
+    """
+    if pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+        return None
+    if pd.api.types.is_numeric_dtype(series):
         return series
     present = kinds != NULL
     if not present.any() or (kinds[present] == BOOLEAN).any():
-        return series
+        return None
     text = series[present].astype(str).str.strip()
     if text.str.match(r"^-?0\d").any():
-        return series  # codes like "09" are text, not numbers
+        return None
     numbers = pd.to_numeric(text, errors="coerce")
-    if numbers.notna().all():
-        out = pd.Series(np.nan, index=series.index)
-        out[present] = numbers
-        return out
-    return series
+    if not numbers.notna().all():
+        return None
+    out = pd.Series(np.nan, index=series.index)
+    out[present] = numbers
+    return out
 
 
 def _suffixes(run: _Run, rule: Rule, expr: Expression) -> List[Tuple[str, ...]]:
@@ -325,7 +350,6 @@ def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
         suffixes = [()]
 
     ignore = rule.options.get("ignore_values")
-    ignore_numbers = [float(v) for v in ignore or [] if _kind_of(v) == NUMBER]
     for suffix in suffixes:
         label = "-".join(suffix) if suffix else "expression"
         names = expr.names_for(suffix)
@@ -335,26 +359,28 @@ def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
             run.add(rule.name, "expression", False, label,
                     message=f"no column named {', '.join(missing)}" + (f" for suffix {label}" if suffix else ""))
             continue
+        cols = [lookup[n.lower()] for n in names]
+        numbers = {i: run.numeric(col) for i, col in enumerate(cols)}
+        as_number = {i for i in expr.numeric_slots if numbers[i] is not None}
+        for group in expr.compared_groups:
+            if all(numbers[i] is not None for i in group):
+                as_number |= group
         frame = {}
         usable = pd.Series(True, index=run.df.index)
-        for i, name in enumerate(names):
-            col = lookup[name.lower()]
-            raw, kinds = run.df[col], run.kinds(col)
-            value = _coerce_numeric(raw, kinds)
-            usable &= kinds != NULL
+        for i, col in enumerate(cols):
+            usable &= run.kinds(col) != NULL
             if ignore:
-                usable &= ~_in_literals(raw, kinds, ignore)
-                if ignore_numbers and pd.api.types.is_numeric_dtype(value):
-                    usable &= ~value.isin(ignore_numbers)
-            frame[f"_c{i}"] = value
+                usable &= ~run.ignored(col, ignore)
+            frame[f"_c{i}"] = numbers[i] if i in as_number else run.df[col]
         text = expr.render([f"_c{i}" for i in range(len(names))])
         try:
             outcome = pd.DataFrame(frame, index=run.df.index).eval(text, engine="python")
         except Exception as exc:
             run.add(rule.name, "expression", False, label, message=f"could not be evaluated: {exc}")
             continue
+        checked = outcome[usable] if isinstance(outcome, pd.Series) else outcome
         if not isinstance(outcome, pd.Series) or not (
-            pd.api.types.is_bool_dtype(outcome) or outcome.map(lambda v: isinstance(v, (bool, np.bool_))).all()
+            pd.api.types.is_bool_dtype(checked) or checked.map(lambda v: isinstance(v, (bool, np.bool_))).all()
         ):
             run.add(rule.name, "expression", False, label,
                     message="the expression doesn't give true or false for each row")

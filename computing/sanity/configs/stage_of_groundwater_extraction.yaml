@@ -134,12 +134,14 @@ column_rules:
   # CGWB category, "No Data" when no block overlaps.
   - name: class
     applies_to: vector
+    data_type: string
     allowed_values: [Safe, "Semi-Critical", "Semi Critical", Critical, "Over Exploited", Saline, "Not Assessed", "No Data"]
     not_null: true
     fields: [class]
 
   - name: class
     applies_to: excel
+    data_type: string
     allowed_values: [Safe, "Semi-Critical", "Semi Critical", Critical, "Over Exploited", Saline, "Not Assessed", "No Data"]
     not_null: true
     fields: ["class_name_20*"]
