@@ -1,8 +1,12 @@
 # LULC class areas per MWS and year. Written by
 # computing/lulc/lulc_vector(_local).py: the MWS layer plus
-# <class>_area_<year> in hectares for each class of the yearly LULC raster.
-# stats_generator create_excel_for_lulc_vector renames them to
-# <class>_area_in_ha_<year> and rounds every number to 2 decimals.
+# <class>_area_<year> in hectares for each class of the yearly LULC raster
+# (v4, labels 1-13; 13 is plantation). stats_generator
+# create_excel_for_lulc_vector renames them to <class>_area_in_ha_<year> and
+# rounds every number to 2 decimals, but its class list stops at
+# shrub_scrub: it doesn't export plantation_area, so the sheet's classes
+# don't cover the MWS where there are plantations (classes_sum_to_area
+# reports it).
 layer_name: land_use_land_cover
 sheet_names: [lulc_vector]
 
@@ -10,7 +14,7 @@ table_rules:
   # Every class the pipeline writes, for every year.
   - name: schema
     applies_to: vector
-    require_all: [uid, area_in_ha, "built-up_area_20*", "k_water_area_20*", "kr_water_area_20*", "krz_water_area_20*", "cropland_area_20*", "tree_forest_area_20*", "barrenlands_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "shrub_scrub_area_20*"]
+    require_all: [uid, area_in_ha, "built-up_area_20*", "k_water_area_20*", "kr_water_area_20*", "krz_water_area_20*", "cropland_area_20*", "tree_forest_area_20*", "barrenlands_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "shrub_scrub_area_20*", "plantation_area_20*"]
 
   - name: schema
     applies_to: excel
@@ -21,7 +25,7 @@ table_rules:
   # 2% allows for pixel edges; correct layers sum to 1.001-1.004x.
   - name: classes_sum_to_area
     applies_to: vector
-    expression: "abs(`built-up_area_{year}` + k_water_area_{year} + kr_water_area_{year} + krz_water_area_{year} + cropland_area_{year} + tree_forest_area_{year} + barrenlands_area_{year} + single_kharif_cropped_area_{year} + single_non_kharif_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year} + shrub_scrub_area_{year} - area_in_ha) <= 0.02 * area_in_ha"
+    expression: "abs(`built-up_area_{year}` + k_water_area_{year} + kr_water_area_{year} + krz_water_area_{year} + cropland_area_{year} + tree_forest_area_{year} + barrenlands_area_{year} + single_kharif_cropped_area_{year} + single_non_kharif_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year} + shrub_scrub_area_{year} + plantation_area_{year} - area_in_ha) <= 0.02 * area_in_ha"
 
   - name: classes_sum_to_area
     applies_to: excel
@@ -54,14 +58,15 @@ column_rules:
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS and class areas in hectares: never negative or missing (the Excel
-  # export writes None for a year the vector lacks).
+  # MWS and class areas in hectares: never negative or missing. The Excel
+  # export writes a column for every year from the layer's start_year to
+  # end_year (LayerInfo) and None where the vector lacks that year.
   - name: area
     applies_to: vector
     data_type: numeric
     min_value: 0
     not_null: true
-    fields: [area_in_ha, "built-up_area_20*", "k_water_area_20*", "kr_water_area_20*", "krz_water_area_20*", "cropland_area_20*", "tree_forest_area_20*", "barrenlands_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "shrub_scrub_area_20*"]
+    fields: [area_in_ha, "built-up_area_20*", "k_water_area_20*", "kr_water_area_20*", "krz_water_area_20*", "cropland_area_20*", "tree_forest_area_20*", "barrenlands_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "shrub_scrub_area_20*", "plantation_area_20*"]
 
   - name: area
     applies_to: excel
