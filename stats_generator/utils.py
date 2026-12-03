@@ -1162,7 +1162,6 @@ def create_excel_for_drainage_density(data, writer):
 def create_excel_for_lulc_vector(data, writer, start_year, end_year):
     df_data = []
     features = data["features"]
-    years = list(range(start_year, end_year + 1))
 
     columns = [
         "barrenlands_area_",
@@ -1177,7 +1176,42 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
         "k_water_area_",
         "kr_water_area_",
         "krz_water_area_",
+        "plantation_area_",
     ]
+
+    # Auto-detect populated years from features so 2025 (2025-2026) is included
+    # when present and trailing all-null years (e.g. an empty 2026) are omitted.
+    detected_years = set()
+    for feature in features:
+        props = feature.get("properties") or {}
+        for k, v in props.items():
+            if v is None:
+                continue
+            for prefix in columns:
+                if k.startswith(prefix):
+                    tail = k[len(prefix):]
+                    if tail.isdigit() and len(tail) == 4:
+                        detected_years.add(int(tail))
+                    break
+
+    if detected_years:
+        min_y = min(detected_years)
+        max_y = max(detected_years)
+        eff_start = min(start_year, min_y) if start_year else min_y
+        eff_end = max_y
+        years = list(range(eff_start, eff_end + 1))
+    else:
+        years = list(range(start_year, end_year + 1))
+
+    # Only include plantation_area_ when present in features (LULC v4 13-class)
+    has_plantation = any(
+        any(
+            (f.get("properties") or {}).get(f"plantation_area_{y}") is not None
+            for y in years
+        )
+        for f in features
+    )
+    active_columns = columns if has_plantation else [c for c in columns if c != "plantation_area_"]
 
     for feature in features:
         properties = feature["properties"]
@@ -1187,7 +1221,7 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
             "area_in_ha": properties.get("area_in_ha", ""),
         }
         for year in years:
-            for column in columns:
+            for column in active_columns:
                 row[f"{column}in_ha_{year}"] = properties.get(f"{column}{year}")
 
         df_data.append(row)

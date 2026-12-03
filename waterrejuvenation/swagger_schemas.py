@@ -373,6 +373,12 @@ waterbody_geometries_schema = {
     Returns GeoJSON polygon geometries for surface waterbodies (``layer=waterbody``,
     default) or their Zone of Influence buffer rings (``layer=zoi``) in a tehsil.
     Optionally pass ``uid`` to return a single feature.
+
+    **When to use:** Only call this when polygon coordinates are strictly needed
+    (e.g. map plotting or QGIS). Do not fetch waterbody geometries to inspect
+    waterbody attributes, seasonal water availability, ZOI cropping intensity,
+    or MWS links — use ``get_waterbodies_data_by_admin`` / ``get_waterbody_data``
+    (or ``get_tehsil_data`` with ``data=mws_intersect_swb``) instead.
     """,
     "manual_parameters": [
         state_param,
