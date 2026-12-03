@@ -227,6 +227,13 @@ def fetch_unsynced_layers(
         headers={"X-Api-Key": getattr(settings, "PROD_BACKEND_API_KEY", "")},
         timeout=60,
     )
+    if response.status_code == 400:
+        try:
+            detail = response.json().get("error")
+        except ValueError:
+            detail = None
+        if detail:
+            raise ValueError(detail)
     response.raise_for_status()
     return response.json()["layers"]
 

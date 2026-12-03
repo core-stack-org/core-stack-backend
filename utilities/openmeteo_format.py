@@ -103,6 +103,7 @@ ANNUAL_METRIC_UNIT_OVERRIDES = {
     "total_weeks": "weeks",
     "monsoon_onset": "iso8601",
     "kharif_cropped": "sqkm",
+    "kharif_cropped_area": "% of 2017-2024 normal kharif area",
     "cropping_intensity": "ratio",
     "severe_moderate_drought_causality": "category",
     "mild_drought_causality": "category",
@@ -417,6 +418,42 @@ def flat_active_locations_payload(locations):
     )
 
 
+TEHSIL_LIST_FIELD_HINTS = {
+    "tehsil_id": "soi_tehsil_identifier",
+    "tehsil": "exact_tehsil_name_for_dataset_routes",
+    "district_id": "soi_district_identifier",
+    "district": "exact_district_name_for_dataset_routes",
+    "app_enabled": "enabled_in_core_stack_app_kyl_ui",
+    "watershed_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+    "layer_count": "number_of_servable_geospatial_layers",
+    "datasets": "boolean_availability_flag_per_dataset_key",
+}
+
+
+DATASET_COVERAGE_FIELD_HINTS = {
+    "dataset": "canonical_dataset_key",
+    "total_tehsils": "total_soi_tehsils_in_scope",
+    "available_tehsils": "tehsils_with_dataset_available",
+    "missing_tehsils": "tehsils_without_dataset",
+    "coverage_pct": "percentage_of_tehsils_with_dataset",
+    "available": "boolean_dataset_availability_for_tehsil",
+    "watershed_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+}
+
+
+STATE_SUMMARY_FIELD_HINTS = {
+    "tehsil_id": "soi_tehsil_identifier",
+    "tehsil": "exact_soi_tehsil_name",
+    "district_id": "soi_district_identifier",
+    "district": "exact_soi_district_name",
+    "watershed_count": "number_of_overlapping_micro_watersheds_aggregated",
+    "total_mws_area_ha": "sum_of_overlapping_mws_areas_in_tehsil_ha",
+    "time": "shared_annual_time_axis_when_identical_across_tehsils",
+    "units": "unit_for_each_aggregated_field",
+    "aggregation_methods": "aggregation_rule_applied_per_field",
+}
+
+
 ADMIN_DETAIL_FIELD_HINTS = {
     "State": "state_name",
     "District": "district_name",
@@ -554,18 +591,65 @@ def flat_village_geometries_payload(rows):
     )
 
 
-def error_envelope(message, details=None):
+_SENSITIVE_ECHO_KEYS = {
+    "api_key",
+    "apikey",
+    "x-api-key",
+    "x_api_key",
+    "key",
+    "token",
+    "access_token",
+    "secret",
+    "password",
+    "authorization",
+    "sig",
+    "signature",
+    "regenerate",
+}
+
+
+def echo_query_params(request):
+    """Return a sanitized dict of query parameters from ``request`` for response echo."""
+    if request is None:
+        return {}
+    params = getattr(request, "query_params", None)
+    if params is None:
+        params = getattr(request, "GET", None)
+    if params is None:
+        return {}
+
+    echo = {}
+    keys = params.keys() if hasattr(params, "keys") else []
+    for key in keys:
+        k_str = str(key).strip()
+        if not k_str or k_str.lower() in _SENSITIVE_ECHO_KEYS:
+            continue
+        if hasattr(params, "getlist"):
+            values = [str(v).strip() for v in params.getlist(key) if str(v).strip()]
+        else:
+            raw = params.get(key)
+            values = [str(raw).strip()] if raw is not None and str(raw).strip() else []
+        if not values:
+            continue
+        echo[k_str] = values[0] if len(values) == 1 else values
+    return echo
+
+
+def error_envelope(message, details=None, request_params=None):
     payload = {"status": "error", "error_message": message, "error": message}
+    if request_params is not None:
+        payload["request"] = request_params
     if details is not None:
         payload["details"] = details
     return round_floats(payload, precision=2)
 
 
-def success_envelope(data_block):
-    return round_floats(
-        {"status": "success", "error_message": None, "data": data_block},
-        precision=2,
-    )
+def success_envelope(data_block, request_params=None):
+    envelope = {"status": "success", "error_message": None}
+    if request_params is not None:
+        envelope["request"] = request_params
+    envelope["data"] = data_block
+    return round_floats(envelope, precision=2)
 
 
 def _period_sort_key(period_label):
@@ -845,6 +929,17 @@ def annual_structure_from_dict(item):
 
         annual[metric] = values
 
+    # Drop trailing empty periods (e.g. a placeholder 2026 column with all nulls)
+    annual_metric_keys = [k for k in annual.keys() if k != "time"]
+    while (
+        annual_metric_keys
+        and len(annual["time"]) > 1
+        and all(annual[k][-1] is None for k in annual_metric_keys)
+    ):
+        annual["time"].pop()
+        for k in annual_metric_keys:
+            annual[k].pop()
+
     _merge_sheet_units(annual_units, metric_units)
 
     response = {
@@ -1083,14 +1178,56 @@ def _normalize_tehsil_row(sheet_name, row):
     return out, units
 
 
+_NATURAL_SPLIT_RE = re.compile(r"(\d+)")
+
+
+def _natural_id_tokens(value):
+    text = str(value or "").strip()
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in _NATURAL_SPLIT_RE.split(text)
+        if part
+    )
+
+
+def _tehsil_row_sort_key(row):
+    if not isinstance(row, dict):
+        return (1, ())
+    sources = (
+        [row.get("metadata"), row] if isinstance(row.get("metadata"), dict) else [row]
+    )
+    for src in sources:
+        for key in ("uid", "UID", "mws_id", "MWS_ID", "vill_id", "vill_ID", "village_id"):
+            val = src.get(key)
+            if val is not None and str(val).strip():
+                return (0, _natural_id_tokens(val))
+    return (1, ())
+
+
+def _sort_dict_keys_with_priority(mapping, priority_keys=("uid", "mws_id", "vill_id", "time")):
+    if not isinstance(mapping, dict):
+        return mapping
+    priority_rank = {k: idx for idx, k in enumerate(priority_keys)}
+    return {
+        k: mapping[k]
+        for k in sorted(
+            mapping.keys(),
+            key=lambda key: (priority_rank.get(str(key).lower(), len(priority_rank)), str(key).lower()),
+        )
+    }
+
+
 def tehsil_structure_from_dict(payload):
-    """Normalize tehsil sheet payloads into consistent keys + explicit units."""
+    """Normalize tehsil sheet payloads into deterministically sorted sheets, rows, and units."""
     if not isinstance(payload, dict):
         return {"tehsil_data": {}, "tehsil_units": {}}
 
     tehsil_data = {}
     tehsil_units = {}
-    for sheet_name, rows in payload.items():
+    sorted_items = sorted(
+        payload.items(), key=lambda kv: _normalize_key_name(kv[0])
+    )
+    for sheet_name, rows in sorted_items:
         normalized_sheet = _normalize_key_name(sheet_name)
         if normalized_sheet == "canopy_height":
             normalized_sheet = "canopy_height"
@@ -1105,6 +1242,18 @@ def tehsil_structure_from_dict(payload):
             normalized_keys_row = _normalize_row_keys_for_annual(row)
             if _has_timeseries_keys(normalized_keys_row):
                 annual_block = annual_structure_from_dict(normalized_keys_row)
+                if isinstance(annual_block.get("metadata"), dict):
+                    annual_block["metadata"] = _sort_dict_keys_with_priority(
+                        annual_block["metadata"]
+                    )
+                if isinstance(annual_block.get("metadata_units"), dict):
+                    annual_block["metadata_units"] = _sort_dict_keys_with_priority(
+                        annual_block["metadata_units"]
+                    )
+                if isinstance(annual_block.get("annual_units"), dict):
+                    annual_block["annual_units"] = _sort_dict_keys_with_priority(
+                        annual_block["annual_units"]
+                    )
                 normalized_rows.append(annual_block)
                 _merge_sheet_units(sheet_units, annual_block.get("annual_units", {}))
                 _merge_sheet_units(
@@ -1112,11 +1261,14 @@ def tehsil_structure_from_dict(payload):
                 )
                 continue
             normalized_row, row_units = _normalize_tehsil_row(normalized_sheet, row)
+            if isinstance(normalized_row, dict):
+                normalized_row = _sort_dict_keys_with_priority(normalized_row)
             normalized_rows.append(normalized_row)
             _merge_sheet_units(sheet_units, row_units)
 
+        normalized_rows.sort(key=_tehsil_row_sort_key)
         tehsil_data[normalized_sheet] = normalized_rows
-        tehsil_units[normalized_sheet] = sheet_units
+        tehsil_units[normalized_sheet] = _sort_dict_keys_with_priority(sheet_units)
 
     return _finalize_openmeteo_block(
         {

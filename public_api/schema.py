@@ -21,8 +21,16 @@ PUBLIC_API_TAGS = [
         "name": "Dataset APIs v2",
         "description": (
             "Same resources under `/api/v2/`, wrapped as "
-            "`{status, error_message, data}`. Filter tehsil sheets with "
-            "`data=` and active locations with `state`, `district`, or `tehsil`."
+            "`{status, error_message, request, data}` (where `request` echoes "
+            "the sanitized query parameters). Filter or aggregate tehsil sheets "
+            "with `data=`, `summary=tehsil`, `fields=`, `years=`, `mws_id=`, "
+            "`limit=`/`offset=`, and `compact=true`; discover Pan-India tehsils, "
+            "coverage, and state-wide rollups with `list_tehsils`, "
+            "`get_dataset_coverage`, and `get_state_summary`; filter app-enabled "
+            "locations with `state`, `district`, or `tehsil`. Prefer regular "
+            "tabular/summary routes over `get_*_geometries` and "
+            "`get_generated_layer_urls` unless polygons or raw GIS layers are "
+            "strictly required."
         ),
     },
     {

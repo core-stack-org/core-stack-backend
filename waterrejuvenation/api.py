@@ -18,6 +18,7 @@ from nrm_app.settings import (
 from utilities.auth_check_decorator import api_security_check
 from utilities.gee_utils import valid_gee_text
 from utilities.openmeteo_format import (
+    echo_query_params,
     error_envelope,
     success_envelope,
     waterbody_structure_from_dict,
@@ -57,10 +58,13 @@ def _error_response(message, http_status, details=None, code=None, layer=None):
     return Response(payload, status=http_status)
 
 
-def _success_response_for_admin(merged_data, state_norm, district_l, block_l):
+def _success_response_for_admin(
+    merged_data, state_norm, district_l, block_l, request=None
+):
     data = list(merged_data.values()) if isinstance(merged_data, dict) else []
     timeseries_data = [waterbody_structure_from_dict(item) for item in data]
-    body = success_envelope(timeseries_data)
+    req_params = echo_query_params(request) if request is not None else None
+    body = success_envelope(timeseries_data, request_params=req_params)
     body["location"] = {
         "state": state_norm,
         "district": district_l,
@@ -69,8 +73,13 @@ def _success_response_for_admin(merged_data, state_norm, district_l, block_l):
     return Response(round_floats(body, precision=2), status=status.HTTP_200_OK)
 
 
-def _success_response_for_uid(item, uid, state_norm, district_l, block_l):
-    body = success_envelope(waterbody_structure_from_dict(item))
+def _success_response_for_uid(
+    item, uid, state_norm, district_l, block_l, request=None
+):
+    req_params = echo_query_params(request) if request is not None else None
+    body = success_envelope(
+        waterbody_structure_from_dict(item), request_params=req_params
+    )
     body["uid"] = str(uid)
     body["location"] = {
         "state": state_norm,
@@ -80,12 +89,20 @@ def _success_response_for_uid(item, uid, state_norm, district_l, block_l):
     return Response(round_floats(body, precision=2), status=status.HTTP_200_OK)
 
 
-def _success_response_for_admin_v2(merged_data, state_norm, district_l, block_l):
-    return _success_response_for_admin(merged_data, state_norm, district_l, block_l)
+def _success_response_for_admin_v2(
+    merged_data, state_norm, district_l, block_l, request=None
+):
+    return _success_response_for_admin(
+        merged_data, state_norm, district_l, block_l, request=request
+    )
 
 
-def _success_response_for_uid_v2(item, uid, state_norm, district_l, block_l):
-    return _success_response_for_uid(item, uid, state_norm, district_l, block_l)
+def _success_response_for_uid_v2(
+    item, uid, state_norm, district_l, block_l, request=None
+):
+    return _success_response_for_uid(
+        item, uid, state_norm, district_l, block_l, request=request
+    )
 
 
 def _extract_admin_params(request):
@@ -298,6 +315,7 @@ def _handle_waterbodies_request(request, require_uid=False):
             state_norm=state_norm,
             district_l=district_l,
             block_l=block_l,
+            request=request,
         )
 
     return _success_response_for_admin(
@@ -305,6 +323,7 @@ def _handle_waterbodies_request(request, require_uid=False):
         state_norm=state_norm,
         district_l=district_l,
         block_l=block_l,
+        request=request,
     )
 
 
@@ -426,7 +445,10 @@ def _handle_waterbody_geometries_request(request, *, wrap_v2=False):
         return Response({"error": msg}, status=status.HTTP_404_NOT_FOUND)
 
     if wrap_v2:
-        return Response(success_envelope(geojson), status=status.HTTP_200_OK)
+        return Response(
+            success_envelope(geojson, request_params=echo_query_params(request)),
+            status=status.HTTP_200_OK,
+        )
     return Response(geojson, status=status.HTTP_200_OK)
 
 

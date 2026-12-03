@@ -202,3 +202,86 @@ class HydrologySyncFilterTests(SimpleTestCase):
 
         with self.assertRaises(ValueError):
             get_regeneration_dataset_names("hydrology_annual")
+
+
+class GeeAndSyncFilterTests(SimpleTestCase):
+    def test_all_local_and_gee_pipelines_have_sync_filters(self):
+        from computing.bulk_layer_generation import get_layer_sync_filter, pipeline_names
+
+        for compute in ("local", "gee"):
+            for name in pipeline_names(compute):
+                datasets, _prefix = get_layer_sync_filter(name)
+                self.assertTrue(datasets, f"{compute}:{name}")
+
+    def test_gee_pipeline_sync_filters(self):
+        from computing.bulk_layer_generation import get_layer_sync_filter
+
+        self.assertEqual(
+            get_layer_sync_filter("ndvi_timeseries"),
+            (("NDVI Timeseries",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_ndvi_timeseries"),
+            (("NDVI Timeseries",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_clart"),
+            (("CLART",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("crop_grid"),
+            (("Crop GridXlulc",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("mws_layer"),
+            (("MWS",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_tehsil_shape_file_data"),
+            (("Admin Boundary",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("calculate_drought"),
+            (("Drought",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_hydrology"),
+            (("Hydrology",), None),
+        )
+
+    def test_unknown_pipeline_raises_value_error(self):
+        from computing.bulk_layer_generation import get_layer_sync_filter
+
+        with self.assertRaises(ValueError):
+            get_layer_sync_filter("not_a_real_pipeline")
+
+    def test_unsynced_querysets_accept_gee_only_layer_type(self):
+        from computing.pending_geoserver_sync import (
+            unsynced_gee_layers_queryset,
+            unsynced_local_layers_queryset,
+        )
+
+        for queryset_fn in (unsynced_local_layers_queryset, unsynced_gee_layers_queryset):
+            sql = str(queryset_fn(layer_type="ndvi_timeseries", force=True).query)
+            self.assertIn("NDVI Timeseries", sql)
+
+    @patch("computing.bulk_layer_generation.datasets_exist_locally", return_value=True)
+    def test_gee_tasks_still_not_skipped_by_local_skip_existing(self, _exists):
+        from utilities.skip_existing import maybe_skip, skip_existing_context
+
+        task = SimpleNamespace(name="computing.misc.ndvi_time_series.ndvi_timeseries")
+        with skip_existing_context(True, *LOCATION):
+            self.assertIsNone(maybe_skip(task))
+
+    @override_settings(PROD_BACKEND_URL="https://prod.example", PROD_BACKEND_API_KEY="k")
+    @patch("computing.pending_geoserver_sync.requests.get")
+    def test_fetch_unsynced_layers_surfaces_prod_400_error(self, mock_get):
+        from computing.pending_geoserver_sync import fetch_unsynced_layers
+
+        mock_get.return_value = SimpleNamespace(
+            status_code=400,
+            json=lambda: {"error": "Unknown pipeline 'bad'."},
+            raise_for_status=lambda: (_ for _ in ()).throw(AssertionError("should raise ValueError first")),
+        )
+        with self.assertRaisesMessage(ValueError, "Unknown pipeline 'bad'."):
+            fetch_unsynced_layers(layer_type="bad")

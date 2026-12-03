@@ -9,6 +9,7 @@ from utilities.gee_utils import (
     valid_gee_text,
 )
 from .views import (
+    INVALID_GEO_NAME_ERROR,
     is_valid_string,
     is_valid_mws_id,
     excel_file_exists,
@@ -49,6 +50,19 @@ from .swagger_schemas import (
     mws_geometries_schema_v2,
     village_geometries_schema_v2,
     generate_active_locations_schema_v2,
+    list_tehsils_schema_v2,
+    dataset_coverage_schema_v2,
+    state_summary_schema_v2,
+)
+from .aggregation import (
+    build_state_summary,
+    extract_mws_area_map,
+    summarize_tehsil_payload,
+)
+from .inventory import (
+    UnknownLocationError,
+    get_dataset_coverage_summary,
+    list_tehsils_inventory,
 )
 from geoadmin.utils import (
     transform_data,
@@ -65,17 +79,27 @@ from .local_layer_serving import (
 )
 from .dataset_filters import (
     canonical_tehsil_data_token,
+    compact_tehsil_payload,
     filter_active_locations,
     filter_kyl_indicator_payload,
     filter_kyl_v1_rows,
     filter_mws_fortnight_payload,
     filter_mws_v1_timeseries_payload,
+    filter_tehsil_fields,
+    filter_tehsil_mws_ids,
     filter_tehsil_payload,
+    filter_tehsil_years,
+    paginate_tehsil_payload,
+    parse_coverage_dataset_filter,
     parse_fields_filter,
+    parse_mws_id_filter,
+    parse_pagination_params,
     parse_tehsil_data_filter,
+    parse_years_filter,
     validate_mws_fortnight_fields,
 )
 from utilities.openmeteo_format import (
+    echo_query_params,
     error_envelope,
     flat_active_locations_payload,
     flat_admin_detail_payload,
@@ -182,10 +206,20 @@ def _success_response(data, http_status=status.HTTP_200_OK):
     return Response(success_envelope(inner), status=http_status)
 
 
-def _success_response_v2(data, http_status=status.HTTP_200_OK):
+def _success_response_v2(data, http_status=status.HTTP_200_OK, request=None):
     """data is already an Open-Meteo inner block (e.g. cached MWS fortnightly bundle)."""
     inner = legacy_hourly_to_fortnight_inner_block(data)
-    return Response(success_envelope(inner), status=http_status)
+    req_params = echo_query_params(request) if request is not None else None
+    return Response(
+        success_envelope(inner, request_params=req_params), status=http_status
+    )
+
+
+def _v2_ok(payload, request):
+    return Response(
+        success_envelope(payload, request_params=echo_query_params(request)),
+        status=status.HTTP_200_OK,
+    )
 
 
 def _error_response(message, http_status, details=None, code=None):
@@ -376,7 +410,7 @@ def get_mws_data(request):
         ):
             return Response(
                 {
-                    "error": "State/District/Tehsil must contain only letters, spaces, and underscores"
+                    "error": INVALID_GEO_NAME_ERROR
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -435,7 +469,7 @@ def get_mws_data_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response_v2(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -458,7 +492,9 @@ def get_mws_data_v2(request):
             if cached is not None:
                 migrated = legacy_hourly_to_fortnight_inner_block(cached)
                 filtered = filter_mws_fortnight_payload(migrated, requested_fields)
-                return _success_response_v2(filtered, http_status=status.HTTP_200_OK)
+                return _success_response_v2(
+                    filtered, http_status=status.HTTP_200_OK, request=request
+                )
 
         data = get_mws_time_series_data(state, district, tehsil, mws_id)
         if not data:
@@ -495,7 +531,9 @@ def get_mws_data_v2(request):
         _save_mws_v2_to_mongo(state_norm, district, tehsil, mws_id, v2_payload)
 
         response_payload = filter_mws_fortnight_payload(v2_payload, requested_fields)
-        return _success_response_v2(response_payload, http_status=status.HTTP_200_OK)
+        return _success_response_v2(
+            response_payload, http_status=status.HTTP_200_OK, request=request
+        )
     except Exception as e:
         print("Exception in stats mws json v2 :: ", e)
         return _error_response_v2(
@@ -538,7 +576,7 @@ def generate_tehsil_data(request):
         ):
             return Response(
                 {
-                    "error": "State/District/Tehsil must contain only letters, spaces, and underscores"
+                    "error": INVALID_GEO_NAME_ERROR
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -590,7 +628,7 @@ def get_mws_json_by_kyl_indicator(request):
         ):
             return Response(
                 {
-                    "error": "State/District/Tehsil must contain only letters, spaces, and underscores"
+                    "error": INVALID_GEO_NAME_ERROR
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -651,7 +689,7 @@ def get_generated_layer_urls(request):
         ):
             return Response(
                 {
-                    "error": "State/District/Tehsil must contain only letters, spaces, and underscores"
+                    "error": INVALID_GEO_NAME_ERROR
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -702,7 +740,7 @@ def get_mws_report_urls(request):
         ):
             return Response(
                 {
-                    "error": "State/District/Tehsil must contain only letters, spaces, and underscores"
+                    "error": INVALID_GEO_NAME_ERROR
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -866,7 +904,7 @@ def get_admin_details_by_lat_lon_v2(request):
                 code=data.get("code"),
             )
         payload = flat_admin_detail_payload(properties_list)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except Exception as e:
         print(f"Error occurred: {e}")
         return _error_response(
@@ -919,7 +957,7 @@ def get_mws_by_lat_lon_v2(request):
                 code=payload.get("code"),
             )
         payload = flat_mws_by_latlon_payload(data)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except Exception as e:
         print("Exception while getting the mws_id by lat long", str(e))
         return _error_response(
@@ -1079,7 +1117,7 @@ def generate_tehsil_data_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1095,11 +1133,33 @@ def generate_tehsil_data_v2(request):
             requested_sheets = parse_tehsil_data_filter(
                 request.query_params.getlist("data")
             )
+            requested_fields = parse_fields_filter(
+                request.query_params.getlist("fields")
+            )
+            year_filter = parse_years_filter(
+                request.query_params.getlist("years")
+            )
+            requested_mws_ids = parse_mws_id_filter(
+                request.query_params.getlist("mws_id")
+            )
+            page_limit, page_offset = parse_pagination_params(
+                request.query_params.get("limit"),
+                request.query_params.get("offset"),
+            )
         except ValueError as exc:
             return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
 
+        compact = _parse_bool_flag(request.query_params.get("compact", ""))
+        summary_raw = str(request.query_params.get("summary") or "").strip().lower()
+        if summary_raw and summary_raw != "tehsil":
+            return _error_response(
+                f"Invalid 'summary' value '{summary_raw}'. Supported value: 'tehsil'.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
         json_data = get_tehsil_json(state, district, tehsil, regenerate)
         json_data = _normalize_zero_default_sheets(json_data, requested_sheets)
+        uid_to_area = extract_mws_area_map(json_data) if summary_raw == "tehsil" else None
         available_datasets = sorted(
             {canonical_tehsil_data_token(k) for k in (json_data or {}).keys()}
         )
@@ -1112,6 +1172,7 @@ def generate_tehsil_data_v2(request):
             }
             payload = tehsil_structure_from_dict(subset_json)
         else:
+            wanted = set()
             full_payload = tehsil_structure_from_dict(json_data)
             payload = filter_tehsil_payload(full_payload, requested_sheets)
         matched_sheets = payload.get("tehsil_data") or {}
@@ -1133,7 +1194,49 @@ def generate_tehsil_data_v2(request):
                 },
                 code="DATA_NOT_GENERATED",
             )
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+
+        if wanted:
+            matched_canon = {
+                canonical_tehsil_data_token(k) for k in matched_sheets.keys()
+            }
+            partial_missing = sorted(wanted - matched_canon)
+            if partial_missing:
+                payload = {**payload, "missing_datasets": partial_missing}
+
+        if requested_mws_ids:
+            payload = filter_tehsil_mws_ids(payload, requested_mws_ids)
+            has_any_rows = any(
+                isinstance(rows, list) and len(rows) > 0
+                for rows in (payload.get("tehsil_data") or {}).values()
+            )
+            if not has_any_rows:
+                return _error_response(
+                    "Data not found for the given mws_id.",
+                    status.HTTP_404_NOT_FOUND,
+                )
+
+        if summary_raw != "tehsil" and (
+            page_limit is not None or page_offset is not None
+        ):
+            payload = paginate_tehsil_payload(
+                payload, limit=page_limit, offset=page_offset
+            )
+
+        if requested_fields:
+            try:
+                payload = filter_tehsil_fields(payload, requested_fields)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+        if year_filter:
+            payload = filter_tehsil_years(payload, year_filter)
+
+        if summary_raw == "tehsil":
+            payload = summarize_tehsil_payload(payload, uid_to_area=uid_to_area)
+        elif compact:
+            payload = compact_tehsil_payload(payload)
+
+        return _v2_ok(payload, request)
     except Exception as e:
         print(f"Error: {str(e)}")
         return _error_response(
@@ -1163,7 +1266,7 @@ def get_mws_json_by_kyl_indicator_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1201,7 +1304,7 @@ def get_mws_json_by_kyl_indicator_v2(request):
                 payload = filter_kyl_indicator_payload(payload, requested_fields)
             except ValueError as exc:
                 return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except Exception as e:
         print("Exception in stats mws json :: ", e)
         return _error_response(
@@ -1230,7 +1333,7 @@ def get_generated_layer_urls_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1241,7 +1344,7 @@ def get_generated_layer_urls_v2(request):
                 status.HTTP_404_NOT_FOUND,
             )
         payload = flat_generated_layers_payload(layers_details_json)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except ObjectDoesNotExist as e:
         print(f"Error in get_generated_layer_urls: {str(e)}")
         return _error_response(
@@ -1278,7 +1381,7 @@ def get_mws_report_urls_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1310,7 +1413,7 @@ def get_mws_report_urls_v2(request):
             )
 
         payload = flat_mws_report_url_payload(result)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except Exception as e:
         print(f"Error in get_generated_layer_urls: {str(e)}")
         return _error_response(
@@ -1342,7 +1445,7 @@ def get_mws_geometries_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1355,9 +1458,7 @@ def get_mws_geometries_v2(request):
         if mws_id is None:
             ok, geojson_or_err = get_mws_geometries_data(state, district, tehsil)
             if ok:
-                return Response(
-                    success_envelope(geojson_or_err), status=status.HTTP_200_OK
-                )
+                return _v2_ok(geojson_or_err, request)
             result, error_response = get_mws_geometry(
                 state, district, tehsil, mws_id=None
             )
@@ -1380,7 +1481,7 @@ def get_mws_geometries_v2(request):
                     error_response.status_code,
                     details=err_payload,
                 )
-            return Response(success_envelope(result), status=status.HTTP_200_OK)
+            return _v2_ok(result, request)
 
         result, error_response = get_mws_geometry(state, district, tehsil, mws_id)
         if error_response:
@@ -1400,7 +1501,7 @@ def get_mws_geometries_v2(request):
             )
 
         payload = flat_mws_geometry_payload(result)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except Exception as e:
         print(f"Error in get_mws_geometries: {str(e)}")
         return _error_response(
@@ -1429,7 +1530,7 @@ def get_village_geometries_api_v2(request):
             or not is_valid_string(tehsil)
         ):
             return _error_response(
-                "State/District/Tehsil must contain only letters, spaces, and underscores",
+                INVALID_GEO_NAME_ERROR,
                 status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1447,7 +1548,7 @@ def get_village_geometries_api_v2(request):
                     "Village not found for the given village_id.",
                     status.HTTP_404_NOT_FOUND,
                 )
-            return Response(success_envelope(geojson), status=status.HTTP_200_OK)
+            return _v2_ok(geojson, request)
 
         rows, error_response = get_village_geometries(
             state, district, tehsil, village_id=village_id
@@ -1471,10 +1572,7 @@ def get_village_geometries_api_v2(request):
                 details=err_payload,
             )
 
-        return Response(
-            success_envelope(village_rows_to_feature_collection(rows)),
-            status=status.HTTP_200_OK,
-        )
+        return _v2_ok(village_rows_to_feature_collection(rows), request)
     except Exception as e:
         print(f"Error in get_village_geometries_api: {str(e)}")
         return _error_response(
@@ -1506,11 +1604,158 @@ def generate_active_locations_v2(request):
             or request.query_params.get("block"),
         )
         payload = flat_active_locations_payload(locations)
-        return Response(success_envelope(payload), status=status.HTTP_200_OK)
+        return _v2_ok(payload, request)
     except Exception as e:
         print("Exception in proposed_blocks api :: ", e)
         return _error_response(
             "Internal server error while generating active locations",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**list_tehsils_schema_v2)
+@api_security_check(auth_type="API_key")
+def list_tehsils_v2(request):
+    try:
+        state_raw = _get_required_query_param(request, "state")
+        district_raw = _get_required_query_param(request, "district")
+        if not state_raw:
+            return _error_response(
+                "'state' parameter is required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not is_valid_string(state_raw) or (
+            district_raw is not None and not is_valid_string(district_raw)
+        ):
+            return _error_response(
+                INVALID_GEO_NAME_ERROR,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            requested_datasets = parse_coverage_dataset_filter(
+                request.query_params.getlist("dataset"),
+                required=False,
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+        try:
+            payload = list_tehsils_inventory(
+                state_raw,
+                district_name=district_raw,
+                requested_datasets=requested_datasets,
+            )
+        except UnknownLocationError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                code="UNKNOWN_LOCATION",
+            )
+
+        return _v2_ok(payload, request)
+    except Exception as e:
+        print("Exception in list_tehsils_v2 api :: ", e)
+        return _error_response(
+            "Internal server error while listing tehsils",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**dataset_coverage_schema_v2)
+@api_security_check(auth_type="API_key")
+def get_dataset_coverage_v2(request):
+    try:
+        dataset_raw = _get_required_query_param(request, "dataset")
+        state_raw = _get_required_query_param(request, "state")
+        district_raw = _get_required_query_param(request, "district")
+
+        if not dataset_raw:
+            return _error_response(
+                "'dataset' parameter is required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        if (state_raw is not None and not is_valid_string(state_raw)) or (
+            district_raw is not None and not is_valid_string(district_raw)
+        ):
+            return _error_response(
+                INVALID_GEO_NAME_ERROR,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            payload = get_dataset_coverage_summary(
+                dataset_raw,
+                state_name=state_raw,
+                district_name=district_raw,
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+        except UnknownLocationError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                code="UNKNOWN_LOCATION",
+            )
+
+        return _v2_ok(payload, request)
+    except Exception as e:
+        print("Exception in get_dataset_coverage_v2 api :: ", e)
+        return _error_response(
+            "Internal server error while checking dataset coverage",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**state_summary_schema_v2)
+@api_security_check(auth_type="API_key")
+def get_state_summary_v2(request):
+    try:
+        state_raw = _get_required_query_param(request, "state")
+        dataset_raw = _get_required_query_param(request, "dataset")
+        district_raw = _get_required_query_param(request, "district")
+
+        if not state_raw or not dataset_raw:
+            return _error_response(
+                "'state' and 'dataset' parameters are required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not is_valid_string(state_raw) or (
+            district_raw is not None and not is_valid_string(district_raw)
+        ):
+            return _error_response(
+                INVALID_GEO_NAME_ERROR,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            payload = build_state_summary(
+                state_raw,
+                dataset_raw,
+                district_name=district_raw,
+                fields_raw=request.query_params.getlist("fields"),
+                years_raw=request.query_params.getlist("years"),
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+        except UnknownLocationError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                code="UNKNOWN_LOCATION",
+            )
+
+        return _v2_ok(payload, request)
+    except Exception as e:
+        print("Exception in get_state_summary_v2 api :: ", e)
+        return _error_response(
+            "Internal server error while building state summary",
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(e),
         )
