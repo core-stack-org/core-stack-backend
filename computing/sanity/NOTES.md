@@ -43,3 +43,26 @@ fields agree with each other.
 **Open question.** Adding a ward id (and a total/ward flag) to the layer
 would make `unique_together: [vill_ID, <ward id>]` a reliable rule and let the
 export sum correctly. To be decided with the team; tracked in `TODO.md`.
+
+## Administrative boundaries: a 3-column layer is the SOI fallback
+
+**What the data looks like.** One feature, the whole tehsil polygon, with only
+`state`, `district` and `tehsil` (Ri-Bhoi: `MEGHALAYA` / `RI-BHOI` /
+`RIBHOI`). `clip_block_from_admin_boundary` (`computing/misc/admin_boundary.py`)
+writes it when the district census file is missing or no row's `TEHSIL`
+matches the tehsil name: it then takes the tehsil from the SOI tehsil layer,
+and cuts census villages to it only when the census file has no `TEHSIL`
+column. On prod (3 Dec 2026) every active tehsil checked in Meghalaya (Ri-Bhoi,
+East Khasi Hills, South West Khasi Hills), Nagaland (Dimapur, Mokokchung,
+Tobu), Manipur (Tadubi) and Arunachal Pradesh (Lower Subansiri) is this
+fallback; Assam's have census villages. Several of these "tehsils" are whole
+districts, which census sub-districts don't match by name.
+
+**Decision.** It's the expected output when there is no census village data,
+not a config problem, so the config stays as it is: `require_all` and the rules
+on the census columns fail (about 44 checks). Read that block of failures as
+"no census villages for this tehsil", like `canal.vector.empty`. The config
+keeps one schema: shortening `require_all` to `[state, district, tehsil]`
+wouldn't make the fallback pass (the column rules' `fields` and the expressions
+still name the census columns) and would stop catching a missing census column
+elsewhere.
