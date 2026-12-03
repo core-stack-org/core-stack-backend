@@ -1520,10 +1520,10 @@ If no forest fires or mines exist in a tehsil/MWS, ``forest_fire`` and
   denominator was area ever sown in Kharif rather than the 2017–2024 average.)
 - ``lulc_vector`` reports LULC v4 Level 3 class areas (``ha``) for agricultural
   years ``2017-2018`` through ``2025-2026`` (indexed by start year ``2017``–``2025``)
-  using the 13-class legend: ``1`` Built-up, ``2`` Kharif water, ``3`` Kharif+Rabi water,
+  using the 12-class legend: ``1`` Built-up, ``2`` Kharif water, ``3`` Kharif+Rabi water,
   ``4`` Kharif+Rabi+Zaid water, ``5`` Cropland, ``6`` Trees/Forest, ``7`` Barren land,
   ``8`` Single Kharif crop, ``9`` Single Non-Kharif crop, ``10`` Double crop,
-  ``11`` Triple/Annual/Perennial crop, ``12`` Shrubs/Scrubs, ``13`` Plantation.
+  ``11`` Triple/Annual/Perennial crop, ``12`` Shrubs/Scrubs.
 
 **Returns**
 ``{{status, error_message, data}}`` with ``tehsil_data``, ``tehsil_units``,
