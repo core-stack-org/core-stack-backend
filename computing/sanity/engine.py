@@ -645,28 +645,51 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
 # --- entry point ----------------------------------------------------------------
 
 
+def _empty_reason(df: pd.DataFrame) -> Optional[str]:
+    """
+    Why the table holds no data, or None when it does: no rows, or a
+    placeholder whose rows have nothing but ids (local-mode Excel generation
+    writes such a sheet, with the MWS uids filled in, for a layer the tehsil
+    doesn't have).
+    """
+    if len(df) == 0:
+        return "the table has no rows, so nothing was checked"
+    id_col = id_column(df)
+    others = [c for c in df.columns if c != id_col and c != _geometry_column(df)]
+    if id_col is None or not others:
+        return None
+    for col in others:
+        kinds = value_kinds(df[col])
+        if ((kinds != NULL) & ~_blank(df[col], kinds)).any():
+            return None
+    return (f"placeholder: every value except {id_col} is blank in all {len(df)} rows "
+            f"(no data for this layer), so nothing was checked")
+
+
 def validate_frame(df: pd.DataFrame, config: Config, form: str, coverage: bool = True) -> Dict[str, Any]:
     """Run every rule that applies to form ("vector" or "excel") on df."""
     if form not in ("vector", "excel"):
         raise ValueError(f"form must be 'vector' or 'excel', got {form!r}")
-    if len(df) == 0:
-        # One clear failure instead of every check failing on missing columns
-        # (an empty WFS layer has no columns at all).
+    empty = _empty_reason(df)
+    if empty:
+        # One clear failure instead of every check failing on its own: an
+        # empty WFS layer has no columns at all, and a placeholder sheet has
+        # nothing but ids.
         return {
             "layer": config.layer_name,
             "form": form,
-            "rows": 0,
+            "rows": len(df),
             "status": "FAILED",
             "results": [
                 {
                     "id": f"{config.layer_name}.{form}.empty", "rule": "empty", "check": "empty",
-                    "passed": False, "field": "", "invalid_count": 0, "invalid_ids": [],
-                    "message": "the table has no rows, so nothing was checked",
+                    "passed": False, "field": "", "invalid_count": len(df), "invalid_ids": [],
+                    "invalid_rows": [], "message": empty,
                 }
             ],
             "errors": [
-                {"rule": f"{config.layer_name}.{form}.empty", "field": "", "invalid_count": 0,
-                 "invalid_uids": [], "message": "the table has no rows, so nothing was checked"}
+                {"rule": f"{config.layer_name}.{form}.empty", "field": "", "invalid_count": len(df),
+                 "invalid_uids": [], "invalid_rows": [], "message": empty}
             ],
             "matches": {},
             "uncovered": [],

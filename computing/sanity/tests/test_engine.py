@@ -265,6 +265,19 @@ class SemanticsTests(unittest.TestCase):
                 self.assertEqual(report["status"], "FAILED")
                 self.assertEqual([r["id"] for r in report["results"]], ["layer.vector.empty"])
 
+    def test_placeholder_table_is_one_failure(self):
+        cfg = make_config(
+            [{"name": "schema", "applies_to": "vector_and_excel", "require_all": ["uid", "area"]}],
+            [{"name": "uid", "applies_to": "vector_and_excel", "not_null": True, "fields": ["uid", "area"]}],
+        )
+        placeholder = pd.DataFrame({"uid": ["a", "b"], "area": [None, ""]})
+        report = validate_frame(placeholder, cfg, "excel")
+        self.assertEqual([r["id"] for r in report["results"]], ["layer.excel.empty"])
+        self.assertIn("placeholder", report["results"][0]["message"])
+        # One real value anywhere means it's data, checked as usual.
+        report = validate_frame(pd.DataFrame({"uid": ["a", "b"], "area": [None, 5]}), cfg, "excel")
+        self.assertNotIn("layer.excel.empty", [r["id"] for r in report["results"]])
+
     def test_check_ids_and_matches(self):
         df = pd.DataFrame({"uid": ["a"], "area_2017": [-1], "area_2018": [1]})
         report = run(df, [col("area", {"min_value": 0}, ["area_*"])], form="vector")
@@ -318,7 +331,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
     def test_not_null_blank_strings_are_opt_out(self):
         # Old: blank strings became null for every config with no documented opt-out.
-        df = pd.DataFrame({"uid": ["a"], "vill_name": [""]})
+        df = pd.DataFrame({"uid": ["a"], "vill_name": [""], "TOT_P": [5]})
         self.assertEqual(len(failed(run(df, [col("vill_name", {"not_null": True})]))), 1)
         self.assertEqual(failed(run(df, [col("vill_name", {"not_null": True}, allow_empty_strings=True)])), [])
 
