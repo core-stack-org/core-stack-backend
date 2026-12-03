@@ -52,21 +52,11 @@ table_rules:
     applies_to: excel
     expression: "total_population_count == 0 or (abs(sc_percent - total_sc_population_count * 100 / total_population_count) < 0.01 and abs(st_percent - total_st_population_count * 100 / total_population_count) < 0.01)"
 
-  # The same census record appears only once. A village id may repeat: a
-  # town is served as its total plus one record per ward, all under the
-  # town's id and polygon (Rajpur 802287, Palasud 802288), and each ward has
-  # its own population. The same id with the same population is the same
-  # record copied, e.g. a village with a detached piece of land stored as
-  # two features (Bhinay 92184), which counts its population twice. There
-  # is no ward column, so TOT_P tells records apart; see NOTES.md.
-  # Placeholders (id 0, population 0) are skipped.
-  - name: census_record_unique
-    applies_to: vector
-    unique_together: [vill_ID, TOT_P]
-    ignore_values: [0]
-
 column_rules:
-  # Census village id. Placeholders (forest, water) carry id 0.
+  # Census village id. Placeholders (forest, water) carry id 0. Not unique:
+  # a town is its total plus one record per ward, all under the town's id
+  # (Rajpur 802287). The layer has no ward column, so no key reliably tells
+  # a ward from a copied record; see NOTES.md.
   - name: village_id
     applies_to: vector
     data_type: integer
@@ -75,7 +65,12 @@ column_rules:
     fields: [vill_ID]
 
   # Excel: 0 is the sentinel for areas with no known census village (the
-  # admin layer's placeholder polygons); it may repeat. Real ids are unique.
+  # admin layer's placeholder polygons); it may repeat. Real ids are unique:
+  # the export sums records per (vill_ID, vill_name)
+  # (create_excel_for_village_boun), and a town's total and ward records
+  # share its name, so they make one row (with the population counted twice,
+  # see TODO.md). An id under several names means a record was attached to
+  # polygons that aren't its village (Hilsa 244753).
   - name: village_id
     applies_to: excel
     data_type: integer
