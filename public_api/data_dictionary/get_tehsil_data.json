@@ -3183,7 +3183,7 @@
     }
   },
   "lulc_vector": {
-    "description": "Land Use Land Cover (LULC v4, Level 3, 10 m) per-watershed class areas for agricultural years 2017-2018 through 2025-2026 (indexed by start year 2017-2025). 13-class legend: 1=Built-up, 2=Kharif water, 3=Kharif+Rabi water, 4=Kharif+Rabi+Zaid water, 5=Cropland, 6=Trees/Forest, 7=Barren land, 8=Single Kharif crop, 9=Single Non-Kharif crop, 10=Double crop, 11=Triple/Annual/Perennial crop, 12=Shrubs/Scrubs, 13=Plantation.",
+    "description": "Land Use Land Cover (LULC v4, Level 3, 10 m) per-watershed class areas for agricultural years 2017-2018 through 2025-2026 (indexed by start year 2017-2025). 12-class legend: 1=Built-up, 2=Kharif water, 3=Kharif+Rabi water, 4=Kharif+Rabi+Zaid water, 5=Cropland, 6=Trees/Forest, 7=Barren land, 8=Single Kharif crop, 9=Single Non-Kharif crop, 10=Double crop, 11=Triple/Annual/Perennial crop, 12=Shrubs/Scrubs.",
     "type": "vector",
     "legend": {
       "1": "Built-up",
@@ -3197,8 +3197,7 @@
       "9": "Single Non-Kharif crop",
       "10": "Double cropping",
       "11": "Triple / Annual / Perennial cropping",
-      "12": "Shrubs / Scrubs",
-      "13": "Plantation"
+      "12": "Shrubs / Scrubs"
     },
     "variables": {
       "UID": {
@@ -3523,51 +3522,6 @@
       "krz_water_area_in_ha_2025": {
         "type": "float",
         "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2025-2026",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2017": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2017-2018",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2018": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2018-2019",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2019": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2019-2020",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2020": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2020-2021",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2021": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2021-2022",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2022": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2022-2023",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2023": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2023-2024",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2024": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2024-2025",
-        "unit": "hectares"
-      },
-      "plantation_area_in_ha_2025": {
-        "type": "float",
-        "description": "plantation area (class 13, LULC v4) for agricultural year 2025-2026",
         "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2017": {
