@@ -1,11 +1,12 @@
-# Surface water bodies: one row per water body. computing/surface_water_bodies/
-# swb1.py writes the yearly water extent (area_<yy-yy>, ha), the seasonal
-# presence k_/kr_/krz_<yy-yy> (% of the union extent area_ored, ha) and the
-# size class; later steps add the MWS and basin links, stream order and
-# catchment (computing/catchment_area), the drainage-line flag, the nearest
-# river or canal (swb3.py/swb5.py), the intersecting villages, and the Water
-# Body Census record the body matched (swb4.py, census_id = the census
-# unique_id, "NA" when unmatched). stats_generator create_excel_for_swb sums
+# Surface water bodies: one row per water body. The local pipeline
+# (computing/surface_water_bodies/swb_local.py) clips the pan-India SWB
+# source file to the tehsil (clip_swb_local.py), which brings the yearly
+# water extent (area_<yy-yy>, ha), the seasonal presence k_/kr_/krz_<yy-yy>
+# (% of the union extent area_ored, ha), the size classes, the MWS and basin
+# links, the nearest river or canal and the intersecting villages. Then
+# swb3_local.py adds stream order and catchment, and swb4_local.py the Water
+# Body Census record the body matched (census_id = the census unique_id,
+# "NA" when unmatched). stats_generator create_excel_for_swb sums
 # these per MWS into the "surfaceWaterBodies_annual" sheet,
 # <total|kharif|rabi|zaid>_area_in_ha_<yyyy-yyyy>, filling missing values
 # with 0, which no rule can tell apart from real zeros.
@@ -17,13 +18,13 @@ table_rules:
   # Water Body Census attributes are listed in their column rules below.
   - name: schema
     applies_to: vector
-    require_all: [UID, wb_id, mws_uid_list, basin_id_list, ba_id, basin, area_ored, total_area, category_sq_m, "area_*-*", "k_*-*", "kr_*-*", "krz_*-*", max_stream_order, max_catchment_area, on_drainage_line, waterbody_type, waterbody_type_name, river_objectid, rip_code, canal_code, project_name, intersecting_villages, intersecting_villages_count, covering_village_names, village_name, river_asset_loaded, canal_asset_loaded, village_asset_loaded, census_id, unique_id]
+    require_all: [UID, wb_id, mws_uid_list, basin_id_list, ba_id, basin, area_ored, total_area, category_sq_m, category_ha, "area_*-*", "k_*-*", "kr_*-*", "krz_*-*", max_stream_order, max_catchment_area, on_drainage_line, waterbody_type, waterbody_type_name, river_objectid, rip_code, canal_code, project_name, intersecting_villages, intersecting_villages_count, covering_village_names, village_name, river_asset_loaded, canal_asset_loaded, village_asset_loaded, census_id, unique_id]
 
   - name: schema
     applies_to: excel
     require_all: [uid, total_swb_area_in_ha, "total_area_in_ha_*-*", "kharif_area_in_ha_*-*", "rabi_area_in_ha_*-*", "zaid_area_in_ha_*-*"]
 
-  # The water body id: UID is set from wb_id (swb4.py).
+  # The water body id: UID is wb_id as text (swb4_local.py).
   - name: uid_is_wb_id
     applies_to: vector
     expression: "UID == wb_id"
@@ -40,6 +41,12 @@ table_rules:
     applies_to: vector
     expression: "(category_sq_m != '0-500' or area_ored * 10000 < 500.5) and (category_sq_m != '500-1000' or 499.5 <= area_ored * 10000 < 1000.5) and (category_sq_m != '1000-5000' or 999.5 <= area_ored * 10000 < 5000.5) and (category_sq_m != '5000 and above' or area_ored * 10000 >= 4999.5)"
 
+  # category_ha is the same size class in hectares (0.05 ha = 500 m2), so
+  # each of its classes names one category_sq_m class.
+  - name: category_ha_matches_sq_m
+    applies_to: vector
+    expression: "(category_ha != '0-0.05' or category_sq_m == '0-500') and (category_ha != '0.05-0.1' or category_sq_m == '500-1000') and (category_ha != '0.1-0.5' or category_sq_m == '1000-5000') and (category_ha != '0.5 and above' or category_sq_m == '5000 and above')"
+
   # A matched census record is the one census_id names.
   - name: census_link
     applies_to: vector
@@ -52,21 +59,30 @@ table_rules:
     expression: "`total_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `kharif_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `rabi_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `zaid_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02"
 
   # Water Body Census: a water body is renovated after it is built. The
-  # census values are text with "NA"/"None" for missing; ignored here so the
-  # rest are compared as numbers.
+  # census values are text with "NA" for unmatched bodies; ignored here so
+  # the rest are compared as numbers.
   - name: census_renovated_after_construction
     applies_to: vector
     expression: "renovation_year >= construcion_year"
-    ignore_values: ["NA", "None"]
+    ignore_values: ["NA"]
 
 column_rules:
-  # Water body ids: one row per water body.
+  # Water body ids: one row per water body. wb_id is the source file's
+  # integer id; UID is the same id as text (swb4_local.py sets it from
+  # wb_id.astype(str)).
   - name: water_body_id
     applies_to: vector
     data_type: integer
     not_null: true
     unique: true
-    fields: [UID, wb_id]
+    fields: [wb_id]
+
+  - name: water_body_uid
+    applies_to: vector
+    data_type: string
+    not_null: true
+    unique: true
+    fields: [UID]
 
   # One row per MWS in the sheet.
   - name: uid
@@ -111,13 +127,21 @@ column_rules:
     not_null: true
     fields: ["k_*-*", "kr_*-*", "krz_*-*"]
 
-  # Size class from swb1.py.
+  # Size classes from the source file, in m2 and in ha (the m2 thresholds
+  # are those of swb1.py).
   - name: category
     applies_to: vector
     data_type: string
     allowed_values: ["0-500", "500-1000", "1000-5000", "5000 and above"]
     not_null: true
     fields: [category_sq_m]
+
+  - name: category_ha
+    applies_to: vector
+    data_type: string
+    allowed_values: ["0-0.05", "0.05-0.1", "0.1-0.5", "0.5 and above"]
+    not_null: true
+    fields: [category_ha]
 
   # Highest stream order touching the body (Strahler orders in India stay
   # below 12) and its largest catchment area.
@@ -182,7 +206,7 @@ column_rules:
     fields: [intersecting_villages_count]
 
   # Water Body Census (WBC) attributes copied from the matched census
-  # record; "NA" (or "None") for bodies without a match, so they are text.
+  # record; "NA" for bodies without a match, so they are text.
   # census_id and unique_id are the census key ("1/22/001/000003/...").
   # Census records leave many fields blank, so blanks are allowed.
   - name: census_text
@@ -193,8 +217,9 @@ column_rules:
     fields: [census_id, unique_id, "State Name", "District Name", "Block/Tehsil Name", "Village Name", basin_name, sub_basin_name, town_municipalty_name, ward_name, rural_or_urban, khasra_number, water_body_name, water_body_loc_name, water_body_nature_name, water_body_ownership_name, manmade_water_body_type_name, nature_of_storage, filled_up_storage_name, filled_up_storage_space_name, ref_water_body_type_id_name, ref_water_body_in_use_id_name, ref_reason_water_body_in_use_id1_name, reason_water_body_in_use_name2, reason_water_body_in_use_name3, ref_selection_id_dip_sip_exists_name, ref_selection_id_encroachment_assessed_name, ref_selection_id_water_body_encroached_name, ref_selection_id_wua_exists_name, ref_water_body_under_repair_renovation_restoration_id_name, scheme_status_reason_name, scheme_under_revival_is_done]
 
   # Water Body Census quantities. They should be numbers with null for
-  # missing; the current layers store text ("1957.0") with "NA"/"None", which
-  # data_type and the bounds report until the pipeline writes numbers.
+  # missing; swb4_local.py writes every census value as text ("1957.0") and
+  # "NA" for unmatched bodies, which data_type and the bounds report until
+  # the pipeline writes numbers.
   - name: census_latitude
     applies_to: vector
     data_type: numeric
@@ -249,18 +274,18 @@ column_rules:
   - name: census_missing_flag
     applies_to: vector
     data_type: string
-    allowed_values: ["0.0", "1.0", "NA", "None"]
+    allowed_values: ["0.0", "1.0", "NA"]
     fields: [ismissing]
 
   # Shapefile-truncated duplicates of the census columns ("Block/Tehs",
   # "storage_ca", ...) and QGIS merge leftovers (layer, path, id) that the
   # census asset carries next to the full names. In prod they hold only
-  # "NA", "None" or null; a real value means the census asset changed and
-  # the duplicates need mapping.
+  # "NA" or null; a real value means the census asset changed and the
+  # duplicates need mapping.
   - name: census_truncated_duplicates
     applies_to: vector
     data_type: string
-    allowed_values: ["NA", "None"]
+    allowed_values: ["NA"]
     fields: ["Block/Tehs", "District N", "Village Na", area_encro, cca_water_, construcio, constructi, estimated_, extent_of_, filled_u_1, filled_up_, id, ipc_water_, irrigation, khasra_num, latitude_d, layer, longitude_, manmade_wa, max_depth_, nature_of_, no_people_, no_town_ci, no_village, number_of_, path, reason_w_1, reason_wat, ref_reason, ref_sele_1, ref_sele_2, ref_sele_3, ref_select, ref_wate_1, ref_wate_2, ref_water_, renovati_1, renovation, rural_or_u, scheme_inc, scheme_sta, scheme_und, si_no_of_w, storage__1, storage_ca, sub_basin_, target_pot, targeted_c, town_munic, water_bo_1, water_bo_2, water_bo_3, water_body, water_spre]
 
   # Sheet areas in hectares per MWS.
