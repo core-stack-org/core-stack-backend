@@ -3155,7 +3155,7 @@ def parse_geojson_annual_mws(data):
 
 def create_excel_annual_mws(data, output_file, writer):
     df_data = []
-    year_columns = ["ET", "RunOff", "G", "DeltaG", "Precipitation", "WellDepth"]
+    year_columns = ["Precipitation", "ET", "RunOff", "DeltaG", "G"]
 
     for uid, years in data.items():
         row = {"UID": uid}
@@ -3166,12 +3166,12 @@ def create_excel_annual_mws(data, output_file, writer):
             formatted_year = f"{start_year}-{end_year}"
 
             for col in year_columns:
-                if col == "WellDepth":
-                    column_name = f"{col}_in_m_{formatted_year}"
-                    row[column_name] = metrics.get(col, "N/A")
-                else:
-                    column_name = f"{col}_in_mm_{formatted_year}"
-                    row[column_name] = metrics.get(col, "N/A")
+                # if col == "WellDepth":
+                    # column_name = f"{col}_in_m_{formatted_year}"
+                    # row[column_name] = metrics.get(col, "N/A")
+                # else:
+                column_name = f"{col}_in_mm_{formatted_year}"
+                row[column_name] = metrics.get(col, "N/A")
 
         df_data.append(row)
 
