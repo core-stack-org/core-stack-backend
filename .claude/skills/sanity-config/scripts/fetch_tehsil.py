@@ -11,6 +11,13 @@ Run inside the conda env (geo libraries need it), from the repo root:
   ... fetch_tehsil.py --check-key     # is an API key configured? (never prints it)
   ... fetch_tehsil.py --locations     # list active states/districts/tehsils
 
+A layer the catalog doesn't list is fetched from GeoServer by its
+wfs_fallback name (references/layer_map.yaml). For a tehsil that isn't active
+in the API (no catalog, no stats sheets, e.g. Latur / Latur), --wfs-only
+fetches every layer GeoServer has by those names; no API key is needed, and
+there is no stats.xlsx, so only vector rules run:
+  ... fetch_tehsil.py --wfs-only --state maharashtra --district latur --tehsil latur
+
 The API key comes from --key-file, else PUBLIC_API_X_API_KEY, else the per-user
 file written by set_api_key.py (see api_key.py). It is passed to the client
 through the environment and never printed.
@@ -43,6 +50,13 @@ GEOSERVER_WFS = (
 
 def slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
+
+
+def geoserver_name(value: str) -> str:
+    """A location as GeoServer layer names spell it: valid_gee_text
+    (utilities/gee_utils.py) of the lowercased name, which keeps hyphens
+    ("Shirur-Anantpal" is "shirur-an" in the catalog's location names)."""
+    return re.sub(r"[^a-z0-9 ,:;_-]", "", value.strip().lower()).replace(" ", "_")
 
 
 def load_config(stem: str) -> dict:
@@ -79,6 +93,9 @@ def fetch_vector(url: str, dest: Path) -> int:
         url += "&outputFormat=application/json"
     with urllib.request.urlopen(url, timeout=300) as response:
         data = response.read()
+    if data.lstrip()[:1] == b"<":
+        # GeoServer answers an unknown typeName with an XML exception report.
+        raise RuntimeError("not on GeoServer")
     dest.write_bytes(data)
     return len(json.loads(data).get("features", []))
 
@@ -96,6 +113,9 @@ def main() -> None:
                         help="Report whether an API key is configured (never prints it) and exit")
     parser.add_argument("--locations", action="store_true",
                         help="List the active states/districts/tehsils and exit")
+    parser.add_argument("--wfs-only", action="store_true",
+                        help="Skip the API (for a tehsil that isn't active there) and fetch every layer "
+                        "from GeoServer by its wfs_fallback name; no stats sheets")
     args = parser.parse_args()
     if args.check_key:
         key, source = resolve_api_key(args.key_file)
@@ -115,16 +135,24 @@ def main() -> None:
     out_dir = args.cache / "__".join(slug(v) for v in (args.state, args.district, args.tehsil))
     (out_dir / "vector").mkdir(parents=True, exist_ok=True)
 
-    if not (out_dir / "metadata" / "tehsil_data.json").is_file():
-        run_client(args, out_dir, args.cache)
     meta = out_dir / "metadata"
-    resolved = json.loads((meta / "resolved_location.json").read_text())
-    district, tehsil = slug(resolved["district"]), slug(resolved["tehsil"])
-    print(f"{resolved['state']} / {resolved['district']} / {resolved['tehsil']} -> {out_dir}")
-
-    layers = json.loads((meta / "generated_layer_urls.json").read_text())
-    layers = layers if isinstance(layers, list) else layers.get("layers", layers)
-    tehsil_data = json.loads((meta / "tehsil_data.json").read_text())
+    if args.wfs_only:
+        # No catalog and no tehsil_data: the location is the one given, and
+        # validate.py finds the folder by its metadata directory.
+        meta.mkdir(exist_ok=True)
+        resolved = {"state": args.state, "district": args.district, "tehsil": args.tehsil, "source": "wfs-only"}
+        (meta / "resolved_location.json").write_text(json.dumps(resolved, indent=2))
+        layers, tehsil_data = [], {}
+    else:
+        if not (meta / "tehsil_data.json").is_file():
+            run_client(args, out_dir, args.cache)
+        resolved = json.loads((meta / "resolved_location.json").read_text())
+        layers = json.loads((meta / "generated_layer_urls.json").read_text())
+        layers = layers if isinstance(layers, list) else layers.get("layers", layers)
+        tehsil_data = json.loads((meta / "tehsil_data.json").read_text())
+    district, tehsil = geoserver_name(resolved["district"]), geoserver_name(resolved["tehsil"])
+    print(f"{resolved['state']} / {resolved['district']} / {resolved['tehsil']} -> {out_dir}"
+          + (" (WFS only: no catalog, no stats sheets)" if args.wfs_only else ""))
     layer_map = yaml.safe_load((SKILL_DIR / "references" / "layer_map.yaml").read_text())
 
     all_stems = sorted(p.stem for p in CONFIG_DIR.glob("*.yaml"))
@@ -142,11 +170,19 @@ def main() -> None:
         if target is None:
             print(f"  {stem:34} vector: none on prod (layer_map: null)")
             continue
+        def wfs_match(type_name):
+            workspace, name = type_name.format(district=district, tehsil=tehsil).split(":", 1)
+            return {"layer_name": name, "layer_url": GEOSERVER_WFS.format(workspace=workspace, name=name),
+                    "layer_version": "wfs"}
+
         if "wfs" in target:
-            # On prod GeoServer but not in the generated-layer catalog.
-            workspace, name = target["wfs"].format(district=district, tehsil=tehsil).split(":", 1)
-            match = {"layer_name": name, "layer_url": GEOSERVER_WFS.format(workspace=workspace, name=name),
-                     "layer_version": "wfs"}
+            # On prod GeoServer but never in the generated-layer catalog.
+            match = wfs_match(target["wfs"])
+        elif args.wfs_only:
+            if "wfs_fallback" not in target:
+                print(f"  {stem:34} vector: skipped (no wfs_fallback name in layer_map)")
+                continue
+            match = wfs_match(target["wfs_fallback"])
         else:
             pattern = re.compile(target["layer"].format(district=district, tehsil=tehsil))
             candidates = [
@@ -160,6 +196,10 @@ def main() -> None:
                     return int(found.group(1)) if found else 0
                 candidates.sort(key=year, reverse=True)
             match = candidates[0] if candidates else None
+            if match is None and "wfs_fallback" in target:
+                # The catalog drops some layers GeoServer still serves.
+                match = wfs_match(target["wfs_fallback"])
+                match["layer_version"] = "wfs (not in catalog)"
             if match is None:
                 print(f"  {stem:34} vector: NOT FOUND ({target['dataset']} / {pattern.pattern})")
                 continue

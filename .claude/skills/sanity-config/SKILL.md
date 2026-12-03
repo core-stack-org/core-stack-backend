@@ -143,7 +143,18 @@ This writes `metadata/` (layer catalog + `tehsil_data.json`, which holds every
 stats sheet as JSON), `vector/<stem>.geojson` and `stats.xlsx`. Which vector
 layer belongs to which config lives in `references/layer_map.yaml` (it also
 supports picking the newest year-suffixed layer and fetching layers missing
-from the catalog straight from GeoServer WFS). If a config reports `NOT FOUND`,
+from the catalog straight from GeoServer WFS by their `wfs_fallback` names).
+A tehsil that isn't active in the API (no catalog, no stats sheets, e.g.
+Latur / Latur) can still be fetched with `--wfs-only`: every layer GeoServer
+has under the `wfs_fallback` names, no key needed, vector rules only.
+
+To fetch and validate a whole set at once, `scripts/fetch_all.sh` fetches every
+tehsil in `references/tehsils.txt` (api or wfs rows, mixed regions) and
+`scripts/run_all.sh` checks the configs, runs the unit tests and validates
+every config on every cached tehsil, saving the report under
+`<cache>/reports/` and printing failed checks per config (`--mutation` adds the
+mutation check). Both take `--cache DIR`; cached layers are kept, so fetch into
+a new directory for fresh prod data. If a config reports `NOT FOUND`,
 check the tehsil's `metadata/generated_layer_urls.json` — either prod lacks the
 layer for that tehsil (fine, use another tehsil) or the map needs updating.
 Jharkhand/Dumka/Masalia and Andhra Pradesh/Ananthapur/Raptadu are known-good

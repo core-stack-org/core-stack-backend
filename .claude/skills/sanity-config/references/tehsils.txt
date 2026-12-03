@@ -1,0 +1,33 @@
+# Tehsils that scripts/fetch_all.sh fetches for sanity testing.
+# state | district | tehsil | source
+#   api  active in the public API: layer catalog, stats sheets, and GeoServer
+#        for layers the catalog drops (needs an API key)
+#   wfs  not active in the API: vector layers straight from GeoServer, no
+#        stats sheets, so only vector rules run (no key needed)
+# Names are the API's labels (fetch_tehsil.py --locations); for wfs rows they
+# must spell the GeoServer names (lowercased, spaces as _, hyphens kept).
+
+# The first five: the tehsils every config was tuned on.
+Andhra Pradesh   | Ananthapur     | Raptadu    | api
+Jharkhand        | Dumka          | Masalia    | api
+Kerala           | Alappuzha      | Kuttanad   | api
+Madhya Pradesh   | Barwani        | Rajpur     | api
+Rajasthan        | Ajmer          | Bhinay     | api
+
+# More regions: Deccan plateau, eastern plateau, Gangetic plain, arid west,
+# north Karnataka, Himalaya, Tamil Nadu coast plain, south Bihar, north-east
+# hills (a hyphenated district name).
+Maharashtra      | Aurangabad     | Paithan    | api
+Odisha           | Anugul         | Athamallik | api
+Uttar Pradesh    | Ballia         | Bairia     | api
+Gujarat          | Banas Kantha   | Danta      | api
+Karnataka        | Bagalkot       | Hungund    | api
+Himachal Pradesh | Kullu          | Banjar     | api
+Tamil Nadu       | Ramanathapuram | Kamudi     | api
+Bihar            | Nalanda        | Hilsa      | api
+Meghalaya        | Ri-Bhoi        | Ribhoi     | api
+
+# Not active in the API; GeoServer has only admin boundaries, MWS and terrain
+# clusters (and an old NREGA upload for Ladpura, not the current pipeline's).
+Maharashtra      | Latur          | Latur      | wfs
+Rajasthan        | Kota           | Ladpura    | wfs
