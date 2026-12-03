@@ -50,9 +50,19 @@ from .local_layer_serving import (
 # Create your views here.
 
 
+INVALID_GEO_NAME_ERROR = (
+    "State/District/Tehsil must contain only letters, numbers, spaces, "
+    "underscores, hyphens, parentheses, periods, and ampersands."
+)
+
+
 def is_valid_string(value):
     if not value:
         return True
+    if not isinstance(value, str):
+        return False
+    if ".." in value or "/" in value or "\\" in value:
+        return False
 
     cleaned = (
         value.replace(" ", "")
@@ -61,9 +71,10 @@ def is_valid_string(value):
         .replace(")", "")
         .replace(".", "")
         .replace("-", "")
+        .replace("&", "")
     )
 
-    return cleaned.isalpha()
+    return bool(cleaned) and cleaned.isalnum()
 
 
 def is_valid_mws_id(value):
@@ -295,6 +306,15 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
     else:
         layers = layers.filter(is_sync_to_geoserver=True)
 
+    EXCLUDE_DATASET_NAMES = (
+        "LULC_level_1",
+        "LULC_level_2",
+    )
+    layers = layers.exclude(
+        Q(dataset__name__in=EXCLUDE_DATASET_NAMES)
+        | Q(dataset__workspace__in=EXCLUDE_DATASET_NAMES)
+    )
+
     EXCLUDE_LAYER_KEYWORDS = [
         "run_off",
         "evapotranspiration",
@@ -380,7 +400,13 @@ def fetch_generated_layer_urls(state_name, district_name, block_name):
             ):
                 latest_layers[name] = (is_synced, entry)
 
-    return [entry for _, entry in latest_layers.values()]
+    return sorted(
+        (entry for _, entry in latest_layers.values()),
+        key=lambda item: (
+            str(item.get("dataset_name") or "").lower(),
+            str(item.get("layer_name") or "").lower(),
+        ),
+    )
 
 
 def _asset_file_format(path_or_url):

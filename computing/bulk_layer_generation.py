@@ -198,7 +198,35 @@ LOCAL_TASK_DATASETS = {
     "computing.tree_in_grassland.tree_in_grassland_local_compute.generate_tree_in_grassland_local": (
         "Tree in Grassland",
     ),
+    "computing.drought.drought_local_compute.calculate_drought_local": ("Drought",),
     "computing.drought.drought_causality_local.drought_causality_local": ("Drought Causality",),
+}
+
+# Task-to-dataset mappings used by get_layer_sync_filter when a pipeline is
+# GEE-backed (intentionally absent from LOCAL_TASK_DATASETS so local
+# skip-existing and local regeneration do not treat it as a local task) or is a
+# multi-mode task without a single local regeneration target.
+SYNC_TASK_DATASETS = {
+    "computing.misc.ndvi_time_series.ndvi_timeseries": ("NDVI Timeseries",),
+    "computing.clart.clart.generate_clart_layer": ("CLART",),
+    "computing.drought.drought.calculate_drought": ("Drought",),
+    "computing.crop_grid.crop_grid.create_crop_grids": ("Crop GridXlulc",),
+    "computing.mws.mws.mws_layer": ("MWS",),
+    "computing.misc.admin_boundary.generate_tehsil_shape_file_data": (
+        "Admin Boundary",
+    ),
+    "computing.mws.generate_hydrology.generate_hydrology": ("Hydrology",),
+    "computing.mws.generate_hydrology_local.generate_hydrology": ("Hydrology",),
+    "computing.misc.antyodaya.pipeline.generate_antyodaya_layer_task": (
+        "Antyodaya 2020",
+    ),
+    "computing.misc.facilities.pipeline.generate_facilities_proximity_task": (
+        "Facilities Proximity",
+    ),
+    "computing.misc.livestocks.pipeline.generate_livestocks_layer_task": (
+        "Livestock Census",
+        "Livestock Census 2019",
+    ),
 }
 
 
@@ -272,17 +300,39 @@ HYDROLOGY_SYNC_LAYER_PREFIXES = {
 def get_layer_sync_filter(name: str) -> tuple[tuple[str, ...], str | None]:
     """
     (dataset names, layer-name prefix or None) selecting the Layer rows a bulk
-    pipeline produces, for pushing them to GeoServer.
+    pipeline produces, for pushing them to GeoServer or syncing STAC.
+
+    Resolves both local and GEE pipeline names so ``layer_type`` filters work
+    for local-only, shared, and GEE-only layers alike.
     """
     if name in HYDROLOGY_SYNC_LAYER_PREFIXES:
         return HYDROLOGY_SYNC_DATASETS, HYDROLOGY_SYNC_LAYER_PREFIXES[name]
-    dataset_names = get_regeneration_dataset_names(name)
-    pipeline = get_pipeline(name, compute="local")
-    prefix = (
-        None
-        if isinstance(pipeline, PipelineSpec)
-        else LOCAL_TASK_LAYER_PREFIXES.get(getattr(pipeline, "name", None))
+
+    pipeline = None
+    for compute in ("local", "gee"):
+        try:
+            pipeline = get_pipeline(name, compute=compute)
+            break
+        except ValueError:
+            continue
+    if pipeline is None:
+        raise ValueError(
+            f"Unknown pipeline '{name}'. Use --list-pipelines "
+            "to see available pipelines."
+        )
+
+    if isinstance(pipeline, PipelineSpec):
+        return pipeline.dataset_names, None
+
+    task_name = getattr(pipeline, "name", None)
+    dataset_names = LOCAL_TASK_DATASETS.get(task_name) or SYNC_TASK_DATASETS.get(
+        task_name
     )
+    if not dataset_names:
+        raise ValueError(
+            f"Sync datasets are not configured for pipeline '{name}'."
+        )
+    prefix = LOCAL_TASK_LAYER_PREFIXES.get(task_name)
     return dataset_names, prefix
 
 
@@ -306,7 +356,10 @@ def layer_exists_locally(name: str, location: Mapping[str, str]) -> bool:
 
 # Dataset names that are alternatives for the same layer (a task writes
 # whichever exists), so having either one counts.
-DATASET_ALIAS_GROUPS = (frozenset({"LULC_v3", "LULC_level_3"}),)
+DATASET_ALIAS_GROUPS = (
+    frozenset({"LULC_v3", "LULC_level_3"}),
+    frozenset({"Livestock Census", "Livestock Census 2019"}),
+)
 
 
 def _required_dataset_groups(dataset_names):

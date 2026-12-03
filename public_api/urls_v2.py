@@ -36,4 +36,19 @@ urlpatterns = [
         api.generate_active_locations_v2,
         name="get_active_locations_v2",
     ),
+    path(
+        "list_tehsils/",
+        api.list_tehsils_v2,
+        name="list_tehsils_v2",
+    ),
+    path(
+        "get_dataset_coverage/",
+        api.get_dataset_coverage_v2,
+        name="get_dataset_coverage_v2",
+    ),
+    path(
+        "get_state_summary/",
+        api.get_state_summary_v2,
+        name="get_state_summary_v2",
+    ),
 ]

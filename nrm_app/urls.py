@@ -48,15 +48,24 @@ You can also create a key at [dashboard.core-stack.org](https://dashboard.core-s
 | Version | Prefix | Response | Use |
 | --- | --- | --- | --- |
 | **v1** | `/api/v1/` | Raw JSON. Errors: `{"error": "..."}`. | Existing integrations |
-| **v2** | `/api/v2/` | `{status, error_message, data}` | New integrations |
+| **v2** | `/api/v2/` | `{status, error_message, request, data}` | New integrations |
 
-v2 tehsil sheets accept `data=croppingdrought_kharif,stream_order`. v2 active locations accept optional `state`, `district`, and `tehsil`. Geometry `data` is a GeoJSON FeatureCollection you can open in QGIS.
+v2 tehsil sheets accept `data=croppingdrought_kharif,stream_order`, plus optional `summary=tehsil` (area-weighted tehsil rollup), `fields=`, `years=` (e.g. `2020-2024`, `2022,2024`, or `latest`), `mws_id=`, `limit=` / `offset=` (lockstep multi-dataset paging), and `compact=true` (omits duplicate per-row unit dicts and hoists shared `annual.time` into `tehsil_time`). Use `get_state_summary` for one area-weighted row per tehsil across an entire state. v2 app-enabled locations (`get_active_locations`) accept optional `state`, `district`, and `tehsil`. Geometry `data` is a GeoJSON FeatureCollection you can open in QGIS.
 
 # First request
 
-1. **List active locations** — tehsils with published GeoServer layers (tabular tehsil & KYL data cover Pan-India where pre-generated).
-2. **Retrieve admin details** or **Retrieve a micro-watershed ID** — if you start from a coordinate.
-3. **List tehsil datasets** or **List MWS geometries** — use the exact place names from step 1 or 2.
+1. **List tehsils and dataset availability** (`list_tehsils`) — list every SOI tehsil in a state (or district) with its ID, micro-watershed count, and boolean availability flags for every dataset.
+2. **Retrieve state summary** (`get_state_summary`) — fetch one server-side area-weighted aggregated row per tehsil across a whole state (or district) for one dataset, with optional `fields=` and `years=`.
+3. **Check dataset coverage** (`get_dataset_coverage`) — cheaply check whether a specific dataset exists across a state's tehsils or Pan-India without downloading dataset payloads.
+4. **Retrieve admin details** or **Retrieve a micro-watershed ID** — if you start from a coordinate, resolve exact `State`, `District`, `Tehsil`, and `mws_id` names across Pan-India tehsils.
+5. **List tehsil datasets** or **List MWS geometries** — query any Pan-India tehsil with pre-generated data using those place names (pass `summary=tehsil` for tehsil-level rollups).
+6. **List app-enabled locations** (`get_active_locations`) — optional list of tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface (**not** a dataset coverage list; Pan-India tehsils beyond this list also have generated data).
+
+# Prefer tabular APIs over geometries and layers
+
+Use the regular tabular and summary APIs (`list_tehsils`, `get_state_summary`, `get_dataset_coverage`, `get_tehsil_data`, `get_mws_data`, `get_mws_kyl_indicators`, `get_waterbodies_data_by_admin`, `get_waterbody_data`, `get_admin_details_by_latlon`, `get_mwsid_by_latlon`) whenever possible — **do not** fetch geometries (`get_mws_geometries`, `get_village_geometries`, `get_waterbody_geometries`) or download raw GIS layers (`get_generated_layer_urls`) to run spatial operations unless actual map rendering or custom geometry computation is strictly necessary.
+
+The regular APIs already expose village names, tehsil/district/state names, pre-computed areas and indicators, and relational links between micro-watersheds, villages/Gram Panchayats (`mws_intersect_villages`, `village_gp`), and waterbodies (`mws_intersect_swb`, `MWS_UID` on waterbody records). LLM/MCP agents in particular should stay on the regular tabular/summary endpoints unless the user explicitly asks for polygons, GIS files, or map visualization.
 
 # Multi-tehsil analysis & overlapping MWS boundaries
 
