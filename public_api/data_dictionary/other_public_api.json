@@ -444,8 +444,8 @@
     }
   },
   "get_active_locations_api": {
-    "name": "Get Active Locations",
-    "description": "Returns the states, districts, and blocks or tehsils available for selection, including their identifiers and display labels.",
+    "name": "Get App-Enabled Locations",
+    "description": "Returns the states, districts, and blocks or tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface, including their identifiers and display labels. This is not a dataset coverage list; CoRE Stack has generated datasets across Pan-India tehsils beyond the locations returned here.",
     "type": "object",
     "variables": {
       "data": {
@@ -1089,6 +1089,344 @@
                 }
               }
             }
+          }
+        }
+      },
+      "error_message": {
+        "description": "Error details when the request fails; null when there is no error.",
+        "type": "string",
+        "unit": ""
+      },
+      "status": {
+        "description": "Indicates whether the API request succeeded.",
+        "type": "string",
+        "unit": ""
+      }
+    }
+  },
+  "list_tehsils_api": {
+    "name": "List Tehsils",
+    "description": "Lists every Survey of India (SOI) tehsil in a state (optionally filtered by district) with its tehsil ID, micro-watershed count, servable layer count, app/KYL-enabled flag, and boolean availability flags for every CoRE Stack dataset.",
+    "type": "object",
+    "variables": {
+      "data": {
+        "description": "Tehsil inventory payload.",
+        "type": "object",
+        "variables": {
+          "state": {
+            "description": "Canonical SOI state name.",
+            "type": "string",
+            "unit": ""
+          },
+          "state_id": {
+            "description": "SOI state identifier.",
+            "type": "integer",
+            "unit": ""
+          },
+          "district_filter": {
+            "description": "District name filter applied, or null for whole state.",
+            "type": "string",
+            "unit": ""
+          },
+          "tehsil_count": {
+            "description": "Number of tehsils returned.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "tehsils[]": {
+            "description": "Per-tehsil inventory entries with watershed counts and dataset availability flags.",
+            "type": "object",
+            "variables": {
+              "tehsil_id": {
+                "description": "SOI tehsil identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "tehsil": {
+                "description": "Exact SOI tehsil name to pass to dataset routes.",
+                "type": "string",
+                "unit": ""
+              },
+              "district_id": {
+                "description": "SOI district identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "district": {
+                "description": "Exact SOI district name to pass to dataset routes.",
+                "type": "string",
+                "unit": ""
+              },
+              "app_enabled": {
+                "description": "Whether the tehsil is enabled in the CoRE Stack app / KYL UI (not a dataset coverage flag).",
+                "type": "boolean",
+                "unit": ""
+              },
+              "watershed_count": {
+                "description": "Number of overlapping micro-watersheds in the tehsil, or null if not yet generated.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "layer_count": {
+                "description": "Number of servable geospatial layers for this tehsil.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "datasets": {
+                "description": "Map of canonical dataset key to boolean availability flag.",
+                "type": "object",
+                "unit": ""
+              }
+            }
+          }
+        }
+      },
+      "error_message": {
+        "description": "Error details when the request fails; null when there is no error.",
+        "type": "string",
+        "unit": ""
+      },
+      "status": {
+        "description": "Indicates whether the API request succeeded.",
+        "type": "string",
+        "unit": ""
+      }
+    }
+  },
+  "get_dataset_coverage_api": {
+    "name": "Get Dataset Coverage",
+    "description": "Cheaply checks availability of a single CoRE Stack dataset across a state's tehsils (when state is provided) or Pan-India per-state summary (when state is omitted), without downloading dataset payloads.",
+    "type": "object",
+    "variables": {
+      "data": {
+        "description": "Dataset coverage summary payload.",
+        "type": "object",
+        "variables": {
+          "dataset": {
+            "description": "Canonical dataset key checked.",
+            "type": "string",
+            "unit": ""
+          },
+          "state": {
+            "description": "Canonical SOI state name, or null for Pan-India summary.",
+            "type": "string",
+            "unit": ""
+          },
+          "total_tehsils": {
+            "description": "Total SOI tehsils in scope.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "available_tehsils": {
+            "description": "Number of tehsils where the dataset is available.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "missing_tehsils": {
+            "description": "Number of tehsils where the dataset is not available.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "coverage_pct": {
+            "description": "Percentage of tehsils in scope where the dataset is available.",
+            "type": "number",
+            "unit": "%"
+          },
+          "tehsils[]": {
+            "description": "Per-tehsil availability entries (returned when state is specified).",
+            "type": "object",
+            "variables": {
+              "tehsil_id": {
+                "description": "SOI tehsil identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "tehsil": {
+                "description": "Exact SOI tehsil name.",
+                "type": "string",
+                "unit": ""
+              },
+              "district_id": {
+                "description": "SOI district identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "district": {
+                "description": "Exact SOI district name.",
+                "type": "string",
+                "unit": ""
+              },
+              "available": {
+                "description": "Whether the dataset is available for this tehsil.",
+                "type": "boolean",
+                "unit": ""
+              },
+              "watershed_count": {
+                "description": "Number of overlapping micro-watersheds in the tehsil.",
+                "type": "integer",
+                "unit": "count"
+              }
+            }
+          },
+          "states[]": {
+            "description": "Per-state coverage summaries (returned when state is omitted).",
+            "type": "object",
+            "variables": {
+              "state_id": {
+                "description": "SOI state identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "state": {
+                "description": "Canonical SOI state name.",
+                "type": "string",
+                "unit": ""
+              },
+              "total_tehsils": {
+                "description": "Total SOI tehsils in the state.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "available_tehsils": {
+                "description": "Tehsils with the dataset available.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "missing_tehsils": {
+                "description": "Tehsils without the dataset.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "coverage_pct": {
+                "description": "Percentage of tehsils in the state with the dataset.",
+                "type": "number",
+                "unit": "%"
+              }
+            }
+          }
+        }
+      },
+      "error_message": {
+        "description": "Error details when the request fails; null when there is no error.",
+        "type": "string",
+        "unit": ""
+      },
+      "status": {
+        "description": "Indicates whether the API request succeeded.",
+        "type": "string",
+        "unit": ""
+      }
+    }
+  },
+  "get_state_summary_api": {
+    "name": "Get State Summary",
+    "description": "Returns one server-side aggregated row per tehsil across an entire state (or district) for one tehsil dataset, using MWS area weights from each tehsil's mws sheet and exposing per-field aggregation_methods, units, hoisted time, and missing_tehsils.",
+    "type": "object",
+    "variables": {
+      "data": {
+        "description": "State-wide per-tehsil aggregated summary payload.",
+        "type": "object",
+        "variables": {
+          "state": {
+            "description": "Canonical SOI state name.",
+            "type": "string",
+            "unit": ""
+          },
+          "state_id": {
+            "description": "SOI state identifier.",
+            "type": "integer",
+            "unit": ""
+          },
+          "district_filter": {
+            "description": "District filter applied, or null for whole state.",
+            "type": "string",
+            "unit": ""
+          },
+          "dataset": {
+            "description": "Canonical dataset key aggregated.",
+            "type": "string",
+            "unit": ""
+          },
+          "tehsil_count": {
+            "description": "Total SOI tehsils in scope.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "tehsils_with_data": {
+            "description": "Number of tehsils with aggregated data returned.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "tehsils_missing_data": {
+            "description": "Number of tehsils missing this dataset.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "time": {
+            "description": "Shared annual time axis when identical across tehsils.",
+            "type": "array<string>",
+            "unit": "agricultural_year"
+          },
+          "units": {
+            "description": "Unit for each aggregated field.",
+            "type": "object",
+            "unit": ""
+          },
+          "aggregation_methods": {
+            "description": "Aggregation rule applied per field (area_weighted_mean, sum, min, max, area_weighted_mode).",
+            "type": "object",
+            "unit": ""
+          },
+          "tehsils[]": {
+            "description": "One aggregated summary object per tehsil with data.",
+            "type": "object",
+            "variables": {
+              "tehsil_id": {
+                "description": "SOI tehsil identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "tehsil": {
+                "description": "Exact SOI tehsil name.",
+                "type": "string",
+                "unit": ""
+              },
+              "district_id": {
+                "description": "SOI district identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "district": {
+                "description": "Exact SOI district name.",
+                "type": "string",
+                "unit": ""
+              },
+              "watershed_count": {
+                "description": "Number of overlapping micro-watersheds aggregated.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "total_mws_area_ha": {
+                "description": "Sum of overlapping MWS areas in the tehsil.",
+                "type": "number",
+                "unit": "ha"
+              },
+              "annual": {
+                "description": "Aggregated annual series aligned to data.time (for annual datasets).",
+                "type": "object",
+                "unit": ""
+              },
+              "values": {
+                "description": "Aggregated scalar values (for non-annual datasets).",
+                "type": "object",
+                "unit": ""
+              }
+            }
+          },
+          "missing_tehsils[]": {
+            "description": "Tehsils in scope that did not have data for the requested dataset.",
+            "type": "object",
+            "unit": ""
           }
         }
       },

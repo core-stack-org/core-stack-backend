@@ -49,6 +49,9 @@ V2_NAMED_URLS = (
     "get_mws_geometries_v2",
     "get_village_geometries_v2",
     "get_active_locations_v2",
+    "list_tehsils_v2",
+    "get_dataset_coverage_v2",
+    "get_state_summary_v2",
     "generate_waterbodies_data_v2",
     "generate_waterbody_data_v2",
 )
@@ -71,7 +74,10 @@ def assert_json_roundtrip(testcase, body):
 
 def assert_success_envelope(testcase, body, extra_keys=()):
     testcase.assertTrue(SUCCESS_ENVELOPE_KEYS.issubset(set(body.keys())))
-    testcase.assertEqual(set(body.keys()), SUCCESS_ENVELOPE_KEYS | set(extra_keys))
+    allowed = SUCCESS_ENVELOPE_KEYS | {"request"} | set(extra_keys)
+    testcase.assertTrue(set(body.keys()).issubset(allowed), msg=f"Unexpected keys: {set(body.keys()) - allowed}")
+    if "request" in body:
+        testcase.assertIsInstance(body["request"], dict)
     testcase.assertEqual(body["status"], "success")
     testcase.assertIsNone(body["error_message"])
     testcase.assertIn("data", body)

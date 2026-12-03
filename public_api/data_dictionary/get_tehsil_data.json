@@ -5,31 +5,31 @@
     "variables": {
       "contact_person": {
         "type": "string",
-        "description":"name of the primary contact person at the organisation"
+        "description": "name of the primary contact person at the organisation"
       },
       "created_at": {
         "type": "string",
-        "description":"date the organisation record was registered in the system"
+        "description": "date the organisation record was registered in the system"
       },
       "domains": {
         "type": "string",
-        "description":"array of agroecological practice domains the organisation works in ( Agroforestry, Cultivation practices, Extension services, Fisheries, Livelihoods, Livestock management, Pasture lands, Seed management, Soil conservation, Watershed management)"
+        "description": "array of agroecological practice domains the organisation works in ( Agroforestry, Cultivation practices, Extension services, Fisheries, Livelihoods, Livestock management, Pasture lands, Seed management, Soil conservation, Watershed management)"
       },
       "email": {
         "type": "string",
-        "description":"contact email address of the organisation or representative"
+        "description": "contact email address of the organisation or representative"
       },
       "organization_name": {
         "type": "string",
-        "description":"name of the organisation engaged in agroecological practices"
+        "description": "name of the organisation engaged in agroecological practices"
       },
       "organization_type": {
         "type": "string",
-        "description":"category of organisation"
+        "description": "category of organisation"
       },
       "UID": {
         "type": "string",
-        "description":"unique identifier of micro watershed"
+        "description": "unique identifier of micro watershed"
       }
     }
   },
@@ -1353,43 +1353,48 @@
       },
       "kharif_cropped_area_percent_2017": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2017",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2017 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2018": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2018",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2018 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2019": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2019",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2019 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2020": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2020",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2020 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2021": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2021",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2021 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2022": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2022",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2022 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2023": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2023",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2023 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_area_percent_2024": {
         "type": "float",
-        "description": "percent of area cropped kharif for 2024",
-        "unit": "percent"
+        "description": "Kharif-sown area in 2024 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
+      },
+      "kharif_cropped_area_percent_2025": {
+        "type": "float",
+        "description": "Kharif-sown area in 2025 as a percentage of the micro-watershed's 2017-2024 normal (mean) Kharif-sown area (not % of total watershed area; can exceed 100% in above-normal sowing years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+        "unit": "% of 2017-2024 normal kharif area"
       },
       "kharif_cropped_sqkm_2017": {
         "type": "float",
@@ -2388,7 +2393,6 @@
         "description": "unique identifier of micro watershed."
       }
     }
-
   },
   "hydrological_annual": {
     "description": "Annual water balance map for India. Data to compute the water balance for each microwatershed as rainfall - evapotranspiration - runoff, along with the specific yield obtained from aquifer data are used to estimate the change in depth to water. Note that this only takes the vertical flux into account and hence is likely to suffer from accuracy issues in the absence of accounting for lateral flow through the underlying aquifer. \n\nThe vector data contains timeseries of annual mean precipitation (in mm), runoff (in mm), evapotranspiration (in mm), water balance (in mm), and cumulative water balance since 2017 as an indicator of cumulative surplus or deficit, for each microwatershed.\n\nDetails of methodology can be found in the technical manual and the codebase on [github](https://github.com/core-stack-org/core-stack-backend/blob/main/computing/mws/well_depth.py).",
@@ -3088,18 +3092,17 @@
     "variables": {
       "link_to_conflict": {
         "type": "string",
-        "description":"URL link to the conflict"
+        "description": "URL link to the conflict"
       },
       "title_of_conflict": {
         "type": "string",
-        "description":"title / headline of the conflict"
+        "description": "title / headline of the conflict"
       },
       "UID": {
         "type": "string",
-        "description":"unique identifier of micro watershed"
+        "description": "unique identifier of micro watershed"
       }
     }
-
   },
   "livestock": {
     "description": "Livestock are a central part of the rural economy -- a store of savings, insurance against crop failure, a daily income through milk, and a livelihood base for landless and marginal households. The Livestock Census, conducted periodically by the Department of Animal Husbandry and Dairying together with the State Governments and Union Territories, is the principal source of livestock data in the country. This layer publishes village-level headcounts from the 20th Livestock Census (reference year 2019) for the five major species groups -- cattle, buffalo, sheep, goat, and pig. It complements the land, water, and facilities layers, since grazing pressure bears on commons and watershed health, livestock water demand matters for water budgeting, and dairy and meat production potential depends on the local livestock mix.",
@@ -3180,9 +3183,28 @@
     }
   },
   "lulc_vector": {
-    "description": "Land Use Land Cover Vector",
+    "description": "Land Use Land Cover (LULC v4, Level 3, 10 m) per-watershed class areas for agricultural years 2017-2018 through 2025-2026 (indexed by start year 2017-2025). 13-class legend: 1=Built-up, 2=Kharif water, 3=Kharif+Rabi water, 4=Kharif+Rabi+Zaid water, 5=Cropland, 6=Trees/Forest, 7=Barren land, 8=Single Kharif crop, 9=Single Non-Kharif crop, 10=Double crop, 11=Triple/Annual/Perennial crop, 12=Shrubs/Scrubs, 13=Plantation.",
     "type": "vector",
+    "legend": {
+      "1": "Built-up",
+      "2": "Kharif water",
+      "3": "Kharif + Rabi water",
+      "4": "Kharif + Rabi + Zaid water",
+      "5": "Cropland",
+      "6": "Trees / Forest",
+      "7": "Barren land",
+      "8": "Single Kharif crop",
+      "9": "Single Non-Kharif crop",
+      "10": "Double cropping",
+      "11": "Triple / Annual / Perennial cropping",
+      "12": "Shrubs / Scrubs",
+      "13": "Plantation"
+    },
     "variables": {
+      "UID": {
+        "type": "string",
+        "description": "unique identifier of micro watershed"
+      },
       "area_in_ha": {
         "type": "float",
         "description": "area in hectares",
@@ -3190,391 +3212,588 @@
       },
       "barrenlands_area_in_ha_2017": {
         "type": "float",
-        "description": "barren land area for 2017"
+        "description": "barren land area (class 7) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2018": {
         "type": "float",
-        "description": "barren land area for 2018"
+        "description": "barren land area (class 7) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2019": {
         "type": "float",
-        "description": "barren land area for 2019"
+        "description": "barren land area (class 7) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2020": {
         "type": "float",
-        "description": "barren land area for 2020"
+        "description": "barren land area (class 7) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2021": {
         "type": "float",
-        "description": "barren land area for 2021"
+        "description": "barren land area (class 7) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2022": {
         "type": "float",
-        "description": "barren land area for 2022"
+        "description": "barren land area (class 7) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2023": {
         "type": "float",
-        "description": "barren land area for 2023"
+        "description": "barren land area (class 7) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "barrenlands_area_in_ha_2024": {
         "type": "float",
-        "description": "barren land area for 2024"
+        "description": "barren land area (class 7) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "barrenlands_area_in_ha_2025": {
+        "type": "float",
+        "description": "barren land area (class 7) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2017": {
         "type": "float",
-        "description": "built up area for 2017"
+        "description": "built-up area (class 1) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2018": {
         "type": "float",
-        "description": "built up area for 2018"
+        "description": "built-up area (class 1) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2019": {
         "type": "float",
-        "description": "built up area for 2019"
+        "description": "built-up area (class 1) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2020": {
         "type": "float",
-        "description": "built up area for 2020"
+        "description": "built-up area (class 1) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2021": {
         "type": "float",
-        "description": "built up area for 2021"
+        "description": "built-up area (class 1) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2022": {
         "type": "float",
-        "description": "built up area for 2022"
+        "description": "built-up area (class 1) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2023": {
         "type": "float",
-        "description": "built up area for 2023"
+        "description": "built-up area (class 1) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "built-up_area_in_ha_2024": {
         "type": "float",
-        "description": "built up area for 2024"
+        "description": "built-up area (class 1) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "built-up_area_in_ha_2025": {
+        "type": "float",
+        "description": "built-up area (class 1) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2017": {
         "type": "float",
-        "description": "cropland area for 2017"
+        "description": "general cropland area (class 5) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2018": {
-        "type": "integer",
-        "description": "cropland area for 2018"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2019": {
-        "type": "integer",
-        "description": "cropland area for 2019"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2020": {
-        "type": "integer",
-        "description": "cropland area for 2020"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2021": {
-        "type": "integer",
-        "description": "cropland area for 2021"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2022": {
-        "type": "integer",
-        "description": "cropland area for 2022"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2023": {
-        "type": "integer",
-        "description": "cropland area for 2023"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "cropland_area_in_ha_2024": {
-        "type": "integer",
-        "description": "cropland area for 2024"
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "cropland_area_in_ha_2025": {
+        "type": "float",
+        "description": "general cropland area (class 5) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2017": {
         "type": "float",
-        "description": "double cropped area for 2017"
+        "description": "double-cropped area (class 10) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2018": {
         "type": "float",
-        "description": "double cropped area for 2018"
+        "description": "double-cropped area (class 10) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2019": {
         "type": "float",
-        "description": "double cropped area for 2019"
+        "description": "double-cropped area (class 10) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2020": {
         "type": "float",
-        "description": "double cropping area for 2020"
+        "description": "double-cropped area (class 10) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2021": {
         "type": "float",
-        "description": "double cropping area for 2021"
+        "description": "double-cropped area (class 10) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2022": {
         "type": "float",
-        "description": "double cropping area for 2022"
+        "description": "double-cropped area (class 10) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2023": {
         "type": "float",
-        "description": "double cropping area for 2023"
+        "description": "double-cropped area (class 10) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "doubly_cropped_area_in_ha_2024": {
         "type": "float",
-        "description": "double cropped area for 2024"
+        "description": "double-cropped area (class 10) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "doubly_cropped_area_in_ha_2025": {
+        "type": "float",
+        "description": "double-cropped area (class 10) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2017": {
         "type": "float",
-        "description": "kharif water area for 2017"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2018": {
         "type": "float",
-        "description": "kharif water area for 2018"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2019": {
         "type": "float",
-        "description": "kharif water area for 2019"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2020": {
         "type": "float",
-        "description": "kharif water area for 2020"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2021": {
         "type": "float",
-        "description": "kharif water area for 2021"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2022": {
         "type": "float",
-        "description": "kharif water area for 2022"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2023": {
         "type": "float",
-        "description": "kharif water area for 2023"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "k_water_area_in_ha_2024": {
         "type": "float",
-        "description": "kharif water area for 2024"
+        "description": "kharif-only surface water area (class 2) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "k_water_area_in_ha_2025": {
+        "type": "float",
+        "description": "kharif-only surface water area (class 2) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2017": {
         "type": "float",
-        "description": "kharif and rabi water area for 2017"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2018": {
         "type": "float",
-        "description": "kharif and rabi water area for 2018"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2019": {
         "type": "float",
-        "description": "kharif and rabi water area for 2019"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2020": {
         "type": "float",
-        "description": "kharif and rabi water area for 2020"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2021": {
         "type": "float",
-        "description": "kharif and rabi water area for 2021"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2022": {
         "type": "float",
-        "description": "kharif and rabi water area for 2022"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2023": {
         "type": "float",
-        "description": "kharif and rabi water area for 2023"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "kr_water_area_in_ha_2024": {
         "type": "float",
-        "description": "kharif and rabi water area for 2024"
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "kr_water_area_in_ha_2025": {
+        "type": "float",
+        "description": "kharif+rabi surface water area (class 3) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2017": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2017"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2018": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2018"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2019": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2019"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2020": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2020"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2021": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2021"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2022": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2022"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2023": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2023"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "krz_water_area_in_ha_2024": {
         "type": "float",
-        "description": "kharif, rabi and zaid water area for 2024"
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "krz_water_area_in_ha_2025": {
+        "type": "float",
+        "description": "kharif+rabi+zaid perennial surface water area (class 4) for agricultural year 2025-2026",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2017": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2017-2018",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2018": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2018-2019",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2019": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2019-2020",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2020": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2020-2021",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2021": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2021-2022",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2022": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2022-2023",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2023": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2023-2024",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2024": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "plantation_area_in_ha_2025": {
+        "type": "float",
+        "description": "plantation area (class 13, LULC v4) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2017": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2017"
+        "description": "shrub and scrub area (class 12) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2018": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2018"
+        "description": "shrub and scrub area (class 12) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2019": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2019"
+        "description": "shrub and scrub area (class 12) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2020": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2020"
+        "description": "shrub and scrub area (class 12) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2021": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2021"
+        "description": "shrub and scrub area (class 12) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2022": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2022"
+        "description": "shrub and scrub area (class 12) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2023": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2023"
+        "description": "shrub and scrub area (class 12) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "shrub_scrub_area_in_ha_2024": {
         "type": "float",
-        "description": "shrubs and shrubs area for 2024"
+        "description": "shrub and scrub area (class 12) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "shrub_scrub_area_in_ha_2025": {
+        "type": "float",
+        "description": "shrub and scrub area (class 12) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2017": {
         "type": "float",
-        "description": "single kharif cropped area for 2017"
+        "description": "single kharif cropped area (class 8) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2018": {
         "type": "float",
-        "description": "single kharif cropped area for 2018"
+        "description": "single kharif cropped area (class 8) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2019": {
         "type": "float",
-        "description": "single kharif cropped area for 2019"
+        "description": "single kharif cropped area (class 8) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2020": {
         "type": "float",
-        "description": "single kharif cropped area for 2020"
+        "description": "single kharif cropped area (class 8) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2021": {
         "type": "float",
-        "description": "single kharif cropped area for 2021"
+        "description": "single kharif cropped area (class 8) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2022": {
         "type": "float",
-        "description": "single kharif cropped area for 2022"
+        "description": "single kharif cropped area (class 8) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2023": {
         "type": "float",
-        "description": "single kharif cropped area for 2023"
+        "description": "single kharif cropped area (class 8) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "single_kharif_cropped_area_in_ha_2024": {
         "type": "float",
-        "description": "single kharif cropped area for 2024"
+        "description": "single kharif cropped area (class 8) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "single_kharif_cropped_area_in_ha_2025": {
+        "type": "float",
+        "description": "single kharif cropped area (class 8) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2017": {
         "type": "float",
-        "description": "single non kharif cropped area for 2017"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2018": {
         "type": "float",
-        "description": "single non kharif cropped area for 2018"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2019": {
         "type": "float",
-        "description": "single non kharif cropped area for 2019"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2020": {
         "type": "float",
-        "description": "single non kharif cropped area for 2020"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2021": {
         "type": "float",
-        "description": "single non kharif cropped area for 2021"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2022": {
         "type": "float",
-        "description": "single non kharif cropped area for 2022"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2023": {
         "type": "float",
-        "description": "single non kharif cropped area for 2023"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "single_non_kharif_cropped_area_in_ha_2024": {
         "type": "float",
-        "description": "single non kharif cropped area for 2024"
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "single_non_kharif_cropped_area_in_ha_2025": {
+        "type": "float",
+        "description": "single non-kharif cropped area (class 9) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2017": {
         "type": "float",
-        "description": "tree to tree area for 2017"
+        "description": "trees and forest area (class 6) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2018": {
         "type": "float",
-        "description": "tree to tree area for 2018"
+        "description": "trees and forest area (class 6) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2019": {
         "type": "float",
-        "description": "tree to tree area for 2019"
+        "description": "trees and forest area (class 6) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2020": {
         "type": "float",
-        "description": "tree area(changed) for 2020"
+        "description": "trees and forest area (class 6) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2021": {
         "type": "float",
-        "description": "tree area(changed) for 2021"
+        "description": "trees and forest area (class 6) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2022": {
         "type": "float",
-        "description": "tree area(changed) for 2022"
+        "description": "trees and forest area (class 6) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2023": {
         "type": "float",
-        "description": "tree area(changed) for 2023"
+        "description": "trees and forest area (class 6) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "tree_forest_area_in_ha_2024": {
         "type": "float",
-        "description": "tree to tree area for 2024"
+        "description": "trees and forest area (class 6) for agricultural year 2024-2025",
+        "unit": "hectares"
+      },
+      "tree_forest_area_in_ha_2025": {
+        "type": "float",
+        "description": "trees and forest area (class 6) for agricultural year 2025-2026",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2017": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2017"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2017-2018",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2018": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2018"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2018-2019",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2019": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2019"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2019-2020",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2020": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2020"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2020-2021",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2021": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2021"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2021-2022",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2022": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2022"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2022-2023",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2023": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2023"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2023-2024",
+        "unit": "hectares"
       },
       "triply_cropped_area_in_ha_2024": {
         "type": "float",
-        "description": "tripple/annual/perennial cropping area for 2024"
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2024-2025",
+        "unit": "hectares"
       },
-      "UID": {
-        "type": "string",
-        "description": "unique identifier"
+      "triply_cropped_area_in_ha_2025": {
+        "type": "float",
+        "description": "triple/annual/perennial cropped area (class 11) for agricultural year 2025-2026",
+        "unit": "hectares"
       }
     }
   },
@@ -5818,114 +6037,114 @@
     }
   },
   "solar_power": {
-  "description": "Utility-scale solar power projects in India (operating, under construction and proposed), from the Global Energy Monitor Global Solar Power Tracker. Published by Global Energy Monitor; re-published here.",
-  "type": "vector",
-  "variables": {
-    "Associated Storage": {
-      "type": "string",
-      "description": "True if a project phase has existing or planned co-located storage"
-    },
-    "Capacity (MW)": {
-      "type": "float",
-      "description": "Nameplate capacity, or best available data, of the phase in megawatts rounded to its nearest tenth.",
-      "unit": "MW"
-    },
-    "Capacity Rating": {
-      "type": "string",
-      "description": "The reported capacity rating, unknown selected if not provided"
-    },
-    "City": {
-      "type": "string",
-      "description": "City, town, village, or township where project is located"
-    },
-    "Date Last Researched": {
-      "type": "string",
-      "description": "Date that this project was last researched by the researcher"
-    },
-    "GEM location ID": {
-      "type": "string",
-      "description": "GEM generated ID unique for each project"
-    },
-    "GEM phase ID": {
-      "type": "string",
-      "description": "GEM generated ID unique for each phase"
-    },
-    "Hydrogen": {
-      "type": "string",
-      "description": "True if a project phase is dedicated for green hydrogen production"
-    },
-    "Local area (taluk, county)": {
-      "type": "string",
-      "description": "County, taluk, or district where project is located"
-    },
-    "Location accuracy": {
-      "type": "string",
-      "description": "Location is Approximate based on using nearest city or other information in data sources, or Location is Exact when explicitly provided in data source"
-    },
-    "Major area (prefecture, district)": {
-      "type": "string",
-      "description": "Prefecture, district, or municipality where project is located"
-    },
-    "Operator": {
-      "type": "string",
-      "description": "The company that operates the project"
-    },
-    "Other IDs (location)": {
-      "type": "string",
-      "description": "Location identifier from external datasets"
-    },
-    "Other IDs (unit/phase)": {
-      "type": "string",
-      "description": "Unit or Phase identifier from external datasets"
-    },
-    "Other Name(s)": {
-      "type": "string",
-      "description": "Alternative names, including the name in local script"
-    },
-    "Owner": {
-      "type": "string",
-      "description": "The company that directly owns the plant"
-    },
-    "Phase Name": {
-      "type": "string",
-      "description": "Common name of the project phase"
-    },
-    "Project Name": {
-      "type": "string",
-      "description": "Commonly used name"
-    },
-    "Region": {
-      "type": "string",
-      "description": "Region location based on United Nations definition"
-    },
-    "Retired year": {
-      "type": "integer",
-      "description": "Year the plant is or is expected to be taken offline",
-      "unit": "year"
-    },
-    "Start year": {
-      "type": "integer",
-      "description": "Year the project is or is expected to be commissioned",
-      "unit": "year"
-    },
-    "Status": {
-      "type": "string",
-      "description": "Status of the project (operating, construction, pre-construction, announced, shelved, mothballed, retired, cancelled)"
-    },
-    "Subregion": {
-      "type": "string",
-      "description": "Subregion location based on United Nations definition"
-    },
-    "Technology Type": {
-      "type": "string",
-      "description": "If the solar installation uses PV (Photovoltaic) technology to create a current or uses heat from the sun to run a turbine"
-    },
-    "UID": {
-      "type": "string",
-      "description": "unique identifier of micro watershed"
+    "description": "Utility-scale solar power projects in India (operating, under construction and proposed), from the Global Energy Monitor Global Solar Power Tracker. Published by Global Energy Monitor; re-published here.",
+    "type": "vector",
+    "variables": {
+      "Associated Storage": {
+        "type": "string",
+        "description": "True if a project phase has existing or planned co-located storage"
+      },
+      "Capacity (MW)": {
+        "type": "float",
+        "description": "Nameplate capacity, or best available data, of the phase in megawatts rounded to its nearest tenth.",
+        "unit": "MW"
+      },
+      "Capacity Rating": {
+        "type": "string",
+        "description": "The reported capacity rating, unknown selected if not provided"
+      },
+      "City": {
+        "type": "string",
+        "description": "City, town, village, or township where project is located"
+      },
+      "Date Last Researched": {
+        "type": "string",
+        "description": "Date that this project was last researched by the researcher"
+      },
+      "GEM location ID": {
+        "type": "string",
+        "description": "GEM generated ID unique for each project"
+      },
+      "GEM phase ID": {
+        "type": "string",
+        "description": "GEM generated ID unique for each phase"
+      },
+      "Hydrogen": {
+        "type": "string",
+        "description": "True if a project phase is dedicated for green hydrogen production"
+      },
+      "Local area (taluk, county)": {
+        "type": "string",
+        "description": "County, taluk, or district where project is located"
+      },
+      "Location accuracy": {
+        "type": "string",
+        "description": "Location is Approximate based on using nearest city or other information in data sources, or Location is Exact when explicitly provided in data source"
+      },
+      "Major area (prefecture, district)": {
+        "type": "string",
+        "description": "Prefecture, district, or municipality where project is located"
+      },
+      "Operator": {
+        "type": "string",
+        "description": "The company that operates the project"
+      },
+      "Other IDs (location)": {
+        "type": "string",
+        "description": "Location identifier from external datasets"
+      },
+      "Other IDs (unit/phase)": {
+        "type": "string",
+        "description": "Unit or Phase identifier from external datasets"
+      },
+      "Other Name(s)": {
+        "type": "string",
+        "description": "Alternative names, including the name in local script"
+      },
+      "Owner": {
+        "type": "string",
+        "description": "The company that directly owns the plant"
+      },
+      "Phase Name": {
+        "type": "string",
+        "description": "Common name of the project phase"
+      },
+      "Project Name": {
+        "type": "string",
+        "description": "Commonly used name"
+      },
+      "Region": {
+        "type": "string",
+        "description": "Region location based on United Nations definition"
+      },
+      "Retired year": {
+        "type": "integer",
+        "description": "Year the plant is or is expected to be taken offline",
+        "unit": "year"
+      },
+      "Start year": {
+        "type": "integer",
+        "description": "Year the project is or is expected to be commissioned",
+        "unit": "year"
+      },
+      "Status": {
+        "type": "string",
+        "description": "Status of the project (operating, construction, pre-construction, announced, shelved, mothballed, retired, cancelled)"
+      },
+      "Subregion": {
+        "type": "string",
+        "description": "Subregion location based on United Nations definition"
+      },
+      "Technology Type": {
+        "type": "string",
+        "description": "If the solar installation uses PV (Photovoltaic) technology to create a current or uses heat from the sun to run a turbine"
+      },
+      "UID": {
+        "type": "string",
+        "description": "unique identifier of micro watershed"
+      }
     }
-  }
-},
+  },
   "stream_order": {
     "description": "Stream Order Vector",
     "type": "vector",
@@ -6417,108 +6636,108 @@
     }
   },
   "wind_power": {
-  "description": "Utility-scale wind power projects in India (operating, under construction and proposed), from the Global Energy Monitor Global Wind Power Tracker. Published by Global Energy Monitor; re-published here.",
-  "type": "vector",
-  "variables": {
-    "Associated Storage": {
-      "type": "string",
-      "description": "True if storage is associated with a project phase"
-    },
-    "Capacity (MW)": {
-      "type": "float",
-      "description": "Nameplate capacity, or best available data, of the phase in megawatts",
-      "unit": "MW"
-    },
-    "City": {
-      "type": "string",
-      "description": "City, town, village, or township where project is located"
-    },
-    "Date Last Researched": {
-      "type": "string",
-      "description": "Date that this project was last researched by the researcher"
-    },
-    "GEM location ID": {
-      "type": "string",
-      "description": "GEM generated ID unique for each project"
-    },
-    "GEM phase ID": {
-      "type": "string",
-      "description": "GEM generated ID unique for each phase"
-    },
-    "Hydrogen": {
-      "type": "string",
-      "description": "True if a project phase is dedicated for green hydrogen production"
-    },
-    "Installation Type": {
-      "type": "string",
-      "description": "How the wind turbines are installed"
-    },
-    "Local area (taluk, county)": {
-      "type": "string",
-      "description": "County, taluk, or district where project is located"
-    },
-    "Location accuracy": {
-      "type": "string",
-      "description": "Location is Approximate based on using nearest city or other information in data sources, or Location is Exact when explicitly provided in data source"
-    },
-    "Major area (prefecture, district)": {
-      "type": "string",
-      "description": "Prefecture, district, or municipality where project is located"
-    },
-    "Operator": {
-      "type": "string",
-      "description": "The company that operates the project"
-    },
-    "Other IDs (location)": {
-      "type": "string",
-      "description": "Location identifier from external dataset"
-    },
-    "Other IDs (unit/phase)": {
-      "type": "string",
-      "description": "Unit or Phase identifier from external dataset"
-    },
-    "Other Name(s)": {
-      "type": "string",
-      "description": "Alternative names, including the name in local script"
-    },
-    "Owner": {
-      "type": "string",
-      "description": "The company that directly owns the plant"
-    },
-    "Phase Name": {
-      "type": "string",
-      "description": "Common name of the project phase"
-    },
-    "Project Name": {
-      "type": "string",
-      "description": "Commonly used name"
-    },
-    "Region": {
-      "type": "string",
-      "description": "Region location based on United Nations definition"
-    },
-    "Retired year": {
-      "type": "integer",
-      "description": "Year the plant is taken offline",
-      "unit": "year"
-    },
-    "Start year": {
-      "type": "integer",
-      "description": "Year the project is or is expected to be commissioned",
-      "unit": "year"
-    },
-    "Status": {
-      "type": "string",
-      "description": "Status of the project (operating, construction, pre-construction, announced, shelved, mothballed, retired, cancelled)"
-    },
-    "Subregion": {
-      "type": "string",
-      "description": "Subregion location based on United Nations definition"
-    },
-    "UID": {
-      "type": "string",
-      "description": "unique identifier of micro watershed"
+    "description": "Utility-scale wind power projects in India (operating, under construction and proposed), from the Global Energy Monitor Global Wind Power Tracker. Published by Global Energy Monitor; re-published here.",
+    "type": "vector",
+    "variables": {
+      "Associated Storage": {
+        "type": "string",
+        "description": "True if storage is associated with a project phase"
+      },
+      "Capacity (MW)": {
+        "type": "float",
+        "description": "Nameplate capacity, or best available data, of the phase in megawatts",
+        "unit": "MW"
+      },
+      "City": {
+        "type": "string",
+        "description": "City, town, village, or township where project is located"
+      },
+      "Date Last Researched": {
+        "type": "string",
+        "description": "Date that this project was last researched by the researcher"
+      },
+      "GEM location ID": {
+        "type": "string",
+        "description": "GEM generated ID unique for each project"
+      },
+      "GEM phase ID": {
+        "type": "string",
+        "description": "GEM generated ID unique for each phase"
+      },
+      "Hydrogen": {
+        "type": "string",
+        "description": "True if a project phase is dedicated for green hydrogen production"
+      },
+      "Installation Type": {
+        "type": "string",
+        "description": "How the wind turbines are installed"
+      },
+      "Local area (taluk, county)": {
+        "type": "string",
+        "description": "County, taluk, or district where project is located"
+      },
+      "Location accuracy": {
+        "type": "string",
+        "description": "Location is Approximate based on using nearest city or other information in data sources, or Location is Exact when explicitly provided in data source"
+      },
+      "Major area (prefecture, district)": {
+        "type": "string",
+        "description": "Prefecture, district, or municipality where project is located"
+      },
+      "Operator": {
+        "type": "string",
+        "description": "The company that operates the project"
+      },
+      "Other IDs (location)": {
+        "type": "string",
+        "description": "Location identifier from external dataset"
+      },
+      "Other IDs (unit/phase)": {
+        "type": "string",
+        "description": "Unit or Phase identifier from external dataset"
+      },
+      "Other Name(s)": {
+        "type": "string",
+        "description": "Alternative names, including the name in local script"
+      },
+      "Owner": {
+        "type": "string",
+        "description": "The company that directly owns the plant"
+      },
+      "Phase Name": {
+        "type": "string",
+        "description": "Common name of the project phase"
+      },
+      "Project Name": {
+        "type": "string",
+        "description": "Commonly used name"
+      },
+      "Region": {
+        "type": "string",
+        "description": "Region location based on United Nations definition"
+      },
+      "Retired year": {
+        "type": "integer",
+        "description": "Year the plant is taken offline",
+        "unit": "year"
+      },
+      "Start year": {
+        "type": "integer",
+        "description": "Year the project is or is expected to be commissioned",
+        "unit": "year"
+      },
+      "Status": {
+        "type": "string",
+        "description": "Status of the project (operating, construction, pre-construction, announced, shelved, mothballed, retired, cancelled)"
+      },
+      "Subregion": {
+        "type": "string",
+        "description": "Subregion location based on United Nations definition"
+      },
+      "UID": {
+        "type": "string",
+        "description": "unique identifier of micro watershed"
+      }
     }
   }
-}
 }

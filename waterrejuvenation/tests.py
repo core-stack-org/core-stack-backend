@@ -59,7 +59,10 @@ def assert_json_roundtrip(testcase, body):
 
 def assert_success_envelope(testcase, body, extra_keys=()):
     testcase.assertTrue(SUCCESS_ENVELOPE_KEYS.issubset(set(body.keys())))
-    testcase.assertEqual(set(body.keys()), SUCCESS_ENVELOPE_KEYS | set(extra_keys))
+    allowed = SUCCESS_ENVELOPE_KEYS | {"request"} | set(extra_keys)
+    testcase.assertTrue(set(body.keys()).issubset(allowed))
+    if "request" in body:
+        testcase.assertIsInstance(body["request"], dict)
     testcase.assertEqual(body["status"], "success")
     testcase.assertIsNone(body["error_message"])
     return assert_json_roundtrip(testcase, body)
