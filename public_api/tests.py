@@ -249,9 +249,12 @@ class GetMwsDataV2ApiTests(TestCase):
         self.assertEqual(response["Content-Type"].split(";")[0], "application/json")
 
         body = response.json()
-        self.assertEqual(set(body.keys()), {"status", "error_message", "data"})
+        self.assertEqual(
+            set(body.keys()), {"status", "error_message", "request", "data"}
+        )
         self.assertEqual(body["status"], "success")
         self.assertIsNone(body["error_message"])
+        self.assertEqual(body["request"], self.query)
         _assert_fortnight_inner_block(self, body["data"])
 
         # Round-trip JSON encoding of the live response body.
