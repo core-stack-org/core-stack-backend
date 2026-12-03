@@ -1,14 +1,22 @@
 # Mission Antyodaya 2020 layer: village survey answers, feature scores and
-# category clusters. computing/misc/antyodaya/pipeline.py
-# (antyodaya_pipeline.yaml, antyodaya_2020_mapping.yaml) joins the cluster
-# analysis CSV on village_id to the Core Stack standard admin boundary, which
-# supplies the admin columns (index, state_id, district_id, tehsil_id,
-# village_id and the *_name columns; see utilities/pipelines/admin.py), and
-# writes antyodaya_status. Unmatched villages keep null survey values.
+# category clusters.
+#
+# Vector: computing/misc/antyodaya_local_compute.py clips the pan-India
+# Antyodaya GeoPackage (one polygon per village, with the cluster analysis
+# already joined) to the tehsil. Its columns: state_name, district_name,
+# TEHSIL, village_id, village_name, the PC11 state/district/sub-district
+# codes, the survey answers, and a value and High/Medium/Low cluster for
+# every category (*_cat_*) and feature (*_feat_*). Villages without survey
+# data keep null survey values. Kuttanad and Rajpur still serve the previous
+# version (standard-boundary admin columns and antyodaya_status) and fail
+# the schema here until they're regenerated.
+#
+# Excel: the served sheets still have the previous format.
 # stats_generator create_excel_for_antyodaya_20 drops rows without a
 # village_id, drops every *_feat_value except shg_pen_feat_value, renames
 # antyodaya_status to data_availability_status and rounds numbers to 2
-# places.
+# places. It passes the layer's other columns through, so regenerated
+# sheets will take the new schema too.
 layer_name: antyodaya
 sheet_names: [antyodaya]
 
@@ -17,7 +25,7 @@ table_rules:
   # count and the score families. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
-    require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, antyodaya_status, total_hhd, "*_cat_cluster", "*_cat_value", "*_feat_value"]
+    require_all: [state_name, district_name, TEHSIL, village_id, village_name, pc11_state_id, pc11_district_id, pc11_subdistrict_id, total_hhd, "*_cat_cluster", "*_cat_value", "*_feat_cluster", "*_feat_value"]
 
   - name: schema
     applies_to: excel
@@ -25,26 +33,21 @@ table_rules:
 
   # Survey values exist only for matched villages.
   - name: data_only_when_matched
-    applies_to: vector
-    expression: "total_hhd >= 0 and antyodaya_status == 'matched'"
-
-  - name: data_only_when_matched
     applies_to: excel
     expression: "total_hhd >= 0 and data_availability_status == 'matched'"
 
 column_rules:
   # Row index of the village in the standard admin boundary: one per row.
   - name: admin_index
-    applies_to: vector_and_excel
+    applies_to: excel
     data_type: integer
     not_null: true
     unique: true
     fields: [index]
 
-  # Census 2011 village code, one row per village. The vector keeps admin
-  # polygons without a code (antyodaya_status "no village id available"),
-  # whose PC11 state/district/tehsil codes are null too; the Excel export
-  # drops them.
+  # Census 2011 village code, one row per village. The vector keeps polygons
+  # without a code, whose PC11 codes and survey values are null too; the
+  # Excel export drops them.
   - name: village_id
     applies_to: vector
     data_type: integer
@@ -60,12 +63,13 @@ column_rules:
     unique: true
     fields: [village_id]
 
-  # Census 2011 state, district and sub-district codes.
+  # Census 2011 state, district and sub-district codes (null where the
+  # village has no code).
   - name: admin_codes
     applies_to: vector
     data_type: integer
     min_value: 1
-    fields: [state_id, district_id, tehsil_id]
+    fields: [pc11_state_id, pc11_district_id, pc11_subdistrict_id]
 
   - name: admin_codes
     applies_to: excel
@@ -74,19 +78,19 @@ column_rules:
     not_null: true
     fields: [state_id, district_id, tehsil_id]
 
-  # Admin names from the standard boundary; set on every row.
+  # Admin names; set on every row. The vector's tehsil name is TEHSIL (as in
+  # the source; uppercase, or as the source spells it).
   - name: admin_names
-    applies_to: vector_and_excel
+    applies_to: vector
+    data_type: string
+    not_null: true
+    fields: [state_name, district_name, TEHSIL, village_name]
+
+  - name: admin_names
+    applies_to: excel
     data_type: string
     not_null: true
     fields: [state_name, district_name, tehsil_name, village_name]
-
-  - name: status
-    applies_to: vector
-    data_type: string
-    allowed_values: [matched, "no village id available", "no data available for this village"]
-    not_null: true
-    fields: [antyodaya_status]
 
   - name: status
     applies_to: excel
@@ -95,9 +99,17 @@ column_rules:
     not_null: true
     fields: [data_availability_status]
 
-  # Category clusters are normalized to HIGH/MEDIUM/LOW (null when unmatched).
+  # Category and feature clusters: High/Medium/Low in the vector (null when
+  # the village has no survey data). The served sheets still have the
+  # previous HIGH/MEDIUM/LOW.
+  - name: cluster
+    applies_to: vector
+    data_type: string
+    allowed_values: [High, Medium, Low]
+    fields: ["*_cat_cluster", "*_feat_cluster"]
+
   - name: category_cluster
-    applies_to: vector_and_excel
+    applies_to: excel
     data_type: string
     allowed_values: [HIGH, MEDIUM, LOW]
     fields: ["*_cat_cluster"]
@@ -199,10 +211,18 @@ column_rules:
     allowed_values: [Mandis, "Regular market", "Weekly haat"]
     fields: [availability_of_market]
 
-  # Survey areas in hectares (fractional). A village's cultivable area is at
-  # most a few thousand ha; 100,000 ha flags unit errors.
+  # Survey areas in hectares (fractional): *_in_ha in the vector, *_in_hac in
+  # the served sheets. A village's cultivable area is at most a few thousand
+  # ha; 100,000 ha flags unit errors.
   - name: survey_area
-    applies_to: vector_and_excel
+    applies_to: vector
+    data_type: numeric
+    min_value: 0
+    max_value: 100000
+    fields: ["*_in_ha"]
+
+  - name: survey_area
+    applies_to: excel
     data_type: numeric
     min_value: 0
     max_value: 100000
