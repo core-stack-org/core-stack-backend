@@ -14,7 +14,7 @@ from computing.config_loader import (
 )
 
 
-def _env_or_setting(name, default=""):
+def _env_or_setting(name: str, default: str = "") -> str:
     value = None
     if settings is not None:
         try:

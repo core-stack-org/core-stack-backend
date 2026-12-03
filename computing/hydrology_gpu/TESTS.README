@@ -1,0 +1,250 @@
+Tests for computing/hydrology_gpu
+=================================
+
+88 tests: 83 pass, 5 are expected failures (xfail, strict) that document findings (see "Findings the tests record").
+They are property-based (Hypothesis): each test states something that must hold for ANY input in a range, and Hypothesis
+tries many generated inputs, shrinking a failure to a small example. Run from the repository root:
+
+    pytest computing/hydrology_gpu
+
+On a Mac, set DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib first (without it, imports that pull in weasyprint can fail to
+find their system libraries).
+The tests take about 15 seconds.
+
+The plain-language explanation of what is being tested (the curve number method, the 5-day window, the watershed
+averages) is the hydrology primer, a PDF: hardening/hydrology/primer/primer.pdf (it points into the shared basics in
+hardening/primer/primer.pdf).
+
+
+Setting up
+----------
+
+The test libraries are NOT in installation/environment.yml, on purpose: that file builds the production Docker image and
+the installer's environment, and a change to it rebuilds and republishes the image. So install them yourself, once,
+into the environment you run the backend in (the installer calls it `corestackenv`):
+
+    pip install -r installation/requirements-dev.txt        # pytest, pytest-django, hypothesis, typeguard, coverage, pyrefly
+
+Then:
+  - the tests import Django settings, which need the backend's usual configuration (nrm_app/.env). pytest.ini sets
+    DJANGO_SETTINGS_MODULE and turns typeguard on for this package;
+  - run them as shown above. On a machine without a GPU nothing else is needed (see "Running without a GPU");
+  - on a machine WITH CuPy, upstream's `load_tests` hook in computing/hydrology_gpu/__init__.py makes
+    `python manage.py test` discover the test*.py files here. Without the libraries above they cannot be imported, and
+    the run reports import errors for them. Install requirements-dev.txt first, or run them with pytest.
+
+
+How the pieces fit
+------------------
+
+This follows the same pattern as computing/forest_fire.
+
+    reference.py                the ORACLE: a plain-NumPy statement of what the pipeline should compute, written from the
+                                primer's formulas (not copied from the GPU code). Choices the primer flags as open
+                                questions are marked DECISION D1-D4 in its docstring.
+    test_reference.py           properties of the oracle for one pixel
+    test_reference_watersheds.py  properties of the oracle over time and over a watershed's pixels
+    test_against_real_code.py   runs the REAL code (algorithms/runoff.py) and checks it agrees with the oracle
+    test_lulc_mapping.py        properties of lulc_mapping.py (a real module, tested directly)
+    test_clipping.py            real spatial code: outlines -> a raster of watershed ids, rasters placed or read onto the grid,
+                                a raster file clipped to a boundary
+    test_tiling.py              real spatial code: cutting the grid into tiles and combining the pieces
+    test_end_to_end.py          the whole real pipeline (files -> daily series per watershed) on a tiny made-up area,
+                                untiled and tiled, against the oracle
+    strategies.py               shared Hypothesis input generators (small rasters, so a failing example can be worked by hand)
+    conftest.py                 makes the real modules importable and runnable without a GPU (see "Running without a GPU")
+
+A property that fails in test_reference*.py usually means the oracle, or the reading of the primer, is wrong.
+A failure in test_against_real_code.py means the real code disagrees with the oracle.
+
+
+What each test file covers
+--------------------------
+
+test_against_real_code.py (7 tests): the real curve-number and runoff code against the oracle
+  - lookup table, entry by entry (soil group x land cover class)
+  - out-of-range soil and land cover codes are clipped the same way (e.g. the dual soil groups 11-14)
+  - the three retentions S1, S2, S3 from soil, land cover and slope
+  - the moisture term M
+  - runoff Q from rain, 5-day rain and retentions
+  - a missing value (NaN) in any input gives a missing runoff at that pixel and nowhere else
+  - the primer's worked example comes out at 11.8 mm. This also PINS decision D1 (the formula uses P + Ia in the
+    denominator; the textbook has P - Ia, which would give 14.4 mm). Change it on purpose, or not at all.
+
+test_reference.py (19 tests): the oracle, one pixel
+  Curve numbers and retention
+  - every table entry is 0-100; water, flooded vegetation and no-data soil are 0
+  - any soil / land cover code (including out-of-range) gives a table value
+  - dry <= normal <= wet curve number
+  - retention is never negative and never above 592.67 mm; a higher curve number leaves less room;
+    a curve number of 10 or less (water) leaves none
+  - a slope of about 5% leaves the table value alone; steeper ground never lowers the curve number
+  - the three retentions are ordered S1 >= S2 >= S3
+  Runoff
+  - the moisture term is >= 0, and 0 without retention or without prior rain
+  - 0 <= Q <= P; Q = 0 while P < 0.2 S; Q <= P - 0.2 S
+  - more rain today never gives less runoff; wetter ground gives more runoff within one wetness class;
+    crossing into a wetter class never lowers runoff
+  - a water pixel sends all its rain off (Q = P)
+  - scaling every depth by k scales Q by k (the formula is homogeneous)
+  - the primer's example pixel (S = 84.7 mm)
+
+test_reference_watersheds.py (13 tests): the oracle, over time and over a watershed
+  Watershed averages
+  - a mean lies between the smallest and largest pixel; a constant raster gives that constant
+  - pixels with no watershed (id 0) are ignored; every watershed that has a pixel is reported, and nothing else
+  - missing values are left out of the average
+  - cutting the raster into two tiles, combining (sum, count) per watershed, gives the same means. This is what the
+    real tiled code relies on.
+  - the means do not depend on pixel order
+  The 5-day window
+  - a run of n days has n - 5 windows, each the sum of the five days before; a run of 5 days or fewer has none
+  - steady rain gives a steady 5-day total; runoff by day equals the single-day formula; no rain means no runoff
+
+test_lulc_mapping.py (15 tests; 14 pass, 1 xfail): lulc_mapping.py, the land-cover translation
+  - the module's Dynamic World class numbers equal the published ones (written out in the test, not imported)
+  - every month is in a season; a non-month is rejected
+  - a source name is accepted in any case and with spaces, normalizing twice changes nothing, an unknown name is rejected
+  - every spelling of a timestamp (datetime, date, "%Y%m%d", "%Y%m%d_%H", ISO) gives the same month
+  - the output is a uint8 raster of Dynamic World classes of the same shape; each pixel is mapped on its own
+  - Dynamic World input passes through unchanged
+  - cropping classes count as cropland only in their seasons
+  - the no-data value maps to shrub/scrub
+  - the cache key is "static" for Dynamic World and the season for IndiaSAT v3; two dates with the same key get the
+    same mapping (runoff.py reuses one retention grid per key, so this is what makes the reuse correct)
+  - EXPECTED FAILURE (xfail, strict): test_only_classes_without_a_better_match_become_shrub_and_scrub.
+    IndiaSAT classes CROPS (5) and PLANTATION (13) are not mentioned by the mapping, so they fall through to
+    shrub/scrub. Whether that is a bug is an open question in the primer. The mark is strict: once the mapping is
+    fixed the test fails, which is the reminder to remove the mark.
+
+
+test_clipping.py (15 tests; 12 pass, 3 xfail): putting outlines and rasters onto the reference grid
+  Outlines are drawn exactly along pixel edges, so no pixel is half inside and the tests can demand equality. The grid
+  uses a pixel of 1/3600 degree (about 30 m), not a power of two, so rounding in the coordinates is real.
+  - outlines drawn from a raster of watershed ids rasterize back to exactly that raster (the round trip the per-watershed
+    average rests on); the result is int32 and the size of the grid
+  - pixels outside every outline get the fill value; no outlines at all gives all fill
+  - where two outlines overlap, the later one wins (so the result depends on feature order)
+  - a raster in memory lands where its bounds say, padded with the fill value; a source in another coordinate system is refused
+  - a raster file on the same grid is read in place, nodata cells stay at the fill value; a folder of two tile files reads
+    the same as one file; a raster that misses the grid entirely is an error
+  - clipping a raster file to a boundary keeps the pixels inside, blanks the rest, and keeps the same grid; an empty
+    boundary file is an error
+  - EXPECTED FAILURES: a source hanging over the TOP or LEFT edge of the grid; a folder of tile files that declare no
+    nodata value; clipping an untiled raster whose width is not a multiple of 16 (details below)
+
+test_tiling.py (12 tests; 11 pass, 1 xfail): cutting the grid into tiles
+  - the tiles cover every pixel exactly once; the number and size of tiles is what the tile size needs; a tile size of
+    0 or less is refused; a tile size larger than the grid gives one tile
+  - a tile's grid sits where its window says (size, pixel size, top-left corner, bounds)
+  - rasterizing a tile gives that part of the whole raster, so tiles can be rasterized independently
+  - a tile is handed exactly the outlines whose bounding box overlaps it, and rasterizing from just those gives the same
+    raster as from all of them
+  - adding up each tile's (sum, count) per watershed gives the same means as one pass over the whole grid
+  - a window is rounded outwards to whole pixels, clipped to stay on the grid, and unchanged if already on it
+  - EXPECTED FAILURE: a window entirely outside the grid should raise ValueError (see below)
+
+
+test_end_to_end.py (7 tests): the real pipeline, from files to one daily series per watershed
+  What runs: TimeSeries (untiled) and TiledTimeSeries (cut into tiles), each through its own run(): the code that reads
+  the rain archive, soil, land cover and slope rasters, builds the retentions, computes runoff day by day, averages rain
+  and runoff over every watershed and writes a GeoJSON with a `timeseries` property per watershed. The test writes a
+  made-up area to a temporary folder first: rasters of at most 8 x 8 pixels, a few watersheds along pixel edges, 6 to 8
+  days of rain on a grid twice as coarse (each rain pixel covers a 2 x 2 block, as a real one covers many), and a rain
+  archive in the format the loader reads. What it is compared with: reference.py, from the same inputs, with no files
+  and no tiles.
+  - the untiled run matches the oracle (rain and runoff, every watershed, every day; the first five days have rain only)
+  - the tiled run matches the oracle, for any tile size from 2 to 8
+  - the tiled and untiled runs agree with each other
+  - a fixed wet week, four times (untiled, and tile sizes 2, 4, 6): built-up clay land and wooded sandy land under 80 mm
+    of rain a day. It is there so the comparison cannot pass vacuously: runoff is really positive (about 72 mm against
+    11.5 mm on the first day with runoff, worked out with the oracle), and the two watersheds differ.
+  The three random tests run 8 examples each (every example writes about ten files and runs two pipelines).
+
+
+Findings the tests record
+-------------------------
+
+Five tests are strict expected failures. Each one is a property that does NOT hold today, so it documents a finding rather
+than hiding it. "Strict" means: when the code is fixed the test starts passing, pytest reports that as a failure, and
+the reminder is to remove the xfail mark. None of these has been fixed; they were found by writing the tests.
+
+  1. test_lulc_mapping.py: IndiaSAT classes CROPS (5) and PLANTATION (13) are not mentioned by the mapping and fall
+     through to shrub/scrub. Bug or intended is an open question in the primer.
+  2. test_clipping.py: load_with_padding_inner, given a source that hangs over the TOP or LEFT edge of the grid, either
+     raises a broadcast error or silently repeats the edge pixel (it sizes the destination from the whole source width).
+     Latent: today's callers place rainfall at offset 0.
+  3. test_clipping.py: load_with_padding, given files with NO nodata value, fills everything a file does not cover with 0
+     and counts it as data. Each tile in a folder then overwrites the ones before it ([5 6] and [7 8] read back as
+     [0 0 7 8]), and the fill value is ignored. Correct when the files declare a nodata value. Whether the real terrain,
+     soil and land cover rasters declare one is not known.
+  4. test_clipping.py: clip_local_raster fails (GDAL RasterBlockError) on an untiled source raster whose width is not a
+     multiple of 16, because it copies the source's block layout and asks for a tiled file. Tiled rasters are fine,
+     and the passing clipping test uses tiled ones, as large real rasters are.
+  5. test_tiling.py: GeoTIFFHandler.for_window reassigns its parameter `window` to None to detect "no overlap". With the
+     parameter annotated as Window and typeguard on (pytest.ini), that raises TypeCheckError before the intended
+     ValueError. Without typeguard the ValueError is raised (checked). Renaming the local variable fixes it.
+
+
+Running without a GPU
+---------------------
+
+The code needs cupy and cucim, which need an NVIDIA GPU and cannot be installed on macOS. conftest.py (loaded by
+pytest before the tests in this folder) therefore, when there is no usable GPU:
+  - puts a NumPy-backed stand-in in sys.modules["cupy"]. Results get cupy's `.get()` (copy to the host): arrays come back as
+    a NumPy subclass with a .get() method, integers and floats as an int/float subclass with one. That is what lets
+    per_watershed_avg, per_watershed_sum_count and the rainfall loaders, which all call .get(), run on a Mac.
+    cp.get_default_memory_pool() is a stand-in with free_all_blocks();
+  - replaces the CUDA kernel (cp.RawKernel) with a placeholder that raises if CALLED (importing is fine);
+  - replaces cucim with a mock;
+  - turns ee.Initialize into a no-op, so importing the downloads package never contacts Earth Engine.
+On a machine with a working GPU nothing is replaced, and the same tests run against the real cupy. The replacements
+last for the whole pytest session.
+
+The stand-in does not model the GPU's memory, streams or float rounding: it is NumPy on the host.
+Use `as_numpy` from conftest.py to turn a result into plain NumPy whichever backend produced it.
+
+
+Known limits
+------------
+
+  - Everything runs on the NumPy stand-in. Run this folder once on a GPU machine to confirm the real cupy gives the
+    same numbers (cupy and NumPy can differ in the last digits; the comparisons use tolerances for float32 vs float64).
+  - NOT tested at all: the CUDA flow kernel (transfer_flow; it is switched off in the pipeline, and the stand-in cannot
+    run it), the downloads (Earth Engine rain, NASA evapotranspiration, the DEM and soil downloaders),
+    watershed_boundary.py, et_download.py, the water-balance job in computing/mws, and the entry points that tie the steps
+    together (run_runoff_gpu_local, resolve_boundary). Reading a rain archive, reading and clipping raster files, and the
+    per-watershed averaging ARE tested, on small synthetic files (test_clipping.py, test_end_to_end.py).
+  - The end-to-end test uses a land cover given in Dynamic World classes, so the IndiaSAT translation is not part of it
+    (test_lulc_mapping.py covers that separately), and every raster it writes declares a nodata value. Its rain archive is
+    written by the test, not by the Earth Engine downloader, and its grid is at most 8 x 8 pixels with watersheds drawn
+    along pixel edges, not real micro-watershed shapes.
+  - Outlines in the spatial tests are pixel-aligned rectangles and unions of pixels. Arbitrary shapes, where a pixel's
+    centre can fall exactly on an outline, are not covered.
+  - The tests do not judge the inputs. For example, the primer's open question about the terrain file being used as
+    the slope is about what is passed in, not about this arithmetic.
+  - Rain is limited to 0-300 mm a day, retention to 0-600 mm, slope to 0-1.5 (rise over run) in the generators.
+  - test_reference.py::test_the_moisture_term_... only uses retentions that are 0 or at least 0.001 mm. Hypothesis found
+    that a retention of 2e-308 underflows; real retentions cannot be that small.
+
+
+Checks on the tests themselves
+------------------------------
+
+  - Seven deliberate mistakes in reference.py (a wrong threshold, a wrong constant, an off-by-one in the window, counting
+    "no watershed" pixels, ...) were each caught by at least one test. So were six deliberate mistakes in utils.py
+    (last tile row or column wrong, child grid not shifted, windows rounded the wrong way, fill value ignored, padding
+    one row off). The textbook denominator is caught by
+    test_runoff_matches_the_reference.
+  - Seven deliberate mistakes in the real pipeline code (the 5-day window made 4 days, the dry curve-number constant, the
+    tile pixel count, the watershed-mean divisor, a one-pixel shift in the tiled rain loader, and two more) were put to
+    test_end_to_end.py: five were caught. The two that were not: a curve-number table entry changed by 1 (too small to
+    show in a few random mini-areas; test_the_lookup_table_matches_the_reference_entry_by_entry catches it), and a tile
+    filter that hands over extra outlines (it cannot change any result, since an outline outside a tile covers none of
+    its pixels; test_tiling.py checks the exact set instead).
+  - The suite passes under several random Hypothesis seeds (pytest --hypothesis-seed=N); the last runs of this folder
+    and computing/forest_fire together, on three seeds, gave 99 passed and 5 expected failures each.
+  - Type checking: `pyrefly check computing/hydrology_gpu --baseline hardening/baselines/hydrology-gpu-pyrefly.json`
+    reports 0 new errors. The errors it still lists (the baseline file) are in the pipeline code, not in the tests.
+  - pytest.ini turns typeguard on for computing.hydrology_gpu, so every annotation in the package is checked against
+    the real values during these tests.

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 import cupy as cp
 
@@ -31,7 +31,7 @@ def normalize_lulc_source(source: str) -> str:
     return normalized
 
 
-def month_from_timestamp(timestamp) -> int:
+def month_from_timestamp(timestamp: date | str) -> int:
     if hasattr(timestamp, "month"):
         return int(timestamp.month)
 
@@ -58,7 +58,7 @@ def season_from_month(month: int) -> str:
     raise ValueError(f"Invalid month {month!r}")
 
 
-def lulc_cache_key_for_timestamp(source: str, timestamp) -> str:
+def lulc_cache_key_for_timestamp(source: str, timestamp: date | str) -> str:
     source = normalize_lulc_source(source)
     if source == LULC_SOURCE_DYNAMICWORLD:
         return SEASON_STATIC
@@ -72,7 +72,7 @@ def nodata_lulc_value_for_source(source: str) -> int:
     return LulcClass.BACKGROUND
 
 
-def map_lulc_to_dynamic_world(raw_lulc: cp.ndarray, source: str, timestamp) -> cp.ndarray:
+def map_lulc_to_dynamic_world(raw_lulc: cp.ndarray, source: str, timestamp: date | str) -> cp.ndarray:
     source = normalize_lulc_source(source)
     if source == LULC_SOURCE_DYNAMICWORLD:
         return raw_lulc

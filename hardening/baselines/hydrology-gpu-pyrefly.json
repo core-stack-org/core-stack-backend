@@ -1,0 +1,137 @@
+{
+  "errors": [
+    {
+      "column": 9,
+      "path": "computing/hydrology_gpu/algorithms/runoff.py",
+      "name": "invalid-annotation",
+      "concise_description": "`calculate_p_and_p5` method self type `list[str]` is not a superclass of class `LegacyCodes`",
+      "severity": "error"
+    },
+    {
+      "column": 29,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "bad-assignment",
+      "concise_description": "`None` is not assignable to `GoogleAuth`",
+      "severity": "error"
+    },
+    {
+      "column": 30,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "bad-assignment",
+      "concise_description": "`None` is not assignable to `GoogleDrive`",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `gauth`",
+      "severity": "error"
+    },
+    {
+      "column": 13,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `gauth`",
+      "severity": "error"
+    },
+    {
+      "column": 13,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `drive`",
+      "severity": "error"
+    },
+    {
+      "column": 65,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `gauth`",
+      "severity": "error"
+    },
+    {
+      "column": 26,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `gauth`",
+      "severity": "error"
+    },
+    {
+      "column": 26,
+      "path": "computing/hydrology_gpu/downloads/__init__.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `drive`",
+      "severity": "error"
+    },
+    {
+      "column": 35,
+      "path": "computing/hydrology_gpu/downloads/rainfall.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `LiteralString` is not assignable to parameter `store` with type `BaseStore` in function `zarr.convenience.consolidate_metadata`",
+      "severity": "error"
+    },
+    {
+      "column": 33,
+      "path": "computing/hydrology_gpu/downloads/rainfall.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `time`",
+      "severity": "error"
+    },
+    {
+      "column": 28,
+      "path": "computing/hydrology_gpu/downloads/rainfall.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `precipitation`",
+      "severity": "error"
+    },
+    {
+      "column": 33,
+      "path": "computing/hydrology_gpu/downloads/rainfall.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `time`",
+      "severity": "error"
+    },
+    {
+      "column": 28,
+      "path": "computing/hydrology_gpu/downloads/rainfall.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `precipitation`",
+      "severity": "error"
+    },
+    {
+      "column": 37,
+      "path": "computing/hydrology_gpu/runoff.py",
+      "name": "bad-assignment",
+      "concise_description": "`Path` is not assignable to attribute `TIMESERIES_VECTOR` with type `Literal['']`",
+      "severity": "error"
+    },
+    {
+      "column": 37,
+      "path": "computing/hydrology_gpu/runoff.py",
+      "name": "bad-assignment",
+      "concise_description": "`Path` is not assignable to attribute `TIMESERIES_VECTOR` with type `Literal['']`",
+      "severity": "error"
+    },
+    {
+      "column": 18,
+      "path": "computing/hydrology_gpu/utils.py",
+      "name": "bad-assignment",
+      "concise_description": "`Window | None` is not assignable to variable `window` with type `Window`",
+      "severity": "error"
+    },
+    {
+      "column": 18,
+      "path": "computing/hydrology_gpu/utils.py",
+      "name": "bad-assignment",
+      "concise_description": "`Window | None` is not assignable to variable `window` with type `Window`",
+      "severity": "error"
+    },
+    {
+      "column": 31,
+      "path": "computing/hydrology_gpu/utils.py",
+      "name": "bad-assignment",
+      "concise_description": "`None` is not assignable to `GeoTIFFHandler`",
+      "severity": "error"
+    }
+  ]
+}

@@ -5,19 +5,24 @@ import shutil
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Iterable, Mapping
 
 import cupy as cp
 import numpy as np
 from shapely.geometry import shape
+from shapely.geometry.base import BaseGeometry
 from tqdm import tqdm
 
 from .. import config as cfg
+from ..utils import GeoTIFFHandler
 from ..downloads import rainfall
 from . import GenericAlgorithm
 from .runoff import ANTECEDENT_DAYS, Runoff, LegacyCodes
 
 
-def per_watershed_sum_count(mws, raster):
+def per_watershed_sum_count(
+    mws: cp.ndarray, raster: cp.ndarray | np.ndarray
+) -> tuple[Iterable[int], Iterable[float], Iterable[int]]:
     watershed = mws.ravel().astype(cp.int32)
     values = cp.asarray(raster, dtype=cp.float32).ravel()
 
@@ -45,17 +50,17 @@ class TiledTimeSeries(GenericAlgorithm):
     def __init__(
         self,
         tile_size: int,
-        series_1="Rainfall",
-        series_2="Runoff",
-        *oth_args,
-        **kwargs,
+        series_1: str = "Rainfall",
+        series_2: str = "Runoff",
+        *oth_args: Any,
+        **kwargs: Any,
     ) -> None:
         super().__init__(*oth_args, **kwargs)
         self.tile_size = tile_size
         self.series_1 = series_1
         self.series_2 = series_2
 
-    def load_inputs(self):
+    def load_inputs(self) -> None:
         with open(cfg.MICROWATERSHEDS_PATH, "r") as f:
             self.mws_geojson = json.load(f)
 
@@ -71,7 +76,7 @@ class TiledTimeSeries(GenericAlgorithm):
             geometry = shape(feature["geometry"])
             self.shape_records.append((geometry, feature_id, geometry.bounds))
 
-    def tile_shapes(self, tile_bounds):
+    def tile_shapes(self, tile_bounds: tuple[float, float, float, float]) -> list[tuple[BaseGeometry, int]]:
         left, bottom, right, top = tile_bounds
         return [
             (geometry, feature_id)
@@ -80,13 +85,18 @@ class TiledTimeSeries(GenericAlgorithm):
         ]
 
     @staticmethod
-    def _empty_series_entry():
+    def _empty_series_entry() -> list[float]:
         return [0.0, 0]
 
-    def _series_path(self, watershed_id):
+    def _series_path(self, watershed_id: int) -> Path:
         return self.series_dir / f"{watershed_id // 1000:04d}" / f"{watershed_id}.csv"
 
-    def write_tile_series(self, tile_index, data1, data2):
+    def write_tile_series(
+        self,
+        tile_index: int,
+        data1: Mapping[int, Mapping[str, list[float]]],
+        data2: Mapping[int, Mapping[str, list[float]]],
+    ) -> None:
         watershed_ids = sorted(set(data1) | set(data2))
         if not watershed_ids:
             return
@@ -102,7 +112,13 @@ class TiledTimeSeries(GenericAlgorithm):
                     writer.writerow((timestamp, rainfall_sum, rainfall_count, runoff_sum, runoff_count))
         self.logger.info("Stored tile %s series for %s watershed(s) in %s", tile_index, len(watershed_ids), self.series_dir)
 
-    def add_to_series(self, running_data, watershed_raster, raster, name):
+    def add_to_series(
+        self,
+        running_data: Mapping[int, Mapping[str, list[float]]],
+        watershed_raster: cp.ndarray,
+        raster: cp.ndarray | np.ndarray,
+        name: str,
+    ) -> None:
         raw_date = name
         dt = datetime.strptime(raw_date, "%Y%m%d_%H").isoformat()
         ids, sums, counts = per_watershed_sum_count(watershed_raster, raster)
@@ -111,7 +127,7 @@ class TiledTimeSeries(GenericAlgorithm):
             entry[0] += float(value_sum)
             entry[1] += int(value_count)
 
-    def process_tile(self, tile_handler, tile_index, tile_count):
+    def process_tile(self, tile_handler: GeoTIFFHandler, tile_index: int, tile_count: int) -> None:
         shapes = self.tile_shapes(tile_handler.bounds)
         if not shapes:
             self.logger.info("Skipping tile %s/%s with no intersecting watershed geometries", tile_index, tile_count)
@@ -188,7 +204,7 @@ class TiledTimeSeries(GenericAlgorithm):
         cp.get_default_memory_pool().free_all_blocks()
         gc.collect()
 
-    def main(self):
+    def main(self) -> None:
         output_path = Path(cfg.TIMESERIES_VECTOR)
         self.series_dir = output_path.parent / f"{output_path.stem}_tile_series"
         shutil.rmtree(self.series_dir, ignore_errors=True)
@@ -200,8 +216,8 @@ class TiledTimeSeries(GenericAlgorithm):
             tile_handler = self.tif_handler.for_window(window)
             self.process_tile(tile_handler, tile_index, len(windows))
 
-    def save_outputs(self):
-        def make_output(watershed_id):
+    def save_outputs(self) -> None:
+        def make_output(watershed_id: int) -> dict[str, dict[str, float]]:
             path = self._series_path(watershed_id)
             if not path.exists():
                 return {}
