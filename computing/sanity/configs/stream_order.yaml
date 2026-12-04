@@ -1,15 +1,10 @@
-# Stream order: computing/misc/stream_order.py reduces the stream-order raster
-# over the tehsil's MWS (the filtered_mws asset, whose columns it keeps: id,
-# uid, area_in_ha, watershed codes) and writes one field per Strahler order,
-# named "1".."11", holding the percent of MWS area at that order (0 when the
-# MWS has no area). stats_generator create_excel_for_stream_order reads all
-# eleven (properties["N"]) as order_<n>_area_percent and replaces "" with
-# "unknown".
+# Stream order: computing/misc/stream_order.py writes the percent of MWS area
+# at each Strahler order as fields "1".."11"; stats_generator
+# create_excel_for_stream_order renames them order_<n>_area_percent.
 layer_name: stream_order
 sheet_names: [stream_order]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
@@ -18,9 +13,8 @@ table_rules:
     applies_to: excel
     require_all: [uid, order_1_area_percent, order_2_area_percent, order_3_area_percent, order_4_area_percent, order_5_area_percent, order_6_area_percent, order_7_area_percent, order_8_area_percent, order_9_area_percent, order_10_area_percent, order_11_area_percent]
 
-  # Every pixel of the MWS has an order, so the eleven shares add up to 100%
-  # (prod: 99.96 to 100.03; 0.5 margin for the 10 m / 30 m reduction scales
-  # and rounding).
+  # Every pixel of the MWS has an order, so the shares add up to 100; 0.5
+  # allows for the reduction scale and rounding.
   - name: shares_sum_to_100
     applies_to: vector
     expression: "abs(`1` + `2` + `3` + `4` + `5` + `6` + `7` + `8` + `9` + `10` + `11` - 100) <= 0.5"
@@ -30,7 +24,6 @@ table_rules:
     expression: "abs(order_1_area_percent + order_2_area_percent + order_3_area_percent + order_4_area_percent + order_5_area_percent + order_6_area_percent + order_7_area_percent + order_8_area_percent + order_9_area_percent + order_10_area_percent + order_11_area_percent - 100) <= 0.5"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -38,7 +31,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The MWS dataset's own feature id, carried over from the MWS layer.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -46,8 +38,7 @@ column_rules:
     unique: true
     fields: [id]
 
-  # MWS area in hectares, carried over from the MWS layer; same bounds as
-  # mws.yaml.
+  # Same bounds as mws.yaml.
   - name: area
     applies_to: vector
     data_type: numeric
@@ -56,14 +47,12 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Basin / sub-basin / watershed codes carried over from the MWS layer.
   - name: watershed_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # Percent of MWS area per order.
   - name: percent
     applies_to: vector
     data_type: numeric

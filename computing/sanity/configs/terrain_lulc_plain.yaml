@@ -1,16 +1,10 @@
 # LULC on plains: computing/lulc_X_terrain/lulc_on_plain_cluster(_local).py
-# takes the MWS over 400 ha, drops terrain cluster 2 (hills and valleys) and,
-# for each MWS, writes the share of seven LULC classes on plain pixels as a
-# percent of the MWS's plain+slope area, plus the nearest of the AEZ's plain
-# centroids (LxP_cluster, with its name). Every column of the input MWS layer
-# (id, uid, area_in_ha, watershed codes) is kept. stats_generator
-# create_excel_for_terrain_lulc_plain renames the classes to *_area_percent,
-# maps the terrain cluster to a description and rounds numbers to 2 decimals.
+# (LULC class shares on plain pixels, % of the MWS's plain+slope area);
+# stats_generator create_excel_for_terrain_lulc_plain.
 layer_name: terrain_lulc_plain
 sheet_names: [terrain_lulc_plain]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, terrain_cluster, LxP_cluster, clust_name, barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
@@ -19,8 +13,6 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, terrain_cluster_id, terrain_description, cluster_name, barren_area_percent, forests_area_percent, shrub_scrubs_area_percent, single_non_kharif_area_percent, single_kharif_area_percent, double_cropping_area_percent, triple_cropping_area_percent]
 
-  # Each class is its own column; identical columns mean the pipeline or the
-  # export wrote one class into another.
   - name: classes_distinct
     applies_to: vector
     distinct: [barren, double_crop, shrubs_scrubs, sing_crop, sing_non_kharif_crop, forest, triple_crop]
@@ -29,8 +21,7 @@ table_rules:
     applies_to: excel
     distinct: ["*_area_percent"]
 
-  # The classes are disjoint parts of the plain+slope area, so their shares
-  # add up to at most 100% (0.5 margin for rounding).
+  # Disjoint classes of the plain+slope area: at most 100% (0.5 for rounding).
   - name: percent_sum
     applies_to: vector
     expression: "barren + double_crop + shrubs_scrubs + sing_crop + sing_non_kharif_crop + forest + triple_crop <= 100.5"
@@ -45,7 +36,6 @@ table_rules:
     expression: "(terrain_cluster_id == 0 and terrain_description == 'Broad Sloppy and Hilly') or (terrain_cluster_id == 1 and terrain_description == 'Mostly Plains') or (terrain_cluster_id == 3 and terrain_description == 'Broad Plains and Slopes')"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -53,7 +43,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The MWS dataset's own feature id, carried over from the MWS layer.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -61,9 +50,7 @@ column_rules:
     unique: true
     fields: [id]
 
-  # MWS area in hectares, carried over from the MWS layer. Only MWS over
-  # 400 ha are processed (MIN_WATERSHED_AREA_HA, process_mws); the upper
-  # bound is mws.yaml's.
+  # Only MWS over 400 ha are processed (MIN_WATERSHED_AREA_HA).
   - name: area
     applies_to: vector_and_excel
     data_type: numeric
@@ -72,15 +59,13 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Basin / sub-basin / watershed codes carried over from the MWS layer.
   - name: watershed_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # Plains clusters exclude terrain cluster 2 (hills and valleys); -1 is the
-  # terrain layer's no-data cluster.
+  # Terrain cluster 2 (hills and valleys) is excluded; -1 is no data.
   - name: terrain_cluster
     applies_to: vector
     data_type: integer
@@ -102,8 +87,8 @@ column_rules:
     allowed_values: ["Broad Sloppy and Hilly", "Mostly Plains", "Broad Plains and Slopes"]
     fields: [terrain_description]
 
-  # Index of the nearest plains centroid: every AEZ in
-  # aez_lulcXterrain_cluster_centroids has four (0..3); -1 when the MWS has
+  # Every AEZ in aez_lulcXterrain_cluster_centroids has four plains
+  # centroids (0..3); -1 when the MWS has
   # no plain or slope pixels.
   - name: lxp_cluster
     applies_to: vector
@@ -112,8 +97,6 @@ column_rules:
     not_null: true
     fields: [LxP_cluster]
 
-  # The centroid's name, or "No plain or slope pixels" / "No valid terrain
-  # pixels" for cluster -1.
   - name: cluster_name
     applies_to: vector
     data_type: string
@@ -126,7 +109,6 @@ column_rules:
     not_null: true
     fields: [cluster_name]
 
-  # LULC class shares in percent of the plain+slope area.
   - name: percent
     applies_to: vector
     data_type: numeric

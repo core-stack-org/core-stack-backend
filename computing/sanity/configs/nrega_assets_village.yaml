@@ -1,22 +1,17 @@
-# NREGA asset counts per village. Excel only: stats_generator
-# fetch_village_asset_count and create_excel_village_nrega_assets join the
-# NREGA asset points to the panchayat_boundaries villages and write one row
-# per (vill_ID, vill_name) of the admin layer, with an asset count per work
-# category and creation year (<category>_count_<year>, 0 when none). Prod has
-# no vector layer for this sheet.
+# NREGA asset counts per village (Excel only): stats_generator
+# create_excel_village_nrega_assets, one row per (vill_ID, vill_name) of the
+# admin layer. Prod has no vector layer for this sheet.
 layer_name: nrega_assets_village
 sheet_names: [nrega_assets_village]
 
 table_rules:
-  # Which columns must exist.
   - name: schema
     applies_to: excel
     require_all: [vill_id, vill_name, "*_count_*"]
 
 column_rules:
-  # Census village code, one row per village. 0 is the sentinel for areas
-  # with no known census village (the admin layer's placeholder polygons);
-  # assets there are kept under vill_id 0.
+  # 0 is the sentinel for areas with no known census village; assets there
+  # are kept under vill_id 0.
   - name: village_id
     applies_to: excel
     data_type: integer
@@ -24,7 +19,6 @@ column_rules:
     not_null: true
     fields: [vill_id]
 
-  # Real village ids are unique; the 0 sentinel may repeat.
   - name: village_id_unique
     applies_to: excel
     unique: true
@@ -37,7 +31,6 @@ column_rules:
     not_null: true
     fields: [vill_name]
 
-  # Asset counts per category and year: whole, non-negative, 0 when none.
   - name: asset_count
     applies_to: excel
     data_type: integer

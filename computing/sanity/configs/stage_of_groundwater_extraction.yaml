@@ -1,19 +1,13 @@
-# Stage of groundwater extraction (SOGE) per MWS: the
-# soge_vector_<district>_<tehsil>_<year> layers (computing/misc/soge_vector.py,
-# soge_vector_local_compute.py) copy the CGWB block that overlaps each MWS
-# most, keeping CGWB's shapefile-truncated names (sgw_dev_pe, agwd_tot,
-# ...). The stats_generator "soge_vector" sheet (build_soge_df,
-# create_excel_for_soge) merges every year's layer into one block of columns
-# per assessment year (soge_dev_percent_2011, class_name_2011, ...). The
-# unsuffixed single-year sheet is no longer written and is not supported.
-# The pipeline writes -9999 for every quantity when an MWS has no SOGE block
-# ("No Data") or the source year lacks a column.
+# Stage of groundwater extraction (SOGE) per MWS: computing/misc/soge_vector.py
+# and soge_vector_local_compute.py copy the CGWB block that overlaps each MWS
+# most, with CGWB's truncated names; stats_generator build_soge_df and
+# create_excel_for_soge write one block of columns per assessment year.
+# -9999 is the "no value" sentinel (no SOGE block, or the year lacks the
+# quantity).
 layer_name: stage_of_groundwater_extraction
 sheet_names: [soge_vector]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule. id,
-  # area_in_ha and the basin codes come from the MWS layer.
   - name: schema
     applies_to: vector
     require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, max_intersection_area_ha, pct_area_soge, class, code, soge_objectid, sgw_dev_pe, agwd_irr, agwd_dom_i, agwd_tot, ar_gwr_tot, nat_discharge, na_gwa, gwr_2011_2]
@@ -22,19 +16,16 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, "soge_dev_percent_20*", "class_name_20*", "extraction_for_irrigation_in_bcm_20*", "extraction_for_domestic_and_industrial_in_bcm_20*", "total_extraction_in_bcm_20*", "groundwater_recharge_in_bcm_20*", "natural_discharge_in_bcm_20*", "groundwater_availability_in_bcm_20*"]
 
-  # The block overlap lies inside the MWS, and pct_area_soge is its share.
   - name: overlap_within_mws
     applies_to: vector
     expression: "max_intersection_area_ha <= area_in_ha and abs(pct_area_soge - 100 * max_intersection_area_ha / area_in_ha) <= 0.01"
 
-  # CGWB arithmetic, checked per assessment year (rows with -9999 skipped).
-  # Total extraction = irrigation + domestic and industrial.
+  # CGWB arithmetic, per assessment year.
   - name: total_extraction_sum
     applies_to: excel
     expression: "abs(total_extraction_in_bcm_{year} - (extraction_for_irrigation_in_bcm_{year} + extraction_for_domestic_and_industrial_in_bcm_{year})) <= 0.02 * total_extraction_in_bcm_{year}"
     ignore_values: [-9999]
 
-  # Extractable availability = annual recharge - natural discharge.
   - name: availability_is_recharge_minus_discharge
     applies_to: excel
     expression: "abs(groundwater_availability_in_bcm_{year} - (groundwater_recharge_in_bcm_{year} - natural_discharge_in_bcm_{year})) <= 0.02 * groundwater_availability_in_bcm_{year}"
@@ -50,9 +41,8 @@ table_rules:
     expression: "groundwater_availability_in_bcm_{year} <= groundwater_recharge_in_bcm_{year}"
     ignore_values: [-9999]
 
-  # Stage % = 100 * extraction / availability, within a percentage point.
-  # A block with no availability has no defined stage (0/0, x/0), so it is
-  # skipped.
+  # Stage % = 100 * extraction / availability, within a percentage point; a
+  # block with no availability has no defined stage.
   - name: stage_is_extraction_over_availability
     applies_to: vector
     expression: "na_gwa == 0 or abs(sgw_dev_pe - 100 * agwd_tot / na_gwa) <= 1"
@@ -63,13 +53,9 @@ table_rules:
     expression: "groundwater_availability_in_bcm_{year} == 0 or abs(soge_dev_percent_{year} - 100 * total_extraction_in_bcm_{year} / groundwater_availability_in_bcm_{year}) <= 1"
     ignore_values: [-9999]
 
-  # From the GEC-2015 method (2017 onwards) the category follows the stage %:
-  # Safe <= 70 < Semi-Critical <= 90 < Critical <= 100 < Over Exploited.
-  # Earlier assessments also weighed water-level trends. Saline and Not
-  # Assessed blocks are classified independently of the stage %, so only the
-  # four stage classes are constrained. CGWB spells Semi-Critical with a
-  # hyphen up to 2020 and with a space from 2022; the 2025 layer is the
-  # vector. `class` is a Python keyword, hence the backticks.
+  # GEC-2015 (2017 onwards): Safe <= 70 < Semi-Critical <= 90 < Critical <=
+  # 100 < Over Exploited. Saline and Not Assessed don't follow the stage %.
+  # CGWB spells Semi-Critical with a hyphen up to 2020 and a space from 2022.
   - name: class_matches_stage
     applies_to: vector
     expression: "(`class` != 'Safe' or sgw_dev_pe <= 70) and (`class` not in ['Semi-Critical', 'Semi Critical'] or 70 < sgw_dev_pe <= 90) and (`class` != 'Critical' or 90 < sgw_dev_pe <= 100) and (`class` != 'Over Exploited' or sgw_dev_pe > 100)"
@@ -82,7 +68,6 @@ table_rules:
     suffix_min: 2017
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -90,7 +75,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The MWS source dataset's own feature id, one per MWS.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -98,14 +82,13 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin / sub-basin / watershed codes from the MWS layer; see mws.yaml.
   - name: codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS area in hectares (see mws.yaml): 1 to 50,000 ha.
+  # Same bounds as mws.yaml.
   - name: area
     applies_to: vector_and_excel
     data_type: numeric
@@ -114,8 +97,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Overlap with the chosen SOGE block, 0 for No Data (not -9999), so the
-  # bounds are strict.
+  # 0 (not -9999) when no block overlaps.
   - name: overlap_area
     applies_to: vector
     data_type: numeric
@@ -131,7 +113,6 @@ column_rules:
     not_null: true
     fields: [pct_area_soge]
 
-  # CGWB category, "No Data" when no block overlaps.
   - name: class
     applies_to: vector
     data_type: string
@@ -146,9 +127,7 @@ column_rules:
     not_null: true
     fields: ["class_name_20*"]
 
-  # CGWB block's admin code ("JH050600") and polygon object id; many MWS
-  # share one block, so neither is unique. A No Data row gets -9999 for
-  # both, which data_type reports for code.
+  # Many MWS share one block, so neither is unique.
   - name: block_code
     applies_to: vector
     data_type: string
@@ -161,8 +140,7 @@ column_rules:
     not_null: true
     fields: [soge_objectid]
 
-  # Stage of extraction in percent: never negative; over-exploited blocks
-  # exceed 100, so there is no upper bound.
+  # Over-exploited blocks exceed 100, so no upper bound.
   - name: stage_percent
     applies_to: vector
     data_type: numeric
@@ -179,12 +157,8 @@ column_rules:
     ignore_values: [-9999]
     fields: ["soge_dev_percent_20*"]
 
-  # CGWB quantities in hectare-metres: extraction (irrigation, domestic and
-  # industrial, total), annual recharge, natural discharge, availability and
-  # gwr_2011_2. Never negative. Block recharge is at most a few 10,000 ham,
-  # so 1,000,000 ham only catches unit errors (m3). A column that is mostly
-  # -9999 means the source year lacks that quantity; the pipeline should
-  # drop it instead of carrying the sentinel.
+  # CGWB quantities in hectare-metres. Block recharge is at most a few 10,000
+  # ham, so 1,000,000 only catches unit errors.
   - name: quantities
     applies_to: vector
     data_type: numeric
@@ -194,10 +168,8 @@ column_rules:
     ignore_values: [-9999]
     fields: [agwd_irr, agwd_dom_i, agwd_tot, ar_gwr_tot, nat_discharge, na_gwa, gwr_2011_2]
 
-  # The sheet labels the same quantities "_in_bcm" (billion m3). A block's
-  # annual recharge or extraction is far below 50 bcm (all of India
-  # recharges a few hundred), so larger values mean the column is still in
-  # hectare-metres. The sentinel and mostly-sentinel rules are as above.
+  # Labelled "_in_bcm": a block's recharge is far below 50 bcm (all of India
+  # recharges ~445), so larger values are still in hectare-metres.
   - name: quantities
     applies_to: excel
     data_type: numeric

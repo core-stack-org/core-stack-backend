@@ -1,30 +1,24 @@
-# Drainage lines: computing/misc/drainage_lines_local_compute.py keeps the
-# pan-India drainage network's segments (GRASS r.stream.order output) that
-# touch the tehsil's MWS, unchanged. Vector only: the stats generator has no
-# drainage lines sheet. Drainage density reads ORDER.
+# Drainage lines: computing/misc/drainage_lines_local_compute.py copies the
+# pan-India drainage network's segments (GRASS r.stream.order). No sheet.
 layer_name: drainage_lines_vector
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [cat, network, ORDER, stream_typ, type_code, start_node, end_node]
 
-  # r.stream.order stream types: a "start" segment (type_code 0) is a source
-  # with no tributaries, so Strahler order 1; an "intermediate" one (1) begins
-  # at a junction of two or more streams, so order 2 or more.
+  # A "start" segment (type_code 0) has no tributaries, so Strahler order 1;
+  # an "intermediate" one (1) begins at a junction, so order 2 or more.
   - name: stream_type_matches_order
     applies_to: vector
     expression: "(stream_typ == 'start' and type_code == 0 and ORDER == 1) or (stream_typ == 'intermediate' and type_code == 1 and ORDER >= 2)"
 
-  # Nodes are "lon, lat" in decimal degrees (India is east and north, so no
-  # signs).
+  # Nodes are "lon, lat" in decimal degrees (India: no signs).
   - name: node_format
     applies_to: vector
     expression: "start_node.str.fullmatch('[0-9]+[.][0-9]+, [0-9]+[.][0-9]+') and end_node.str.fullmatch('[0-9]+[.][0-9]+, [0-9]+[.][0-9]+')"
 
 column_rules:
-  # GRASS category: one per segment.
   - name: segment_id
     applies_to: vector
     data_type: integer
@@ -32,7 +26,6 @@ column_rules:
     unique: true
     fields: [cat]
 
-  # GRASS network id (connected stream network), numbered from 1.
   - name: network
     applies_to: vector
     data_type: integer
@@ -40,7 +33,7 @@ column_rules:
     not_null: true
     fields: [network]
 
-  # Strahler order starts at 1; drainage density only counts orders 1..11.
+  # Drainage density only counts orders 1..11.
   - name: order
     applies_to: vector
     data_type: integer
@@ -63,8 +56,7 @@ column_rules:
     not_null: true
     fields: [type_code]
 
-  # The network is a tree, so no two segments start at the same node; several
-  # end at each junction.
+  # The network is a tree: no two segments start at the same node.
   - name: start_node
     applies_to: vector
     data_type: string

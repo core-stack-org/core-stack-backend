@@ -1,17 +1,9 @@
 """Run sanity configs against fetched tehsil data and report.
 
 For each tehsil folder under the cache (from fetch_tehsil.py) and each config,
-validates vector/<config>.geojson with the config's vector rules and the
-config's sheet in stats.xlsx with its excel rules. Per form it prints:
-
-  status / FAIL lines  what the framework reports, including coverage (columns
-                       no column rule checks) and fields entries that match
-                       nothing
-  match lines          the columns each glob matched (--no-matches hides them)
-  uid coverage         ids present in only one of the vector and the Excel
-                       sheet (usually a stale sheet built from an older layer)
-
-A config that breaks the grammar is reported with its load errors.
+validates vector/<config>.geojson and the config's sheet in stats.xlsx, and
+prints the status and FAIL lines, the columns each glob matched (--no-matches
+hides them) and ids present in only one of the two forms.
 
 Run inside the conda env, from the repo root:
   conda run -n corestackenv python .claude/skills/sanity-config/scripts/validate.py \

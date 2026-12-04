@@ -1,17 +1,9 @@
-# Principal aquifers per MWS: the aquifer_vector layer
-# (computing/misc/aquifer_vector.py on GEE, aquifer_vector_local.py locally;
-# prod layers come from the local one) and the stats_generator
-# "aquifer_vector" sheet (create_excel_for_aquifer). Each MWS gets the share
-# of its area under each of 15 principal aquifer types, plus the attributes
-# of its dominant (largest) aquifer from the CGWB aquifer map.
+# Principal aquifers per MWS: computing/misc/aquifer_vector.py (GEE) and
+# aquifer_vector_local.py; stats_generator create_excel_for_aquifer.
 layer_name: aquifer_vector
 sheet_names: [aquifer_vector]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule. The 15
-  # principle_aq_<type>_percent columns are a fixed list in both pipelines
-  # and the export. id, area_in_ha and the basin codes come from the MWS
-  # layer; Age .. zone_m are the dominant aquifer's CGWB attributes.
   - name: schema
     applies_to: vector
     require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, aquifer_class, aquifer_count, "%_area_aquifer", total_weighted_yield, y_value, Age, Lithology_, Major_Aq_1, Major_Aqui, Principal_, Recommende, yeild__, zone_m, principle_aq_Laterite_percent, principle_aq_Basalt_percent, principle_aq_Sandstone_percent, principle_aq_Shale_percent, principle_aq_Limestone_percent, principle_aq_Granite_percent, principle_aq_Schist_percent, principle_aq_Quartzite_percent, principle_aq_Charnockite_percent, principle_aq_Khondalite_percent, "principle_aq_Banded Gneissic Complex_percent", principle_aq_Gneiss_percent, principle_aq_Intrusive_percent, principle_aq_Alluvium_percent, principle_aq_None_percent]
@@ -20,30 +12,22 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, aquifer_class, principle_aq_Laterite_percent, principle_aq_Basalt_percent, principle_aq_Sandstone_percent, principle_aq_Shale_percent, principle_aq_Limestone_percent, principle_aq_Granite_percent, principle_aq_Schist_percent, principle_aq_Quartzite_percent, principle_aq_Charnockite_percent, principle_aq_Khondalite_percent, "principle_aq_Banded Gneissic Complex_percent", principle_aq_Gneiss_percent, principle_aq_Intrusive_percent, principle_aq_Alluvium_percent, principle_aq_None_percent]
 
-  # The aquifer shares partition (part of) the MWS, so they add up to at
-  # most 100: exactly 100 on GEE (None is the uncovered rest), less on local
-  # layers where aquifers cover only part of the MWS. Allows float noise in
-  # the vector and 2-decimal rounding of 15 values in the sheet.
+  # Shares add up to 100 on GEE (None is the uncovered rest) and less on
+  # local layers; the margin allows float noise and 2-decimal rounding.
   - name: shares_within_mws
     applies_to: vector_and_excel
     expression: "principle_aq_Laterite_percent + principle_aq_Basalt_percent + principle_aq_Sandstone_percent + principle_aq_Shale_percent + principle_aq_Limestone_percent + principle_aq_Granite_percent + principle_aq_Schist_percent + principle_aq_Quartzite_percent + principle_aq_Charnockite_percent + principle_aq_Khondalite_percent + `principle_aq_Banded Gneissic Complex_percent` + principle_aq_Gneiss_percent + principle_aq_Intrusive_percent + principle_aq_Alluvium_percent + principle_aq_None_percent <= 100.1"
 
-  # Both pipelines derive the class from the dominant aquifer's Principal_:
-  # Alluvium stays Alluvium, any other aquifer is Hard-Rock, and an MWS
-  # without aquifers gets Principal_ "" and class "No Data" (local) or "NA"
-  # and "None" (GEE).
   - name: class_matches_dominant
     applies_to: vector
     expression: "(Principal_ == 'Alluvium' and aquifer_class == 'Alluvium') or (Principal_ == '' and aquifer_class == 'No Data') or (Principal_ == 'NA' and aquifer_class == 'None') or (Principal_ not in ['Alluvium', '', 'NA'] and aquifer_class == 'Hard-Rock')"
 
-  # The export writes "Hard Rock" for Hard-Rock and "Alluvium" for
-  # everything else, so an MWS labelled Alluvium must have some alluvium.
+  # The export maps everything but Hard-Rock to Alluvium.
   - name: alluvium_has_alluvium
     applies_to: excel
     expression: "aquifer_class != 'Alluvium' or principle_aq_Alluvium_percent > 0"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -51,7 +35,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The MWS source dataset's own feature id, one per MWS.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -59,14 +42,12 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin / sub-basin / watershed codes from the MWS layer; see mws.yaml.
   - name: codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS area in hectares (see mws.yaml): 1 to 50,000 ha.
   - name: area
     applies_to: vector_and_excel
     data_type: numeric
@@ -75,9 +56,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Share of the MWS under each aquifer type, and under the dominant
-  # aquifer (%_area_aquifer). The vector max allows float noise
-  # (prod has 100.0000000000002); 0 for an MWS without aquifers.
+  # The vector max allows float noise (100.0000000000002).
   - name: percent
     applies_to: vector
     data_type: numeric
@@ -94,7 +73,6 @@ column_rules:
     not_null: true
     fields: ["principle_aq_*_percent"]
 
-  # Number of aquifer patches intersecting the MWS; 0 for No Data.
   - name: aquifer_count
     applies_to: vector
     data_type: integer
@@ -102,10 +80,8 @@ column_rules:
     not_null: true
     fields: [aquifer_count]
 
-  # Specific yield: the dominant aquifer's (y_value, from the yeild__ text
-  # lookup) and the area-weighted sum over all aquifers. Both are fractions
-  # (CGWB's largest is 0.2). y_value is null for No Data and for yield text
-  # the lookup lacks, so only a mostly-null column fails.
+  # Fractions; CGWB's largest yield is 0.2. y_value is null for No Data and
+  # for yield text the lookup lacks.
   - name: total_yield
     applies_to: vector
     data_type: numeric
@@ -122,8 +98,7 @@ column_rules:
     max_null_fraction: 0.5
     fields: [y_value]
 
-  # Class labels: GEE writes "None" and local writes "No Data" when an MWS
-  # has no aquifer.
+  # No aquifer: "None" (GEE) or "No Data" (local).
   - name: class
     applies_to: vector
     data_type: string
@@ -138,9 +113,7 @@ column_rules:
     not_null: true
     fields: [aquifer_class]
 
-  # The dominant aquifer's CGWB text attributes (age, aquifer codes and
-  # names, yield and depth-zone text). No Data rows get "" (local) or "NA"
-  # (GEE), so blanks are allowed but nulls are not.
+  # No Data rows get "" (local) or "NA" (GEE).
   - name: aquifer_text
     applies_to: vector
     data_type: string
@@ -148,9 +121,7 @@ column_rules:
     allow_empty_strings: true
     fields: [Age, Major_Aq_1, Major_Aqui, Principal_, yeild__, zone_m]
 
-  # The dominant aquifer's CGWB integer codes (lithology and recommended
-  # structure). No Data rows get null (local) or -1 (GEE), so only a
-  # mostly-null column fails.
+  # No Data rows get null (local) or -1 (GEE).
   - name: aquifer_codes
     applies_to: vector
     data_type: integer

@@ -1,18 +1,11 @@
-# Cropping intensity per MWS and hydrological year. Written by
-# computing/cropping_intensity/cropping_intensity(_local).py: the MWS layer
-# plus, for each year, the hectares under each LULC crop class
-# (single_kharif, single_non_kharif, doubly, triply; single = the two single
-# classes), the hectares cropped in any year since 2017
-# (total_cropable_area_ever_hydroyear_2017_<end>) and
-# cropping_intensity_<year> = (single + 2 * doubly + 3 * triply) / that area
-# (0 when it is 0). stats_generator create_excel_crop_inten renames year <y>
-# to the hydrological year <y>-<y+1>, the ever-cropped area to sum_area_in_ha,
-# and rounds every number to 2 decimals.
+# Cropping intensity per MWS and hydrological year:
+# computing/cropping_intensity/cropping_intensity(_local).py; intensity =
+# (single + 2 * doubly + 3 * triply) / area cropped in any year (0 when 0).
+# stats_generator create_excel_crop_inten renames year <y> to <y>-<y+1>.
 layer_name: cropping_intensity
 sheet_names: [croppingIntensity_annual]
 
 table_rules:
-  # Fixed columns plus every year family the pipeline writes.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, "cropping_intensity_20*", "single_cropped_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "total_cropable_area_ever_hydroyear_2017_20*"]
@@ -21,8 +14,7 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, "cropping_intensity_unit_less_20*-20*", "single_cropped_area_in_ha_20*-20*", "single_kharif_cropped_area_in_ha_20*-20*", "single_non_kharif_cropped_area_in_ha_20*-20*", "doubly_cropped_area_in_ha_20*-20*", "triply_cropped_area_in_ha_20*-20*", sum_area_in_ha]
 
-  # single_cropped_area is the sum of the two single-cropping classes. The
-  # Excel side allows for three values rounded to 2 decimals.
+  # The sheet allows for three 2-decimal values.
   - name: single_is_kharif_plus_non_kharif
     applies_to: vector
     expression: "abs(single_cropped_area_{year} - single_kharif_cropped_area_{year} - single_non_kharif_cropped_area_{year}) <= 0.01"
@@ -31,11 +23,9 @@ table_rules:
     applies_to: excel
     expression: "abs(`single_cropped_area_in_ha_{year}-{year}` - `single_kharif_cropped_area_in_ha_{year}-{year}` - `single_non_kharif_cropped_area_in_ha_{year}-{year}`) <= 0.02"
 
-  # The vector's denominator column carries the year span in its name, which
-  # an expression can't combine with per-year names, so intensity is checked
-  # against bounds that follow from cropped <= ever-cropped <= MWS area:
-  # intensity * cropped <= weighted cropped, and weighted cropped <=
-  # intensity * MWS area (2% for pixel edges).
+  # The denominator's name carries the year span, which an expression can't
+  # combine with per-year names, so intensity is bounded via cropped <=
+  # ever-cropped <= MWS area (2% for pixel edges).
   - name: intensity_within_class_bounds
     applies_to: vector
     expression: "cropping_intensity_{year} * (single_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year}) <= single_cropped_area_{year} + 2 * doubly_cropped_area_{year} + 3 * triply_cropped_area_{year} + 0.01"
@@ -44,7 +34,6 @@ table_rules:
     applies_to: vector
     expression: "single_cropped_area_{year} + 2 * doubly_cropped_area_{year} + 3 * triply_cropped_area_{year} <= cropping_intensity_{year} * 1.02 * area_in_ha + 0.01"
 
-  # The cropped area of any one year lies inside the area cropped in any year.
   - name: cropped_within_mws
     applies_to: vector
     expression: "single_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year} <= 1.02 * area_in_ha"
@@ -57,15 +46,13 @@ table_rules:
     applies_to: excel
     expression: "sum_area_in_ha <= 1.02 * area_in_ha"
 
-  # The intensity formula, multiplied out so a zero denominator needs no
-  # guard. The bound covers rounding to 2 decimals (0.005 x sum_area_in_ha
-  # for the intensity, 0.045 for the rest), doubled.
+  # Multiplied out so a zero denominator needs no guard; the bound covers
+  # 2-decimal rounding, doubled.
   - name: intensity_formula
     applies_to: excel
     expression: "abs(`cropping_intensity_unit_less_{year}-{year}` * sum_area_in_ha - (`single_cropped_area_in_ha_{year}-{year}` + 2 * `doubly_cropped_area_in_ha_{year}-{year}` + 3 * `triply_cropped_area_in_ha_{year}-{year}`)) <= 0.01 * sum_area_in_ha + 0.1"
 
 column_rules:
-  # One row per MWS in both forms. The vector says uid, the workbook UID.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -73,7 +60,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
   - name: mws_index
     applies_to: vector
     data_type: integer
@@ -82,18 +68,13 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
-  # over from the current MWS dataset. Layers built from an older MWS
-  # generation lack them.
   - name: mws_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS and crop class areas in hectares: never negative or missing. The
-  # Excel export writes 0 for a missing vector value, so nulls there mean a
-  # broken export.
+  # The export writes 0 for a missing vector value, so nulls mean a broken export.
   - name: area
     applies_to: vector
     data_type: numeric
@@ -108,8 +89,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha, "single_cropped_area_in_ha_20*-20*", "single_kharif_cropped_area_in_ha_20*-20*", "single_non_kharif_cropped_area_in_ha_20*-20*", "doubly_cropped_area_in_ha_20*-20*", "triply_cropped_area_in_ha_20*-20*", sum_area_in_ha]
 
-  # Intensity is unitless: 1 = all ever-cropped land single cropped that
-  # year, 3 = all triple cropped, below 1 when part of it lay fallow.
+  # 3 = all ever-cropped land triple cropped; below 1 when part lay fallow.
   - name: intensity
     applies_to: vector
     data_type: numeric

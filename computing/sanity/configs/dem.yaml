@@ -1,11 +1,9 @@
-# DEM layer: per-MWS elevation statistics in metres, written by
-# computing/terrain_descriptor/digital_elevation_model(_local).py and exported
-# to the "dem" stats sheet with an _in_m suffix.
+# Per-MWS elevation in metres:
+# computing/terrain_descriptor/digital_elevation_model(_local).py.
 layer_name: dem
 sheet_names: [dem]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [uid, min_elevation, max_elevation, mean_elevation]
@@ -14,7 +12,6 @@ table_rules:
     applies_to: excel
     require_all: [uid, min_elevation_in_m, max_elevation_in_m, mean_elevation_in_m]
 
-  # The mean lies between the minimum and the maximum.
   - name: elevation_order
     applies_to: vector
     expression: "min_elevation <= mean_elevation <= max_elevation"
@@ -24,7 +21,6 @@ table_rules:
     expression: "min_elevation_in_m <= mean_elevation_in_m <= max_elevation_in_m"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -32,7 +28,7 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # India spans roughly sea level to 8,600 m; allow margin for DEM noise.
+  # India spans roughly sea level to 8,600 m; margin for DEM noise.
   - name: elevation
     applies_to: vector
     data_type: numeric

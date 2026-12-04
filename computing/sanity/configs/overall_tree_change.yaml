@@ -1,16 +1,10 @@
-# Overall tree health change per MWS. Written by
-# computing/tree_health/gee/overall_change_vector.py (and the local variant):
-# the MWS layer (filtered_mws_<district>_<block>_uid) plus one hectare area
-# (pixelArea * 0.0001) per class of the overall change raster. stats_generator
-# create_excel_for_overall_tree_change renames the classes, adds the average
-# 2017-2019 LULC tree cover and two percentages, and rounds every number to 2
-# decimals.
+# Overall tree health change per MWS: computing/tree_health/gee/
+# overall_change_vector.py (and the local variant), hectares per class;
+# stats_generator create_excel_for_overall_tree_change.
 layer_name: overall_tree_change
 sheet_names: [overall_tree_change]
 
 table_rules:
-  # Class labels are fixed in overall_change_vector(_local).py and the Excel
-  # export indexes each one directly, so all of them are required.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, Deforestation, Degradation, No_Change, Improvement, Afforestation, Partially_Degraded, "Missing Data"]
@@ -19,8 +13,7 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, afforestation_area_in_ha, deforestation_area_in_ha, degradation_area_in_ha, improvement_area_in_ha, missing_data_in_ha, no_change_area_in_ha, partially_degraded_area_in_ha, area_under_tree_cover_in_ha, degradation_in_percent, improvement_in_percent]
 
-  # The classes are disjoint raster values inside the MWS, so together they
-  # can't exceed its area. 2% allows for pixel edges, as in the LULC check.
+  # Disjoint raster classes inside the MWS; 2% allows for pixel edges.
   - name: classes_within_mws
     applies_to: vector
     expression: "Deforestation + Degradation + No_Change + Improvement + Afforestation + Partially_Degraded + `Missing Data` <= 1.02 * area_in_ha"
@@ -29,15 +22,12 @@ table_rules:
     applies_to: excel
     expression: "afforestation_area_in_ha + deforestation_area_in_ha + degradation_area_in_ha + improvement_area_in_ha + missing_data_in_ha + no_change_area_in_ha + partially_degraded_area_in_ha <= 1.02 * area_in_ha"
 
-  # Tree cover is the mean of three LULC class areas of the same MWS.
   - name: tree_cover_within_mws
     applies_to: excel
     expression: "area_under_tree_cover_in_ha <= 1.02 * area_in_ha"
 
-  # The export computes each percentage as area / area_under_tree_cover_in_ha
-  # * 100 before rounding. Multiplied out so a zero tree cover needs no guard;
-  # the bound covers rounding of all three values to 2 decimals (0.5 for the
-  # area, 0.005 x each of the others, doubled).
+  # percent = area / area_under_tree_cover_in_ha * 100, multiplied out so a
+  # zero tree cover needs no guard; the bound covers rounding to 2 decimals.
   - name: degradation_percent_formula
     applies_to: excel
     expression: "abs(degradation_in_percent * area_under_tree_cover_in_ha - 100 * degradation_area_in_ha) <= 0.5 + 0.01 * area_under_tree_cover_in_ha + 0.01 * degradation_in_percent"
@@ -47,7 +37,6 @@ table_rules:
     expression: "abs(improvement_in_percent * area_under_tree_cover_in_ha - 100 * improvement_area_in_ha) <= 0.5 + 0.01 * area_under_tree_cover_in_ha + 0.01 * improvement_in_percent"
 
 column_rules:
-  # One row per MWS in both forms. The vector says uid, the workbook UID.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -55,7 +44,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
   - name: mws_index
     applies_to: vector
     data_type: integer
@@ -64,16 +52,12 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
-  # over from the current MWS dataset. Layers built from an older MWS
-  # generation lack them.
   - name: mws_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS and class areas in hectares: never negative or missing.
   - name: area
     applies_to: vector
     data_type: numeric
@@ -81,9 +65,6 @@ column_rules:
     not_null: true
     fields: [area_in_ha, Deforestation, Degradation, No_Change, Improvement, Afforestation, Partially_Degraded, "Missing Data"]
 
-  # Excel areas: MWS area, class areas and the LULC tree cover. A null tree
-  # cover means the lulc_vector sheet was missing or lacked the MWS, which
-  # also leaves both percentages empty.
   - name: area
     applies_to: excel
     data_type: numeric
@@ -91,9 +72,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha, "*_area_in_ha", missing_data_in_ha, area_under_tree_cover_in_ha]
 
-  # Degradation/improvement as a share of average 2017-2019 LULC tree cover.
   # Not null-checked: 0/0 on an MWS with no tree cover is NaN by design.
-  # Above 100 (or inf) means the tree-health raster and LULC disagree badly.
   - name: percent
     applies_to: excel
     data_type: numeric

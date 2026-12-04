@@ -1,40 +1,28 @@
-# Fortnightly hydrology per MWS: the deltaG_fortnight vector
-# (computing/mws/delta_g.py, calculateG.py, generate_hydrology_local.py) and
-# the stats_generator "hydrological_seasonal" sheet (create_excel_seas_mws).
-# The vector holds one JSON column per fortnight start date ("2017-07-01")
-# with Precipitation/ET/RunOff/DeltaG/G; the export sums the fortnights per
-# season into <metric>_<kharif|rabi|zaid>_in_mm_<yyyy-yyyy>, rounded to 2
-# decimals. Seasons with no fortnights are zero-filled by the export, which
-# no rule can tell apart from real zeros.
+# Fortnightly hydrology per MWS: computing/mws/delta_g.py, calculateG.py and
+# generate_hydrology_local.py, and the "hydrological_seasonal" sheet
+# (stats_generator create_excel_seas_mws), which sums fortnights per season.
 layer_name: hydrological_seasonal
 sheet_names: [hydrological_seasonal]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule. id,
-  # area_in_ha and the basin codes are carried over from the MWS layer.
   - name: schema
     applies_to: vector
     require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, "20*-*-*"]
 
-  # Every metric family is required on its own.
   - name: schema
     applies_to: excel
     require_all: [uid, "precipitation_*_in_mm_20*-20*", "et_*_in_mm_20*-20*", "runoff_*_in_mm_20*-20*", "delta g_*_in_mm_20*-20*", "g_*_in_mm_20*-20*"]
 
-  # Water balance per fortnight, so also per season: DeltaG = Precipitation
-  # - ET - RunOff. Four values rounded to 2 decimals can be off by up to
-  # 0.02 together.
+  # DeltaG = Precipitation - ET - RunOff; four values rounded to 2 decimals.
   - name: water_balance
     applies_to: excel
     expression: "abs(`delta g_kharif_in_mm_{year}-{year}` - (`precipitation_kharif_in_mm_{year}-{year}` - `et_kharif_in_mm_{year}-{year}` - `runoff_kharif_in_mm_{year}-{year}`)) <= 0.03 and abs(`delta g_rabi_in_mm_{year}-{year}` - (`precipitation_rabi_in_mm_{year}-{year}` - `et_rabi_in_mm_{year}-{year}` - `runoff_rabi_in_mm_{year}-{year}`)) <= 0.03 and abs(`delta g_zaid_in_mm_{year}-{year}` - (`precipitation_zaid_in_mm_{year}-{year}` - `et_zaid_in_mm_{year}-{year}` - `runoff_zaid_in_mm_{year}-{year}`)) <= 0.03"
 
-  # Runoff is part of the season's rain; it cannot exceed it.
   - name: runoff_within_precipitation
     applies_to: excel
     expression: "`runoff_kharif_in_mm_{year}-{year}` <= `precipitation_kharif_in_mm_{year}-{year}` and `runoff_rabi_in_mm_{year}-{year}` <= `precipitation_rabi_in_mm_{year}-{year}` and `runoff_zaid_in_mm_{year}-{year}` <= `precipitation_zaid_in_mm_{year}-{year}`"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -42,8 +30,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The MWS source dataset's own feature id carried through the pipeline
-  # (an integer, one per MWS), not GeoServer's WFS feature id.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -51,24 +37,19 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin / sub-basin / watershed codes from the MWS layer ("2A", "BHG",
-  # "C2ABHG31"); see mws.yaml.
   - name: codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # Per-fortnight JSON blobs. The rules cannot look inside the JSON, so they
-  # only check the columns are never empty. No type rule: gpd.read_file
-  # parses these to dicts for GeoJSON but keeps str for GPKG, so the dtype
-  # depends on the file format, not the data.
+  # Per-fortnight JSON. No type rule: read_file gives dicts for GeoJSON and
+  # str for GPKG.
   - name: fortnights
     applies_to: vector
     not_null: true
     fields: ["20*-*-*"]
 
-  # MWS area in hectares (see mws.yaml): 1 to 50,000 ha.
   - name: area
     applies_to: vector
     data_type: numeric
@@ -77,8 +58,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Seasonal rainfall is at most the annual one: India's wettest stations
-  # get about 12,000 mm a year.
+  # India's wettest stations get about 12,000 mm a year.
   - name: precipitation
     applies_to: excel
     data_type: numeric
@@ -87,8 +67,7 @@ column_rules:
     not_null: true
     fields: ["precipitation_*_in_mm_20*-20*"]
 
-  # Evapotranspiration is a flux, never negative, and a season's ET stays
-  # below the annual potential ET (under about 2,500 mm anywhere in India).
+  # Below annual potential ET, under about 2,500 mm in India.
   - name: et
     applies_to: excel
     data_type: numeric
@@ -97,8 +76,6 @@ column_rules:
     not_null: true
     fields: ["et_*_in_mm_20*-20*"]
 
-  # Runoff is a flux, never negative; its upper bound is the season's
-  # rainfall (runoff_within_precipitation).
   - name: runoff
     applies_to: excel
     data_type: numeric
@@ -106,9 +83,7 @@ column_rules:
     not_null: true
     fields: ["runoff_*_in_mm_20*-20*"]
 
-  # DeltaG (storage change) is signed and bounded by water_balance. The
-  # seasonal G is a sum of the fortnights' cumulative G, so it has no
-  # physical bound of its own.
+  # Signed; the seasonal G sums cumulative values, so no physical bound.
   - name: storage_change
     applies_to: excel
     data_type: numeric

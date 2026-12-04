@@ -1,24 +1,12 @@
-# Facilities proximity layer: distance from each village to the nearest
-# facility of each class. computing/misc/facilities/pipeline.py
-# (facilities_pipeline.yaml, facility_classifications.yaml) takes villages
-# from the Core Stack standard admin boundary, which supplies the admin
-# columns (index, state_id, district_id, tehsil_id, village_id and the *_name
-# columns; see utilities/pipelines/admin.py), and writes per L3 facility class
-# l3_<class>_distance_km (great-circle km), l3_<class>_facility_uid and
-# l3_<class>_inside_scope, and per L2 group l2_<group>_distance_km,
-# l2_<group>_facility_uid, l2_<group>_selected_l3 and
-# l2_<group>_selected_l3_label, plus facilities_status, facilities_layer_kind
-# and title. stats_generator create_excel_for_facilities drops rows without a
-# village_id, drops the uid/inside_scope/selected_l3/kind/title columns,
-# renames distances to <group>_cat_distance_in_km and <class>_distance_in_km
-# (apmc_access/apmc become apmc_markets), labels to <group>_facility_label,
-# facilities_status to data_availability_status, and rounds numbers to 2
-# places.
+# Distance from each village to the nearest facility of each class:
+# computing/misc/facilities/pipeline.py (facility_classifications.yaml) and
+# stats_generator create_excel_for_facilities, which drops rows without a
+# village_id and renames distances to <group>_cat_distance_in_km and
+# <class>_distance_in_km (apmc_access/apmc become apmc_markets).
 layer_name: facilities_proximity
 sheet_names: [facilities_proximity]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, facilities_status, facilities_layer_kind, title, "l2_*_distance_km", "l2_*_facility_uid", "l2_*_selected_l3", "l2_*_selected_l3_label", "l3_*_distance_km", "l3_*_facility_uid", "l3_*_inside_scope"]
@@ -27,12 +15,9 @@ table_rules:
     applies_to: excel
     require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, data_availability_status, "*_cat_distance_in_km", "*_facility_label", "*_distance_in_km"]
 
-  # Each L2 group distance rolls up its L3 class distances
-  # (facility_classifications.yaml l2_groups): "max" groups take the farthest
-  # required class, "min" groups the nearest alternative, "direct" groups their
-  # only class. So the group distance equals one member distance and bounds
-  # all of them. Excel values are rounded alike, so the relations hold there
-  # too.
+  # L2 group distances roll up their L3 classes (facility_classifications.yaml
+  # l2_groups): "max" groups take the farthest class, "min" the nearest,
+  # "direct" their only one.
   - name: rollup_essential_education
     applies_to: vector
     expression: "l2_essential_education_distance_km >= l3_school_primary_distance_km and l2_essential_education_distance_km >= l3_school_upper_primary_distance_km and l2_essential_education_distance_km >= l3_school_secondary_distance_km and (l2_essential_education_distance_km == l3_school_primary_distance_km or l2_essential_education_distance_km == l3_school_upper_primary_distance_km or l2_essential_education_distance_km == l3_school_secondary_distance_km)"
@@ -122,7 +107,6 @@ table_rules:
     expression: "agri_support_infra_cat_distance_in_km == agri_industry_agri_support_infrastructure_distance_in_km"
 
 column_rules:
-  # Row index of the village in the standard admin boundary: one per row.
   - name: admin_index
     applies_to: vector_and_excel
     data_type: integer
@@ -130,10 +114,8 @@ column_rules:
     unique: true
     fields: [index]
 
-  # Census 2011 village code, one row per village. The vector keeps admin
-  # polygons without a code (facilities_status "no village id available"),
-  # whose PC11 state/district/tehsil codes are null too; the Excel export
-  # drops them.
+  # The vector keeps polygons without a village code ("no village id
+  # available", null PC11 codes); the Excel export drops them.
   - name: village_id
     applies_to: vector
     data_type: integer
@@ -149,7 +131,6 @@ column_rules:
     unique: true
     fields: [village_id]
 
-  # Census 2011 state, district and sub-district codes.
   - name: admin_codes
     applies_to: vector
     data_type: integer
@@ -163,8 +144,7 @@ column_rules:
     not_null: true
     fields: [state_id, district_id, tehsil_id]
 
-  # Admin names from the standard boundary; set on every row. title is the
-  # village name (or the row's fid when the name is missing), for map viewers.
+  # title is the village name (or the fid when the name is missing).
   - name: admin_names
     applies_to: vector
     data_type: string
@@ -177,8 +157,6 @@ column_rules:
     not_null: true
     fields: [state_name, district_name, tehsil_name, village_name]
 
-  # "no data available for this village" means no facility candidates were
-  # found; "no village id available" rows still get distances.
   - name: status
     applies_to: vector
     data_type: string
@@ -193,8 +171,6 @@ column_rules:
     not_null: true
     fields: [data_availability_status]
 
-  # Every row of this layer is a village service row (the pipeline's other
-  # outputs, "inventory" and "nearest", are separate layers).
   - name: layer_kind
     applies_to: vector
     data_type: string
@@ -202,10 +178,7 @@ column_rules:
     not_null: true
     fields: [facilities_layer_kind]
 
-  # Great-circle distances in km: non-negative, and far below 1000 km for a
-  # nearest facility in India (a larger value suggests metres, not km). Set
-  # for every village in the sample tehsils, including those without a
-  # village code.
+  # Great-circle km; over 1000 km for a nearest facility suggests metres.
   - name: distance
     applies_to: vector
     data_type: numeric
@@ -222,15 +195,12 @@ column_rules:
     not_null: true
     fields: ["*_distance_in_km"]
 
-  # Vector: id of the nearest facility, "<source dataset>:<source id>"
-  # (e.g. school:28222100728).
   - name: facility_uid
     applies_to: vector
     data_type: string
     not_null: true
     fields: ["*_facility_uid"]
 
-  # Vector: whether the nearest facility lies inside the requested boundary.
   - name: inside_scope
     applies_to: vector
     data_type: integer
@@ -238,8 +208,7 @@ column_rules:
     not_null: true
     fields: ["*_inside_scope"]
 
-  # The L3 class an L2 group's distance came from, as key and label
-  # (facility_classifications.yaml l3_classes).
+  # facility_classifications.yaml l3_classes.
   - name: selected_class
     applies_to: vector
     data_type: string

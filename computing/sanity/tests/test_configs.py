@@ -59,13 +59,11 @@ class RepoConfigTests(unittest.TestCase):
 
 class RunValidationTests(unittest.TestCase):
     def test_one_id_column_list(self):
-        # Review: ID_COLUMNS was defined twice, and the copies had diverged.
         self.assertIs(run_validation.ID_COLUMNS, engine.ID_COLUMNS)
         df = pd.DataFrame({"Asset_ID": ["x1", "x2"], "v": [1, -1]})
         self.assertEqual(engine.id_column(df), "Asset_ID")
 
     def test_cli(self):
-        # Review: the README documented `python -m computing.sanity.run_validation`, which did nothing.
         with tempfile.TemporaryDirectory() as tmp:
             good, bad = Path(tmp) / "good.geojson", Path(tmp) / "bad.geojson"
             write_layer(good, DEM_ROWS, [f"dumka_masalia_dem_vector.{i}" for i in (1, 2)])
@@ -91,7 +89,6 @@ class RunValidationTests(unittest.TestCase):
             self.assertIn("FAIL bad.yaml", out)
 
     def test_workbook_continues_past_a_broken_config(self):
-        # Review: one config that broke the grammar aborted the whole workbook.
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "stats.xlsx"
             pd.DataFrame({"UID": ["12_1"], "min_elevation_in_m": [1.0], "max_elevation_in_m": [3.0],
@@ -139,8 +136,6 @@ class RunValidationTests(unittest.TestCase):
 
 
     def test_generic_rules_survive_awkward_sheets(self):
-        # Second review: an empty sheet, a non-ASCII name or case-duplicate headers
-        # raised ConfigError and stopped the whole workbook run.
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "stats.xlsx"
             with pd.ExcelWriter(path) as writer:
@@ -161,7 +156,6 @@ class RunValidationTests(unittest.TestCase):
             self.assertEqual(run_validation.read_layer(path)["creation_time"].tolist(), ["2024-10-29 16:12:59.8"] * 2)
 
     def test_read_layer_keeps_numeric_ids(self):
-        # Second review: a numeric id read as float ("1191921.0") looked like a WFS feature id.
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mws.geojson"
             write_layer(path, [dict(r, id=v) for r, v in zip(DEM_ROWS, (1191921, None))])

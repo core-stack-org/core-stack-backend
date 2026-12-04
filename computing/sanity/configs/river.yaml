@@ -1,15 +1,10 @@
 # River layer: computing/misc/river_local_compute.py clips the pan-India WRIS
-# river layer to each MWS it crosses and keeps the WRIS columns unchanged,
-# adding the MWS's uid and area_in_ha (both cast to text). So there is one
-# row per MWS x river, and uids repeat. A river that crosses the tehsil but
-# no single MWS would get uid "" (not expected: crossing the MWS union means
-# crossing one of them). stats_generator create_excel_for_river exports uid
-# and rivname as river_name.
+# rivers to each MWS (one row per MWS x river, WRIS columns unchanged);
+# stats_generator create_excel_for_river.
 layer_name: river
 sheet_names: [river]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, id, objectid, rivname, ripcode, bacode, k50, shape_leng, st_area, st_length]
@@ -18,32 +13,29 @@ table_rules:
     applies_to: excel
     require_all: [uid, river_name]
 
-  # One clipped segment per river and MWS.
   - name: river_per_mws
     applies_to: vector
     unique_together: [uid, objectid]
 
-  # MWS area in hectares, stored as text; same bounds as mws.yaml.
+  # area_in_ha is text (the pipeline casts it with astype(str)); same bounds
+  # as mws.yaml.
   - name: area_range
     applies_to: vector
     expression: "1 <= area_in_ha <= 50000"
 
 column_rules:
-  # The MWS each segment lies in, in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
     not_null: true
     fields: [uid]
 
-  # Text: the pipeline casts it with astype(str); area_range checks the value.
   - name: area
     applies_to: vector
     data_type: string
     not_null: true
     fields: [area_in_ha]
 
-  # WRIS feature ids: a hex string and an integer object id, per river.
   - name: wris_id
     applies_to: vector
     data_type: string
@@ -57,9 +49,7 @@ column_rules:
     not_null: true
     fields: [objectid]
 
-  # River name. Small rivers often have no name: WRIS stores them as "",
-  # which is allowed, and the export writes an empty cell, which reads as
-  # null in the sheet.
+  # WRIS has no name for small rivers (""), so blanks are allowed.
   - name: name
     applies_to: vector
     data_type: string
@@ -72,23 +62,19 @@ column_rules:
     data_type: string
     fields: [river_name]
 
-  # WRIS river code ("01", "03").
   - name: ripcode
     applies_to: vector
     data_type: string
     not_null: true
     fields: [ripcode]
 
-  # WRIS attributes that are empty in prod (bacode is "", k50 is null in
-  # every row seen); only their type is checked. k50's type is unknown and
-  # assumed text like the other WRIS codes.
+  # Unused WRIS attributes, empty in prod; only their type is checked.
   - name: unused_wris_attributes
     applies_to: vector
     data_type: string
     fields: [bacode, k50]
 
-  # WRIS geometry measures (st_length in m, st_area in m2; shape_leng's unit
-  # varies by source sheet and it is sometimes null).
+  # st_length in m, st_area in m2; shape_leng's unit varies and it can be null.
   - name: measures
     applies_to: vector
     data_type: numeric

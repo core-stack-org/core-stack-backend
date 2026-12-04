@@ -1,22 +1,12 @@
-# WRI restoration opportunity classes per MWS. Written by
-# computing/misc/restoration_opportunity(_local_compute).py: the WRI
-# Landscape Restoration Opportunities raster clipped to the tehsil, and per
-# MWS the hectares of each class (pixelArea * 0.0001). stats_generator
-# create_excel_for_restoration renames the classes and rounds every number to
-# 2 decimals.
-#
-# Not covered: the GEE variant keeps every MWS property (bacode, sbcode,
-# wsconc), the local variant keeps only uid, id and area_in_ha. The grammar
-# can't mark a column optional, so codes on a GEE-built layer fail coverage.
+# WRI restoration opportunity classes per MWS (hectares):
+# computing/misc/restoration_opportunity(_local_compute).py; stats_generator
+# create_excel_for_restoration. Follows the local pipeline, which keeps only
+# uid, id and area_in_ha; GEE-built layers also carry the basin codes and fail
+# coverage.
 layer_name: wri_restoration
 sheet_names: [restoration_vector]
 
 table_rules:
-  # Class labels are fixed in both pipelines and the Excel export indexes
-  # each one directly, so all of them are required. (Shapefile-era layers
-  # truncated them to "Mosaic Res" etc.; current pipelines write GeoPackage
-  # or GEE assets with full labels, and the export would fail on the
-  # truncated ones.)
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, "Excluded Areas", "Mosaic Restoration", "Wide-scale Restoration", Protection]
@@ -25,10 +15,8 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, wide_scale_restoration_area_in_ha, mosaic_restoration_area_in_ha, protection_area_in_ha, excluded_areas_in_ha]
 
-  # The four classes cover the whole raster, so they partition the MWS.
-  # 2.5% allows for counting 60 m raster pixels against the polygon: the
-  # sums average 1.0024x (sd 0.004) in live data, and fragmented polygons
-  # reach 0.98x (Masalia 12_346952, a 141-part reservoir MWS) and 1.02x.
+  # The four classes partition the MWS. 2.5% allows for counting 60 m pixels
+  # against fragmented polygons (Masalia 12_346952 reaches 0.98x).
   - name: classes_sum_to_area
     applies_to: vector
     expression: "abs(`Wide-scale Restoration` + Protection + `Mosaic Restoration` + `Excluded Areas` - area_in_ha) <= 0.025 * area_in_ha"
@@ -38,7 +26,6 @@ table_rules:
     expression: "abs(wide_scale_restoration_area_in_ha + protection_area_in_ha + mosaic_restoration_area_in_ha + excluded_areas_in_ha - area_in_ha) <= 0.025 * area_in_ha"
 
 column_rules:
-  # One row per MWS in both forms. The vector says uid, the workbook UID.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -46,7 +33,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
   - name: mws_index
     applies_to: vector
     data_type: integer
@@ -55,7 +41,6 @@ column_rules:
     unique: true
     fields: [id]
 
-  # MWS and class areas in hectares: never negative or missing.
   - name: area
     applies_to: vector
     data_type: numeric

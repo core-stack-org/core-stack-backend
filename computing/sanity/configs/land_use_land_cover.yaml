@@ -1,17 +1,10 @@
-# LULC class areas per MWS and year. Written by
-# computing/lulc/lulc_vector(_local).py: the MWS layer plus
-# <class>_area_<year> in hectares for each class of the yearly LULC raster
-# (v4, labels 1-13; 13 is plantation). stats_generator
-# create_excel_for_lulc_vector renames them to <class>_area_in_ha_<year> and
-# rounds every number to 2 decimals, but its class list stops at
-# shrub_scrub: it doesn't export plantation_area, so the sheet's classes
-# don't cover the MWS where there are plantations (classes_sum_to_area
-# reports it).
+# LULC class areas (ha) per MWS and year: computing/lulc/lulc_vector(_local).py
+# (v4 raster, labels 1-13; 13 is plantation) and stats_generator
+# create_excel_for_lulc_vector, whose class list has no plantation_area.
 layer_name: land_use_land_cover
 sheet_names: [lulc_vector]
 
 table_rules:
-  # Every class the pipeline writes, for every year.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, "built-up_area_20*", "k_water_area_20*", "kr_water_area_20*", "krz_water_area_20*", "cropland_area_20*", "tree_forest_area_20*", "barrenlands_area_20*", "single_kharif_cropped_area_20*", "single_non_kharif_cropped_area_20*", "doubly_cropped_area_20*", "triply_cropped_area_20*", "shrub_scrub_area_20*", "plantation_area_20*"]
@@ -20,9 +13,8 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, "built-up_area_in_ha_20*", "k_water_area_in_ha_20*", "kr_water_area_in_ha_20*", "krz_water_area_in_ha_20*", "cropland_area_in_ha_20*", "tree_forest_area_in_ha_20*", "barrenlands_area_in_ha_20*", "single_kharif_cropped_area_in_ha_20*", "single_non_kharif_cropped_area_in_ha_20*", "doubly_cropped_area_in_ha_20*", "triply_cropped_area_in_ha_20*", "shrub_scrub_area_in_ha_20*"]
 
-  # Each pixel of the MWS has exactly one label, so the class areas of a year
-  # partition the MWS (k, kr and krz water are separate labels, not nested).
-  # 2% allows for pixel edges; correct layers sum to 1.001-1.004x.
+  # Each pixel has one label (k, kr and krz water aren't nested); 2% allows for
+  # pixel edges.
   - name: classes_sum_to_area
     applies_to: vector
     expression: "abs(`built-up_area_{year}` + k_water_area_{year} + kr_water_area_{year} + krz_water_area_{year} + cropland_area_{year} + tree_forest_area_{year} + barrenlands_area_{year} + single_kharif_cropped_area_{year} + single_non_kharif_cropped_area_{year} + doubly_cropped_area_{year} + triply_cropped_area_{year} + shrub_scrub_area_{year} + plantation_area_{year} - area_in_ha) <= 0.02 * area_in_ha"
@@ -32,7 +24,6 @@ table_rules:
     expression: "abs(`built-up_area_in_ha_{year}` + k_water_area_in_ha_{year} + kr_water_area_in_ha_{year} + krz_water_area_in_ha_{year} + cropland_area_in_ha_{year} + tree_forest_area_in_ha_{year} + barrenlands_area_in_ha_{year} + single_kharif_cropped_area_in_ha_{year} + single_non_kharif_cropped_area_in_ha_{year} + doubly_cropped_area_in_ha_{year} + triply_cropped_area_in_ha_{year} + shrub_scrub_area_in_ha_{year} - area_in_ha) <= 0.02 * area_in_ha"
 
 column_rules:
-  # One row per MWS in both forms. The vector says uid, the workbook UID.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -40,7 +31,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
   - name: mws_index
     applies_to: vector
     data_type: integer
@@ -49,18 +39,12 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
-  # over from the current MWS dataset. Layers built from an older MWS
-  # generation lack them.
   - name: mws_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS and class areas in hectares: never negative or missing. The Excel
-  # export writes a column for every year from the layer's start_year to
-  # end_year (LayerInfo) and None where the vector lacks that year.
   - name: area
     applies_to: vector
     data_type: numeric
@@ -75,10 +59,8 @@ column_rules:
     not_null: true
     fields: [area_in_ha, "built-up_area_in_ha_20*", "k_water_area_in_ha_20*", "kr_water_area_in_ha_20*", "krz_water_area_in_ha_20*", "cropland_area_in_ha_20*", "tree_forest_area_in_ha_20*", "barrenlands_area_in_ha_20*", "single_kharif_cropped_area_in_ha_20*", "single_non_kharif_cropped_area_in_ha_20*", "doubly_cropped_area_in_ha_20*", "triply_cropped_area_in_ha_20*", "shrub_scrub_area_in_ha_20*"]
 
-  # cropland_area counts raster label 5, which the LULC legend (lulc_vector.py
-  # comments: 0-4, 6-12) never assigns; crops are labels 8-11, so this is not
-  # their total. A non-zero value means the raster uses a legend this config
-  # doesn't know.
+  # cropland_area counts raster label 5, which the legend never assigns (crops
+  # are 8-11); non-zero means an unknown legend.
   - name: cropland_label_unused
     applies_to: vector
     max_value: 0

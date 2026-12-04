@@ -1,5 +1,4 @@
-"""Checks and semantics of the sanity configs (README.md), plus one
-regression test per bug found in the review of the previous rule engine.
+"""Checks and semantics of the sanity configs (README.md).
 
 Run from the repo root:
   python -m unittest discover -s computing/sanity/tests -t .
@@ -128,7 +127,6 @@ class ColumnCheckTests(unittest.TestCase):
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])  # false isn't 0
 
     def test_expression_marks_rows_it_cannot_evaluate(self):
-        # Review: one stray value used to disable the whole expression.
         df = pd.DataFrame({"uid": list("abcd"), "x": ["5", "NA", "x", "50"]})
         report = run(df, [col("uid", {"not_null": True})], [
             {"name": "e", "expression": "0 <= x <= 10", "ignore_values": ["NA"]},
@@ -299,10 +297,7 @@ class SemanticsTests(unittest.TestCase):
 
 
 class ReviewRegressionTests(unittest.TestCase):
-    """One test per finding in the review of the old engine (rules.py)."""
-
     def test_expression_with_no_suffix_column_names_what_is_missing(self):
-        # Old: "No fields matched ''" with an empty label on the unsuffixed SOGE sheet.
         df = pd.DataFrame({"uid": ["a"], "soge_dev_percent": [50]})
         report = run(df, [col("uid", {"not_null": True})], [
             {"name": "e", "expression": "soge_dev_percent_{year} <= 100"},
@@ -311,7 +306,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIn("soge_dev_percent_{year}", message)
 
     def test_expression_converts_text_numbers(self):
-        # Old: "5" + "5" == "55", and a text "-9999" wasn't ignored.
         df = pd.DataFrame({"uid": ["a", "b"], "m": ["5", "-9999"], "f": ["5", "1"], "t": ["10", "3"]})
         report = run(df, [col("uid", {"not_null": True})], [
             {"name": "e", "expression": "m + f == t", "ignore_values": [-9999]},
@@ -319,7 +313,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(failed(report), [])
 
     def test_expression_guarding_zero_division(self):
-        # Old SOGE rule flagged availability 0 (0/0 is NaN, x/0 is inf).
         df = pd.DataFrame({"uid": ["a", "b", "c"], "ext": [0, 1, 5], "avail": [0, 0, 10], "stage": [0, 0, 50]})
         expression = "avail == 0 or abs(stage - 100 * ext / avail) <= 1"
         report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": expression}])
@@ -330,7 +323,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(failed(report)[0]["invalid_ids"], ["a", "b"])
 
     def test_not_null_blank_strings_are_opt_out(self):
-        # Old: blank strings became null for every config with no documented opt-out.
         df = pd.DataFrame({"uid": ["a"], "vill_name": [""], "TOT_P": [5]})
         self.assertEqual(len(failed(run(df, [col("vill_name", {"not_null": True})]))), 1)
         self.assertEqual(failed(run(df, [col("vill_name", {"not_null": True}, allow_empty_strings=True)])), [])
@@ -343,7 +335,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(failed(report), [])
 
     def test_expression_str_methods_skip_null_rows(self):
-        # Second review: a null row made every .str expression fail with "doesn't give true or false".
         df = pd.DataFrame({"uid": ["a", "b", "c"], "node": ["1_2", None, "x"]})
         report = run(df, [col("uid", {"not_null": True})], [
             {"name": "e", "expression": "node.str.fullmatch('[0-9]+_[0-9]+')"},
@@ -351,7 +342,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])
 
     def test_expression_reads_text_as_numbers_only_where_used_as_numbers(self):
-        # Second review: converting each column on its own broke text comparisons.
         df = pd.DataFrame({"uid": ["a", "b"], "ab": ["12", "13"], "cd": ["12", "13x"],
                            "code": ["10", "10"], "lst": ["1,2", "3"]})
         cases = {
@@ -385,7 +375,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(failed(report), [])
 
     def test_str_method_result_compared_with_digit_codes(self):
-        # Review: .str.slice() was taken for a number, so "12" became 12.0 and every row failed.
         df = pd.DataFrame({"uid": ["a", "b"], "bacode": ["12", "12"], "wsconc": ["C12PEU16", "C13X"]})
         report = run(df, [col("uid", {"not_null": True})], [
             {"name": "e", "expression": "wsconc.str.slice(1, 3) == bacode"},
@@ -393,7 +382,6 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["b"]])
 
     def test_expression_names_are_case_insensitive(self):
-        # Old: suffix matched case-insensitively, column lookup didn't.
         df = pd.DataFrame({"uid": ["a"], "Total_Extraction_In_Bcm_2020": [1.0], "Availability_2020": [2.0]})
         report = run(df, [col("uid", {"not_null": True})], [
             {"name": "e", "expression": "total_extraction_in_bcm_{year} <= availability_{year}"},

@@ -1,9 +1,7 @@
 """Load sanity configs and enforce the config rules (see README.md).
 
 A config that breaks the grammar raises ConfigError listing every problem,
-each prefixed with the file and the rule it is in. Nothing is guessed or
-skipped: an unknown key, a misplaced check or a value of the wrong type stops
-the load, so a config can't silently check less than it appears to.
+each prefixed with the file and the rule it is in.
 """
 
 import ast
@@ -144,14 +142,12 @@ _UniqueKeyLoader.add_constructor(
 
 
 def load_config(path: Union[str, Path]) -> Config:
-    """Read and check a config file."""
     path = Path(path)
     text = path.read_text(encoding="utf-8-sig")
     return parse_config(text, source=path.name)
 
 
 def parse_config(text: str, source: str = "<config>") -> Config:
-    """Parse and check config YAML text."""
     try:
         data = yaml.load(text, Loader=_UniqueKeyLoader)
     except ConfigError as exc:
@@ -429,7 +425,6 @@ def _rule_from_dict(raw: Any, kind: str, index: int, source: str, problems: List
     if not checks:
         problems.append(f"{where}: has no check; give it one of {', '.join(checks_order)}")
 
-    # Check values.
     for key, value in checks.items():
         at = f"{where}: {key}"
         if key in ("require_all", "require_one_of", "distinct"):
@@ -481,7 +476,6 @@ def _rule_from_dict(raw: Any, kind: str, index: int, source: str, problems: List
         if checks["min_value"] > checks["max_value"]:
             problems.append(f"{where}: min_value {checks['min_value']} is above max_value {checks['max_value']}")
 
-    # Check options.
     takers = OPTION_TAKERS[kind]
     for key, value in options.items():
         at = f"{where}: {key}"
@@ -534,7 +528,6 @@ def _rule_from_dict(raw: Any, kind: str, index: int, source: str, problems: List
 
 
 def config_from_dict(data: Any, source: str = "<config>") -> Config:
-    """Check a parsed config mapping against the grammar and build a Config."""
     problems: List[str] = []
     if not isinstance(data, dict):
         raise ConfigError([f"{source}: a config must be a mapping, got {type(data).__name__}"])

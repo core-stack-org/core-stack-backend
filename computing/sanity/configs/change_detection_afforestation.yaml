@@ -1,29 +1,22 @@
-# Afforestation (tree cover gain) per MWS between two LULC periods. Written by
-# computing/change_detection/change_detection_vector(_local).py: the MWS layer
-# (filtered_mws_<district>_<block>_uid) plus one hectare area per transition
-# class (pixelArea * 0.0001). stats_generator
-# create_excel_chan_detection_afforestation renames the classes and rounds
-# every number to 2 decimals.
+# Afforestation (tree cover gain) per MWS between two LULC periods:
+# computing/change_detection/change_detection_vector(_local).py (hectares per
+# transition class); stats_generator create_excel_chan_detection_afforestation.
 layer_name: change_detection_afforestation
 sheet_names: [change_detection_afforestation]
 
 table_rules:
-  # Class labels are fixed in CHANGE_VECTOR_CLASS_DEFINITIONS, so every one is
-  # required: a layer missing one class would otherwise pass.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, fo_fo, bu_fo, fa_fo, ba_fo, sc_fo, total_aff]
 
-  # The export writes every column even when the vector lacks the source
-  # field (properties.get(..., None)), so the not-null checks below are what
-  # catch a missing vector class here.
+  # The export writes every column even when the vector lacks it, so the
+  # not-null checks catch a missing vector class.
   - name: schema
     applies_to: excel
     require_all: [uid, area_in_ha, barren_to_forest_area_in_ha, built_up_to_forest_area_in_ha, farm_to_forest_area_in_ha, forest_to_forest_area_in_ha, scrub_land_to_forest_area_in_ha, total_afforestation_area_in_ha]
 
-  # total_aff is the area of raster values 2-5, i.e. the four gain classes
-  # (fo_fo, forest that stayed forest, is not a gain). The Excel side allows
-  # for five values rounded to 2 decimals.
+  # total_aff is the four gain classes (raster values 2-5); the sheet allows
+  # for five 2-decimal values.
   - name: total_is_sum_of_gains
     applies_to: vector
     expression: "abs(total_aff - (bu_fo + fa_fo + ba_fo + sc_fo)) <= 0.01"
@@ -32,8 +25,7 @@ table_rules:
     applies_to: excel
     expression: "abs(total_afforestation_area_in_ha - (built_up_to_forest_area_in_ha + farm_to_forest_area_in_ha + barren_to_forest_area_in_ha + scrub_land_to_forest_area_in_ha)) <= 0.03"
 
-  # The classes are disjoint raster values inside the MWS, so together they
-  # can't exceed its area. 2% allows for pixel edges, as in the LULC check.
+  # Disjoint classes inside the MWS; 2% allows for pixel edges.
   - name: classes_within_mws
     applies_to: vector
     expression: "fo_fo + bu_fo + fa_fo + ba_fo + sc_fo <= 1.02 * area_in_ha"
@@ -43,7 +35,6 @@ table_rules:
     expression: "forest_to_forest_area_in_ha + built_up_to_forest_area_in_ha + farm_to_forest_area_in_ha + barren_to_forest_area_in_ha + scrub_land_to_forest_area_in_ha <= 1.02 * area_in_ha"
 
 column_rules:
-  # One row per MWS in both forms. The vector says uid, the workbook UID.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -51,7 +42,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
   - name: mws_index
     applies_to: vector
     data_type: integer
@@ -60,16 +50,12 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
-  # over from the current MWS dataset. Layers built from an older MWS
-  # generation lack them.
   - name: mws_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS and class areas in hectares: never negative or missing.
   - name: area
     applies_to: vector
     data_type: numeric

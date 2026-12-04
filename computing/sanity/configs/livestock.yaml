@@ -1,18 +1,11 @@
-# Livestock layer: 20th Livestock Census head counts per village.
-# computing/misc/livestocks/pipeline.py (livestocks_pipeline.yaml,
-# livestocks_schema.yaml) joins the census on village_code to the Core Stack
-# standard admin boundary, which supplies the admin columns (index, state_id,
-# district_id, tehsil_id, village_id and the *_name columns; see
-# utilities/pipelines/admin.py). It derives every <animal>_total as male +
-# female (nulls as 0) and the group totals from those, and writes
-# livestock_status. stats_generator create_excel_for_livestock drops rows
-# without a village_id, drops the *_male/*_female columns and renames
-# livestock_status to data_availability_status.
+# 20th Livestock Census head counts per village:
+# computing/misc/livestocks/pipeline.py (livestocks_schema.yaml) and
+# stats_generator create_excel_for_livestock, which drops rows without a
+# village_id and the *_male/*_female columns.
 layer_name: livestock
 sheet_names: [livestock]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, livestock_status, all_livestock_total, large_animals_total, small_animals_total, cattle_total, cattle_male, cattle_female, buffalo_total, buffalo_male, buffalo_female, sheep_total, sheep_male, sheep_female, goat_total, goat_male, goat_female, pig_total, pig_male, pig_female]
@@ -21,20 +14,17 @@ table_rules:
     applies_to: excel
     require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, data_availability_status, all_livestock_total, large_animals_total, small_animals_total, cattle_total, buffalo_total, sheep_total, goat_total, pig_total]
 
-  # Group totals are sums of the species totals (livestocks_schema.yaml
-  # derived_metrics).
+  # livestocks_schema.yaml derived_metrics.
   - name: group_totals
     applies_to: vector_and_excel
     expression: "large_animals_total == cattle_total + buffalo_total and small_animals_total == sheep_total + goat_total + pig_total and all_livestock_total == large_animals_total + small_animals_total"
 
-  # Each species total is male + female. Rows without census data have null
-  # splits and are skipped.
+  # Rows without census data have null splits and are skipped.
   - name: sex_split_sum
     applies_to: vector
     expression: "cattle_total == cattle_male + cattle_female and buffalo_total == buffalo_male + buffalo_female and sheep_total == sheep_male + sheep_female and goat_total == goat_male + goat_female and pig_total == pig_male + pig_female"
 
-  # Villages without census data carry 0 totals (the pipeline fills null
-  # splits with 0), so a non-zero total means the status is wrong.
+  # The pipeline fills null splits with 0, so unmatched villages total 0.
   - name: unmatched_totals_zero
     applies_to: vector
     expression: "livestock_status == 'matched' or all_livestock_total == 0"
@@ -44,7 +34,6 @@ table_rules:
     expression: "data_availability_status == 'matched' or all_livestock_total == 0"
 
 column_rules:
-  # Row index of the village in the standard admin boundary: one per row.
   - name: admin_index
     applies_to: vector_and_excel
     data_type: integer
@@ -52,10 +41,8 @@ column_rules:
     unique: true
     fields: [index]
 
-  # Census 2011 village code, one row per village. The vector keeps admin
-  # polygons without a code (livestock_status "no village id available"),
-  # whose PC11 state/district/tehsil codes are null too; the Excel export
-  # drops them.
+  # The vector keeps polygons without a village code ("no village id
+  # available", null PC11 codes); the Excel export drops them.
   - name: village_id
     applies_to: vector
     data_type: integer
@@ -71,7 +58,6 @@ column_rules:
     unique: true
     fields: [village_id]
 
-  # Census 2011 state, district and sub-district codes.
   - name: admin_codes
     applies_to: vector
     data_type: integer
@@ -85,8 +71,6 @@ column_rules:
     not_null: true
     fields: [state_id, district_id, tehsil_id]
 
-  # Admin names from the standard boundary; set on every row, including those
-  # without a village code.
   - name: admin_names
     applies_to: vector_and_excel
     data_type: string
@@ -107,9 +91,8 @@ column_rules:
     not_null: true
     fields: [data_availability_status]
 
-  # Head counts are whole, non-negative numbers. Totals are 0 (not null) for
-  # unmatched villages. The largest village in the sample tehsils has ~33,000
-  # animals; 1,000,000 flags sums over many villages or unit errors.
+  # The largest village seen has ~33,000 animals; 1,000,000 flags sums over
+  # many villages.
   - name: totals
     applies_to: vector_and_excel
     data_type: integer
@@ -118,7 +101,7 @@ column_rules:
     not_null: true
     fields: ["*_total"]
 
-  # Vector only: male/female splits, null for villages without census data.
+  # Null for villages without census data.
   - name: sex_split
     applies_to: vector
     data_type: integer

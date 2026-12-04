@@ -1,14 +1,9 @@
-# MWS layer: the microwatersheds of a tehsil. computing/mws/mws.py selects the
-# pan-India MWS dataset's features that touch the tehsil boundary (filterBounds,
-# no clipping) and publishes them unchanged (id, uid, area_in_ha, bacode,
-# sbcode, wsconc). stats_generator create_excel_for_mws writes them to the
-# "mws" sheet as UID, area_in_ha, watershed_code, basin_code and
-# sub_basin_code, writing "" when the layer lacks a code.
+# Microwatersheds of a tehsil: computing/mws/mws.py (pan-India MWS features
+# touching the tehsil, unchanged) and stats_generator create_excel_for_mws.
 layer_name: mws
 sheet_names: [mws]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [id, uid, area_in_ha, bacode, sbcode, wsconc]
@@ -17,15 +12,12 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, watershed_code, basin_code, sub_basin_code]
 
-  # The watershed code is "C" + basin code + sub-basin code + a two-digit
-  # watershed number (C09PEU16 = basin 09, sub-basin PEU), so characters 2-3
-  # are the basin code and 4-6 the sub-basin code.
+  # wsconc is "C" + basin + sub-basin + watershed number (C09PEU16).
   - name: watershed_code_parts
     applies_to: vector
     expression: "wsconc.str.slice(1, 3) == bacode and wsconc.str.slice(3, 6) == sbcode"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -33,8 +25,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The source dataset's own feature id (e.g. 1191921), not GeoServer's
-  # "mws.1" WFS id: an integer, one per MWS.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -42,9 +32,7 @@ column_rules:
     unique: true
     fields: [id]
 
-  # MWS area in hectares. Microwatersheds are a few hundred to a few thousand
-  # ha (the dataset merged pieces under ~500 ha into neighbours; the largest
-  # in the sample tehsils is ~5,500 ha), so 1 to 50,000 ha leaves wide margin.
+  # Microwatersheds are a few hundred to a few thousand ha.
   - name: area
     applies_to: vector_and_excel
     data_type: numeric
@@ -53,8 +41,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Basin / sub-basin / watershed codes are text ("09", "2A", "PEU",
-  # "C09PEU16"); the export writes "" when the layer lacks them.
+  # Text codes ("09", "PEU", "C09PEU16").
   - name: codes
     applies_to: vector
     data_type: string
@@ -67,9 +54,7 @@ column_rules:
     not_null: true
     fields: [sub_basin_code, watershed_code]
 
-  # Excel basin_code is not type-checked: the API returns a numeric-looking
-  # code as a number (Raptadu's "09" comes back as 9), so only its presence
-  # is checked.
+  # No type check: the API returns "09" as the number 9.
   - name: basin_code
     applies_to: excel
     not_null: true

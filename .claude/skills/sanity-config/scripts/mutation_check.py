@@ -1,11 +1,9 @@
 """Prove each sanity check can fail: break real data once per check and re-run.
 
-A check that passes on good data proves little; it may be checking nothing.
-For every check in every rule that applies to the fetched data, this makes a
-copy of the data that violates that check (a value below min_value, a null, a
-wrong type, a repeated key, a dropped required column, a copied column, a row
-that makes an expression false, ...) and checks that the same check now fails
-for the same column, entry or suffix.
+For every check that applies to the fetched data, this makes a copy of the
+data that violates it (a value below min_value, a null, a repeated key, a
+dropped column, a row that makes an expression false, ...) and checks that the
+same check now fails. Each matched column is broken separately.
 
   FIRES     the check caught the injected problem everywhere it was tried
   SILENT    the check passed broken data for the listed columns or suffixes
@@ -13,11 +11,8 @@ for the same column, entry or suffix.
             ignored placeholder); try another tehsil
   NOTHING   the check matched nothing in this data, so it couldn't be tried
 
-An expression that real data already breaks counts as FIRES (the failure
-proves it can fail); its trial is shown as ALREADY FAILS in the count.
-
-Each matched column is broken separately, so one good column can't hide
-others that a broad glob matches by accident.
+An expression that real data already breaks counts as FIRES (shown as
+ALREADY FAILS in the count).
 
 Run inside the conda env, from the repo root:
   conda run -n corestackenv python .claude/skills/sanity-config/scripts/mutation_check.py \

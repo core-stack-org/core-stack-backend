@@ -6,7 +6,7 @@ or one Excel sheet. validate_frame() returns a report dict:
   status     "PASSED" or "FAILED"
   results    one entry per check outcome; failures are per column (or per
              suffix, pair or key), passes are one entry per check
-  errors     the failed results, in the shape callers of the old framework use
+  errors     the failed results
   matches    for every rule, the columns each field list entry matched
   uncovered  columns no column rule matched (a coverage failure)
 
@@ -646,12 +646,7 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
 
 
 def _empty_reason(df: pd.DataFrame) -> Optional[str]:
-    """
-    Why the table holds no data, or None when it does: no rows, or a
-    placeholder whose rows have nothing but ids (local-mode Excel generation
-    writes such a sheet, with the MWS uids filled in, for a layer the tehsil
-    doesn't have).
-    """
+    """Why the table holds no data (no rows, or nothing but ids), or None."""
     if len(df) == 0:
         return "the table has no rows, so nothing was checked"
     id_col = id_column(df)

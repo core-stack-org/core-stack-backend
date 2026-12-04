@@ -63,12 +63,10 @@ def _config_path(rule_name: str) -> Path:
 
 
 def _load_config(rule_name: str) -> Config:
-    """Load and check the config for a config stem, layer name, or sheet name."""
     return load_config(_config_path(rule_name))
 
 
 def _summarize_frame(df: pd.DataFrame, config: Config, validation_context: str) -> Dict[str, Any]:
-    """Run the config's rules for one form ("vector" or "excel") on df."""
     report = validate_frame(df, config, validation_context)
     logger.info("Validation of '%s' (%s): %s", config.layer_name, validation_context, report["status"])
     return report

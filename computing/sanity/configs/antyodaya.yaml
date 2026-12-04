@@ -1,44 +1,22 @@
-# Mission Antyodaya 2020 layer: village survey answers, feature scores and
-# category clusters.
-#
-# Vector: computing/misc/antyodaya_local_compute.py clips the pan-India
-# Antyodaya GeoPackage (one polygon per village, with the cluster analysis
-# already joined) to the tehsil. Its columns: state_name, district_name,
-# TEHSIL, village_id, village_name, the PC11 state/district/sub-district
-# codes, the survey answers, and a value and High/Medium/Low cluster for
-# every category (*_cat_*) and feature (*_feat_*). Villages without survey
-# data keep null survey values. Kuttanad and Rajpur still serve the previous
-# version (standard-boundary admin columns and antyodaya_status) and fail
-# the schema here until they're regenerated.
-#
-# Excel: stats_generator create_excel_for_antyodaya_20 passes the layer's
-# columns through, drops rows without a village_id (null, blank or 0),
-# drops every *_feat_value except shg_pen_feat_value and rounds numbers to
-# 2 places (it would rename antyodaya_status, which the new layer no longer
-# has). The API lowercases headers (TEHSIL -> tehsil); names match
-# case-insensitively. Ri-Bhoi's sheet has this format; sheets written from
-# the previous layer version (index, state_id, data_availability_status,
-# HIGH/MEDIUM/LOW, *_in_hac) fail as stale until the workbook is
-# regenerated.
+# Mission Antyodaya 2020 village survey: computing/misc/antyodaya_local_compute.py
+# clips the pan-India Antyodaya GeoPackage to the tehsil; stats_generator
+# create_excel_for_antyodaya_20 drops rows without a village_id and every
+# *_feat_value except shg_pen_feat_value.
 layer_name: antyodaya
 sheet_names: [antyodaya]
 
 table_rules:
-  # Which columns must exist: admin columns, status, the survey household
-  # count and the score families. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [state_name, district_name, TEHSIL, village_id, village_name, pc11_state_id, pc11_district_id, pc11_subdistrict_id, total_hhd, "*_cat_cluster", "*_cat_value", "*_feat_cluster", "*_feat_value"]
 
-  # The layer's columns minus the *_feat_value scores the export drops.
   - name: schema
     applies_to: excel
     require_all: [state_name, district_name, TEHSIL, village_id, village_name, pc11_state_id, pc11_district_id, pc11_subdistrict_id, total_hhd, "*_cat_cluster", "*_cat_value", "*_feat_cluster", shg_pen_feat_value]
 
 column_rules:
-  # Census 2011 village code, one row per village. The vector keeps polygons
-  # without a code, whose PC11 codes and survey values are null too; the
-  # Excel export drops them.
+  # The vector keeps polygons without a code (null PC11 codes and survey
+  # values); the export drops them.
   - name: village_id
     applies_to: vector
     data_type: integer
@@ -54,16 +32,12 @@ column_rules:
     unique: true
     fields: [village_id]
 
-  # Census 2011 state, district and sub-district codes (null where the
-  # village has no code).
   - name: admin_codes
     applies_to: vector
     data_type: integer
     min_value: 1
     fields: [pc11_state_id, pc11_district_id, pc11_subdistrict_id]
 
-  # The sheet keeps only rows with a village code, and those have their
-  # PC11 codes.
   - name: admin_codes
     applies_to: excel
     data_type: integer
@@ -71,24 +45,20 @@ column_rules:
     not_null: true
     fields: [pc11_state_id, pc11_district_id, pc11_subdistrict_id]
 
-  # Admin names; set on every row. The tehsil name is TEHSIL (as in the
-  # source; uppercase, or as the source spells it).
   - name: admin_names
     applies_to: vector_and_excel
     data_type: string
     not_null: true
     fields: [state_name, district_name, TEHSIL, village_name]
 
-  # Category and feature clusters: High/Medium/Low (null when the village
-  # has no survey data).
+  # Null when the village has no survey data.
   - name: cluster
     applies_to: vector_and_excel
     data_type: string
     allowed_values: [High, Medium, Low]
     fields: ["*_cat_cluster", "*_feat_cluster"]
 
-  # Category and feature scores are normalized to 0..1 (antyodaya_pipeline.yaml
-  # validation value_min/value_max).
+  # Normalized to 0..1 (antyodaya_pipeline.yaml value_min/value_max).
   - name: score
     applies_to: vector
     data_type: numeric
@@ -103,9 +73,7 @@ column_rules:
     max_value: 1
     fields: ["*_cat_value", shg_pen_feat_value]
 
-  # Survey counts of households, people, farmers, SHGs and representatives:
-  # whole, non-negative numbers. The largest village count in the sample
-  # tehsils is ~5,500; 1,000,000 flags sums or unit errors.
+  # Village counts reach ~5,500; 1,000,000 flags sums or unit errors.
   - name: survey_count
     applies_to: vector_and_excel
     data_type: integer
@@ -113,17 +81,15 @@ column_rules:
     max_value: 1000000
     fields: [total_hhd, "total_hhd_*", total_shg, "total_shg_*", "total_no_*", "total_childs_*", "gp_total_*", total_female_child_age_bw_0_6, total_male_child_age_bw_0_6, total_anemic_pregnant_women, total_underweight_child_age_under_6_years, no_of_farmers_using_drip_sprinkler]
 
-  # Survey yes/no answers, coded 0/1 (binary_presence in the mapping).
   - name: survey_flag
     applies_to: vector_and_excel
     data_type: integer
     allowed_values: [0, 1]
     fields: ["is_*", availability_of_panchayat_bhawan, availability_of_public_library, availability_of_elect_supply_to_msme, availability_of_railway_station, availability_of_mother_child_health_facilities, availability_of_cottage_small_scale_units, availability_of_community_forest, availability_of_minor_forest_production, availability_of_aquaculture_ext_facility, availability_of_fish_community_ponds, availability_of_fish_farming, availability_of_goatary_dev_project, availability_of_pigery_development, availability_of_poultry_dev_project, availability_of_milk_routes, availability_of_rain_harvest_system, availability_of_watershed_dev_project, availability_of_food_storage_warehouse]
 
-  # Survey multiple-choice answers. The options are the levels the mapping's
-  # ordinal_map formulas score, spelled as in the data; "none" (no FPO/PACS,
-  # no transport, no local market) is null. Transport and irrigation source
-  # aren't scored by level; their options are the ones seen in five tehsils.
+  # The levels the mapping's ordinal_map formulas score, spelled as in the
+  # data; "none" is null. Transport and irrigation source aren't scored by
+  # level; their options are those seen in the data.
   - name: answer_fpos_pacs
     applies_to: vector_and_excel
     data_type: string
@@ -184,8 +150,7 @@ column_rules:
     allowed_values: [Mandis, "Regular market", "Weekly haat"]
     fields: [availability_of_market]
 
-  # Survey areas in hectares (fractional). A village's cultivable area is at
-  # most a few thousand ha; 100,000 ha flags unit errors.
+  # A village's cultivable area is a few thousand ha at most; 100,000 flags unit errors.
   - name: survey_area
     applies_to: vector_and_excel
     data_type: numeric
@@ -193,7 +158,6 @@ column_rules:
     max_value: 100000
     fields: ["*_in_ha"]
 
-  # NREGA labour budget and NRM expenditure in rupees (no natural ceiling).
   - name: survey_rupees
     applies_to: vector_and_excel
     data_type: numeric

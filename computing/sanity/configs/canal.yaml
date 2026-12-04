@@ -1,16 +1,10 @@
-# Canal layer: computing/misc/canal_local_compute.py clips the pan-India WRIS
-# canal layer to each MWS it crosses and keeps the WRIS columns unchanged,
-# adding the MWS's uid and area_in_ha (both cast to text). So there is one
-# row per MWS x canal, and uids repeat. A canal that crosses the tehsil but no
-# single MWS would get uid "" (not expected: crossing the MWS union means
-# crossing one of them). stats_generator create_excel_for_canal exports uid
-# and renames prjname, cancode and canname to project_name, canal_code and
-# canal_name.
+# WRIS canals: computing/misc/canal_local_compute.py clips them to each MWS
+# they cross (one row per MWS x canal, uid and area_in_ha cast to text);
+# stats_generator create_excel_for_canal.
 layer_name: canal
 sheet_names: [canal]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, id, objectid, prjname, prjcode, cancode, canname, can_type, state, st_length, cca, cn_hdc, potential, cn_purp, cn_ss, cn_st, cn_type, status_yr]
@@ -19,38 +13,33 @@ table_rules:
     applies_to: excel
     require_all: [uid, project_name, canal_code, canal_name]
 
-  # One clipped segment per canal and MWS.
   - name: canal_per_mws
     applies_to: vector
     unique_together: [uid, objectid]
 
-  # MWS area in hectares, stored as text; same bounds as mws.yaml.
+  # area_in_ha is text, so its range is checked here.
   - name: area_range
     applies_to: vector
     expression: "1 <= area_in_ha <= 50000"
 
-  # WRIS canal codes are "CAN" + the two-letter state code + a number
-  # (CANJH0295 in JH).
+  # WRIS codes are "CAN" + the state code + a number (CANJH0295).
   - name: canal_code_format
     applies_to: vector
     expression: "state.str.fullmatch('[A-Z][A-Z]') and cancode.str.slice(0, 3) == 'CAN' and cancode.str.slice(3, 5) == state"
 
 column_rules:
-  # The MWS each segment lies in, in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
     not_null: true
     fields: [uid]
 
-  # Text: the pipeline casts it with astype(str); area_range checks the value.
   - name: area
     applies_to: vector
     data_type: string
     not_null: true
     fields: [area_in_ha]
 
-  # WRIS feature ids: a hex string and an integer object id, per canal.
   - name: wris_id
     applies_to: vector
     data_type: string
@@ -64,7 +53,6 @@ column_rules:
     not_null: true
     fields: [objectid]
 
-  # Project and canal identity: WRIS names and codes, renamed in the export.
   - name: identity
     applies_to: vector
     data_type: string
@@ -77,7 +65,6 @@ column_rules:
     not_null: true
     fields: [project_name, canal_code, canal_name]
 
-  # WRIS canal type code (1 and 2 in prod).
   - name: canal_type
     applies_to: vector
     data_type: integer
@@ -85,7 +72,6 @@ column_rules:
     not_null: true
     fields: [can_type]
 
-  # Canal length in metres.
   - name: length
     applies_to: vector
     data_type: numeric
@@ -93,9 +79,7 @@ column_rules:
     not_null: true
     fields: [st_length]
 
-  # WRIS attributes that are empty in every row seen in prod; only their
-  # type is checked. Culturable command area, head discharge capacity and
-  # irrigation potential are non-negative quantities.
+  # Empty in prod; only their type is checked.
   - name: unused_wris_quantities
     applies_to: vector
     data_type: numeric

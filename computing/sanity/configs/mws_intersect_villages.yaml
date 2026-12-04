@@ -1,21 +1,14 @@
-# MWS-village intersections. Excel only: stats_generator
-# create_excel_mws_inters_villages intersects the MWS layer with the
-# panchayat_boundaries villages (skipping vill_ID 0 placeholders) and writes
-# one row per MWS that touches at least one village: MWS UID, area_in_ha,
-# Village IDs (a list) and Village Details (a dict of village id ->
-# area_intersect and percentage_of_area). There is no vector layer of its own.
-# The API lowercases the headers (MWS UID -> mws uid); matching ignores case.
+# MWS-village intersections, sheet only: stats_generator
+# create_excel_mws_inters_villages writes one row per MWS that touches a village.
 layer_name: mws_intersect_villages
 sheet_names: [mws_intersect_villages]
 
 table_rules:
-  # Which columns must exist.
   - name: schema
     applies_to: excel
     require_all: ["mws uid", area_in_ha, "village ids", "village details"]
 
 column_rules:
-  # One row per MWS.
   - name: mws_uid
     applies_to: excel
     data_type: string
@@ -23,8 +16,6 @@ column_rules:
     unique: true
     fields: ["mws uid"]
 
-  # The MWS's own area in hectares, copied from the MWS layer; same bounds as
-  # the mws config.
   - name: area
     applies_to: excel
     data_type: numeric
@@ -33,8 +24,7 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Rows exist only for MWS with intersecting villages, so both village
-  # columns hold a non-empty list/dict, written to Excel as text.
+  # A list and a dict, written as text.
   - name: village_lists
     applies_to: excel
     data_type: string

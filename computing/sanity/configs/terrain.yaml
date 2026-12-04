@@ -1,16 +1,9 @@
-# Terrain layer: per-MWS landform shares and terrain cluster, written by
-# computing/terrain_descriptor/terrain_clusters(_local).py (local maths in
-# local_compute_helper.compute_terrain_properties_for_watersheds). Both
-# versions keep every column of the input MWS layer (id, uid, area_in_ha and
-# the watershed codes) and add five landform shares in percent plus the
-# nearest of four cluster centroids. stats_generator create_excel_for_terrain
-# exports them as *_area_percent, maps the cluster to a description and
-# rounds numbers to 2 decimals.
+# Terrain: per-MWS landform shares (%) and cluster, computing/terrain_descriptor/
+# terrain_clusters(_local).py; stats_generator create_excel_for_terrain.
 layer_name: terrain
 sheet_names: [terrain]
 
 table_rules:
-  # Which columns must exist. Every form needs one require_all rule.
   - name: schema
     applies_to: vector
     require_all: [uid, id, area_in_ha, bacode, sbcode, wsconc, plain_area, valley_area, hill_slopes_area, ridge_area, slopy_area, terrainClusters]
@@ -19,10 +12,8 @@ table_rules:
     applies_to: excel
     require_all: [uid, area_in_ha, terrain_cluster_id, terrain_description, plain_area_percent, valley_area_percent, hill_slope_area_percent, ridge_area_percent, slopy_area_percent]
 
-  # The five landform groups partition the eleven landform classes, so their
-  # shares add up to 100% of the MWS. Cluster -1 is the local pipeline's
-  # no-data row (no valid terrain pixels), where every share is 0. The 0.5
-  # margin covers GEE's area-based shares and the export's rounding.
+  # The landform groups partition the MWS; cluster -1 (no valid terrain
+  # pixels) has every share 0. 0.5 covers area-based shares and rounding.
   - name: shares_sum_to_100
     applies_to: vector
     expression: "terrainClusters == -1 or abs(plain_area + valley_area + hill_slopes_area + ridge_area + slopy_area - 100) <= 0.5"
@@ -37,7 +28,6 @@ table_rules:
     expression: "(terrain_cluster_id == 0 and terrain_description == 'Broad Sloppy and Hilly') or (terrain_cluster_id == 1 and terrain_description == 'Mostly Plains') or (terrain_cluster_id == 2 and terrain_description == 'Mostly Hills and Valleys') or (terrain_cluster_id == 3 and terrain_description == 'Broad Plains and Slopes')"
 
 column_rules:
-  # One row per MWS in both forms.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -45,7 +35,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # The MWS dataset's own feature id, carried over from the MWS layer.
   - name: source_id
     applies_to: vector
     data_type: integer
@@ -53,8 +42,7 @@ column_rules:
     unique: true
     fields: [id]
 
-  # MWS area in hectares, carried over from the MWS layer; same bounds as
-  # mws.yaml (MWS are a few hundred to a few thousand ha).
+  # Same bounds as mws.yaml.
   - name: area
     applies_to: vector_and_excel
     data_type: numeric
@@ -63,14 +51,12 @@ column_rules:
     not_null: true
     fields: [area_in_ha]
 
-  # Basin / sub-basin / watershed codes carried over from the MWS layer.
   - name: watershed_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # Landform shares in percent of the MWS.
   - name: landform_share
     applies_to: vector
     data_type: numeric
@@ -87,8 +73,7 @@ column_rules:
     not_null: true
     fields: ["*_area_percent"]
 
-  # Index of the nearest of the four centroids; -1 when the local pipeline
-  # found no valid terrain pixels.
+  # Nearest of four centroids; -1 when there are no valid terrain pixels.
   - name: cluster_id
     applies_to: vector
     data_type: integer

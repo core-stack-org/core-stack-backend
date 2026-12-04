@@ -1,32 +1,22 @@
-# Cropping intensity change (single/double/triple cropping) per MWS between two
-# LULC periods. Written by
-# computing/change_detection/change_detection_vector(_local).py: the MWS layer
-# (filtered_mws_<district>_<block>_uid) plus one hectare area per transition
-# class (pixelArea * 0.0001). stats_generator
-# create_excel_chan_detection_cropintensity renames the classes and rounds
-# every number to 2 decimals.
+# Cropping intensity change per MWS between two LULC periods:
+# computing/change_detection/change_detection_vector(_local).py (hectares per
+# transition class); stats_generator create_excel_chan_detection_cropintensity.
 layer_name: change_detection_cropintensity
 sheet_names: [change_detection_cropintensity]
 
 table_rules:
-  # Class labels are fixed in CHANGE_VECTOR_CLASS_DEFINITIONS, so every one is
-  # required: a layer missing one class would otherwise pass. The total is
-  # "total_change" in current layers; the Excel export also reads the
-  # shapefile-era truncation "total_chan", which no prod layer serves.
   - name: schema
     applies_to: vector
     require_all: [uid, area_in_ha, si_si, si_do, si_tr, do_si, do_do, do_tr, tr_si, tr_do, tr_tr, total_change]
 
-  # The export writes every column even when the vector lacks the source
-  # field (properties.get(..., None)), so the not-null checks below are what
-  # catch a missing vector class here.
+  # The export writes every column even when the vector lacks it, so the
+  # not-null checks catch a missing vector class.
   - name: schema
     applies_to: excel
     require_all: [uid, area_in_ha, single_to_single_area_in_ha, single_to_double_area_in_ha, single_to_triple_area_in_ha, double_to_single_area_in_ha, double_to_double_area_in_ha, double_to_triple_area_in_ha, triple_to_single_area_in_ha, triple_to_double_area_in_ha, triple_to_triple_area_in_ha, total_change_crop_intensity_area_in_ha]
 
-  # total_change is the area of raster values 1-6, i.e. the six classes whose
-  # intensity changed (si_si, do_do and tr_tr are unchanged). The Excel side
-  # allows for seven values rounded to 2 decimals.
+  # total_change is the six classes whose intensity changed (raster values
+  # 1-6); the sheet allows for seven 2-decimal values.
   - name: total_is_sum_of_changes
     applies_to: vector
     expression: "abs(total_change - (si_do + si_tr + do_si + do_tr + tr_si + tr_do)) <= 0.01"
@@ -35,8 +25,7 @@ table_rules:
     applies_to: excel
     expression: "abs(total_change_crop_intensity_area_in_ha - (single_to_double_area_in_ha + single_to_triple_area_in_ha + double_to_single_area_in_ha + double_to_triple_area_in_ha + triple_to_single_area_in_ha + triple_to_double_area_in_ha)) <= 0.04"
 
-  # The classes are disjoint raster values inside the MWS, so together they
-  # can't exceed its area. 2% allows for pixel edges, as in the LULC check.
+  # Disjoint classes inside the MWS; 2% allows for pixel edges.
   - name: classes_within_mws
     applies_to: vector
     expression: "si_si + si_do + si_tr + do_si + do_do + do_tr + tr_si + tr_do + tr_tr <= 1.02 * area_in_ha"
@@ -46,7 +35,6 @@ table_rules:
     expression: "single_to_single_area_in_ha + single_to_double_area_in_ha + single_to_triple_area_in_ha + double_to_single_area_in_ha + double_to_double_area_in_ha + double_to_triple_area_in_ha + triple_to_single_area_in_ha + triple_to_double_area_in_ha + triple_to_triple_area_in_ha <= 1.02 * area_in_ha"
 
 column_rules:
-  # One row per MWS in both forms. The vector says uid, the workbook UID.
   - name: uid
     applies_to: vector_and_excel
     data_type: string
@@ -54,7 +42,6 @@ column_rules:
     unique: true
     fields: [uid]
 
-  # Row index of the pan-India MWS dataset, carried over from the MWS layer.
   - name: mws_index
     applies_to: vector
     data_type: integer
@@ -63,16 +50,12 @@ column_rules:
     unique: true
     fields: [id]
 
-  # Basin, sub-basin and watershed codes ("09", "PEU", "C09PEU16"), carried
-  # over from the current MWS dataset. Layers built from an older MWS
-  # generation lack them.
   - name: mws_codes
     applies_to: vector
     data_type: string
     not_null: true
     fields: [bacode, sbcode, wsconc]
 
-  # MWS and class areas in hectares: never negative or missing.
   - name: area
     applies_to: vector
     data_type: numeric
