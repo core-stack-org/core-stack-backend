@@ -13,10 +13,8 @@ The goal is to catch data problems before a layer or workbook is shared: missing
 
 ```text
 computing/sanity/
-  GRAMMAR.md         # the config grammar: checks, options, semantics, load errors
   configs/           # one YAML config per layer
-  examples/dem.yaml  # a small annotated example
-  schema.py          # loads a config and enforces the grammar
+  schema.py          # loads a config and enforces the rules below
   engine.py          # runs a config on one table and builds the report
   report.py          # formats a report as text
   run_validation.py  # entry points and the command line
@@ -53,12 +51,47 @@ column_rules:
     fields: ["*_elevation"]
 ```
 
-[GRAMMAR.md](GRAMMAR.md) is the reference. The rules that keep a config honest:
+Every rule has `name` and `applies_to` (`vector`, `excel` or `vector_and_excel`), then its checks, then its options; a column rule ends with `fields`. `sheet_names` is required when a rule applies to excel. `configs/dem.yaml` is a small finished example.
+
+The rules that keep a config honest:
 
 - **Every column must be covered.** On each form, every column has to be matched by some column rule, or the run fails and names the uncovered columns. A new column in a new layer version fails until someone decides how to check it.
 - **A rule that matches nothing fails.** Each `fields` entry has to match a column, unless it is one of the alternatives in a `require_one_of` rule.
 - **Every glob's matches are listed** in the report, so an over-broad glob is visible.
-- **A config that breaks the grammar doesn't load.** The loader lists every problem: unknown keys, misplaced checks, values of the wrong type, and options no check takes.
+- **A config that breaks these rules doesn't load.** The loader lists every problem: unknown keys, misplaced checks, values of the wrong type, and options no check takes.
+
+### Checks
+
+| Table check | Options | Fails when |
+|---|---|---|
+| `require_all: [fields]` | | an entry matches no column |
+| `require_one_of: [fields]` | | no entry matches a column |
+| `unique_together: [names]` | `ignore_values` | two rows share a combination of the key columns (two or more exact names) |
+| `distinct: [fields]` | `min_rows` (default 3) | two matched columns agree in every row where both are set |
+| `expression: "..."` | `ignore_values`, `suffix_min`, `suffix_max` | a row makes it false |
+
+| Column check | Options | Fails when, for a matched column |
+|---|---|---|
+| `data_type` (`integer`, `numeric`, `string`, `boolean`, `date`) | `date_formats` | a value has another type, checked per value: `5.0` is an integer, `"5"` is a string. Dates are text in one of `date_formats` (strptime), or ISO 8601 when none are given |
+| `min_value`, `max_value` | `ignore_values` | a value is out of range; a string or boolean value fails too |
+| `allowed_values` | | a value is outside the list (`0` matches `0.0`, not `"0"`) |
+| `not_null: true` | `allow_empty_strings` | a value is null or blank |
+| `max_null_fraction` (0 to 1) | `ignore_values`, `allow_empty_strings` | the share of null, blank or ignored values is above it |
+| `unique: true` | `ignore_values` | two rows hold the same value |
+
+- **Fields** are column names or globs, matched against the whole name, case-insensitively. `*` matches one or more characters; a glob needs at least two literal characters.
+- **Skipped values:** checks skip nulls and the rule's `ignore_values` (e.g. `[-9999]`), and nothing else.
+- **Empty tables:** a table with no rows, or a placeholder whose rows hold nothing but ids, fails once as `<layer>.<form>.empty` and no other check runs.
+- **Check ids** are `<layer>.<form>.<rule>.<check>`, plus `<layer>.<form>.coverage` and `<layer>.<form>.<rule>.fields`. Two rules may share a name only when their forms don't overlap.
+
+### Expressions
+
+An expression is a `pandas.DataFrame.eval` expression (python engine) that is true for every row: arithmetic, comparisons (including chains like `0 <= a <= b`), `and`/`or`/`not`, `in` lists, math functions and `.str` methods. Column names that aren't valid identifiers go in backticks.
+
+- A row is skipped when a column it names is null or holds an ignored value. A row that can't be evaluated (e.g. text compared with a number) is reported separately.
+- Numeric text is used as a number where the expression uses it as one, once ignored values are set aside, so `"1957.0"` next to an ignored `"NA"` can be bounded. Text with a leading zero (`"09"`) stays text.
+- Division by zero fails the comparison; guard it (`b == 0 or a / b <= 1`).
+- A name may contain `{year}`, `{yy}` or `{date}`: the rule runs once per suffix found, e.g. `` `total_area_in_ha_{year}-{year}` ``. All names in an expression must use the same placeholders in the same order. `suffix_min`/`suffix_max` limit `{year}`.
 
 ## Running validation
 
@@ -137,4 +170,4 @@ Use the `sanity-config` skill (`.claude/skills/sanity-config/`). It fetches real
 python -m unittest discover -s computing/sanity/tests -t .
 ```
 
-The tests cover every load error, check and semantic in the grammar, and check that every config in `configs/` loads.
+The tests cover every load error and check, and check that every config in `configs/` loads.

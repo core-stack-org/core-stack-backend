@@ -1,4 +1,4 @@
-"""Run a sanity Config (see schema.py and GRAMMAR.md) against one table.
+"""Run a sanity Config (see schema.py and README.md) against one table.
 
 The table is a pandas/geopandas DataFrame: the vector layer's attribute table
 or one Excel sheet. validate_frame() returns a report dict:

@@ -1,4 +1,4 @@
-"""Checks and semantics of the config grammar (GRAMMAR.md), plus one
+"""Checks and semantics of the sanity configs (README.md), plus one
 regression test per bug found in the review of the previous rule engine.
 
 Run from the repo root:

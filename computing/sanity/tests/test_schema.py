@@ -1,4 +1,4 @@
-"""Load errors of the config grammar (GRAMMAR.md, "Load errors").
+"""Load errors of the sanity configs: a config that breaks the rules doesn't load.
 
 Run from the repo root:
   python -m unittest discover -s computing/sanity/tests -t .
@@ -6,11 +6,8 @@ Run from the repo root:
 
 import copy
 import unittest
-from pathlib import Path
 
-from computing.sanity.schema import ConfigError, config_from_dict, load_config, parse_config
-
-SANITY_DIR = Path(__file__).resolve().parents[1]
+from computing.sanity.schema import ConfigError, config_from_dict, parse_config
 
 BASE = {
     "layer_name": "layer",
@@ -57,10 +54,6 @@ class LoadErrorTests(unittest.TestCase):
         cfg = config_from_dict(config())
         self.assertEqual(cfg.forms, ["vector", "excel"])
         self.assertEqual([r.name for r in cfg.column_rules], ["uid", "area"])
-
-    def test_repo_example_loads(self):
-        cfg = load_config(SANITY_DIR / "examples" / "dem.yaml")
-        self.assertEqual(cfg.layer_name, "dem")
 
     def test_duplicate_key(self):
         text = "layer_name: a\nlayer_name: b\n"

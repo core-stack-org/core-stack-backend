@@ -56,7 +56,7 @@ column_rules:
   # Census village id. Placeholders (forest, water) carry id 0. Not unique:
   # a town is its total plus one record per ward, all under the town's id
   # (Rajpur 802287). The layer has no ward column, so no key reliably tells
-  # a ward from a copied record; see NOTES.md.
+  # a ward from a copied record.
   - name: village_id
     applies_to: vector
     data_type: integer

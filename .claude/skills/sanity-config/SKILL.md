@@ -14,7 +14,7 @@ sheet** derived from it. Each YAML config lists rules with `applies_to: [vector]
 A config that passes on real data is only half the story. Rules used to pass
 because they checked nothing: a hard-coded year in a field name, a pattern
 that matched no column, a rule meant for the other form. The config grammar
-(`computing/sanity/GRAMMAR.md`) now makes most of that fail loudly, and this
+(`computing/sanity/README.md`) now makes most of that fail loudly, and this
 workflow catches the rest.
 
 ## Before you start
@@ -40,13 +40,13 @@ workflow catches the rest.
   not in use.
 - Configs are UTF-8 with LF line endings.
 
-## The grammar in brief (read GRAMMAR.md before writing rules)
+## The grammar in brief (read computing/sanity/README.md before writing rules)
 
 A config has `layer_name`, `sheet_names` (the workbook sheets it validates;
 omit it when no rule applies to excel), `table_rules` and `column_rules`.
 Every rule has `name` and `applies_to: vector | excel | vector_and_excel`;
-keys go in the order GRAMMAR.md shows. `examples/dem.yaml` and
-`configs/dem.yaml` are small finished examples.
+keys go in the order the README shows. `configs/dem.yaml` is a small
+finished example.
 
 - **Table rules** look at the table as a whole: `require_all` (each entry must
   match a column), `require_one_of` (alternatives, such as layer versions),
@@ -231,8 +231,8 @@ must still pass, apart from genuine data problems.
 Relationships like "parts sum to total" or "cropped area <= croppable area"
 are `expression` table rules; year-suffixed families use `{year}` (or
 `{year}-{year}` for hydro years) in the column names. Derive them from the
-pipeline code and test them on real data first
-(`references/cross_field_example.py` shows a script for cropping intensity).
+pipeline code and test them on real data first, with a short script over
+the fetched layers.
 Keep a rule that fails on prod only when the data is wrong.
 
 ## 7. Report and commit

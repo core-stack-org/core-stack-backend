@@ -1,4 +1,4 @@
-"""Load sanity configs and enforce the config grammar (see GRAMMAR.md).
+"""Load sanity configs and enforce the config rules (see README.md).
 
 A config that breaks the grammar raises ConfigError listing every problem,
 each prefixed with the file and the rule it is in. Nothing is guessed or
