@@ -27,8 +27,8 @@ rule on village ids:
 now, and all are in `TODO.md`:
 - a village stored as several features with identical attributes (Bhinay
   `92184`, a village with a detached piece of land);
-- records attached to the wrong polygons (Kota / Ladpura, every city ward on
-  every city polygon; Hilsa `244753`, one record on seven villages).
+- records attached to the wrong polygons (Hilsa `244753`, one record on
+  seven villages).
 
 The admin sheet's `village_id.unique` still catches the misattached kind,
 which spreads one id over several names (Hilsa fails it). The village layers

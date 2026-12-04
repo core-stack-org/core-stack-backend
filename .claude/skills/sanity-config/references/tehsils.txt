@@ -26,8 +26,3 @@ Himachal Pradesh | Kullu          | Banjar     | api
 Tamil Nadu       | Ramanathapuram | Kamudi     | api
 Bihar            | Nalanda        | Hilsa      | api
 Meghalaya        | Ri-Bhoi        | Ribhoi     | api
-
-# Not active in the API; GeoServer has only admin boundaries, MWS and terrain
-# clusters (and an old NREGA upload for Ladpura, not the current pipeline's).
-Maharashtra      | Latur          | Latur      | wfs
-Rajasthan        | Kota           | Ladpura    | wfs
