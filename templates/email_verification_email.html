@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="margin:0; padding:0; background:#f4f5f7; font-family:Arial,Helvetica,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7; padding:40px 0;">
+    <tr>
+      <td align="center">
+        <table width="520" cellpadding="0" cellspacing="0" style="background:#ffffff; border-radius:8px; padding:40px; box-shadow:0 2px 8px rgba(0,0,0,0.06);">
+          <tr>
+            <td style="padding-bottom:24px; font-size:22px; font-weight:bold; color:#1a1a1a;">
+              Verify Your Email Address
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-bottom:16px; font-size:15px; color:#333; line-height:1.6;">
+              Hi {{ user.first_name|default:user.username }},
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-bottom:24px; font-size:15px; color:#333; line-height:1.6;">
+              Thank you for registering on CoRE Stack. Please click the button below to verify your email address and activate your account.
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding-bottom:24px;">
+              <a href="{{ verify_url }}" style="display:inline-block; background:#047857; color:#ffffff; text-decoration:none; padding:12px 32px; border-radius:6px; font-size:15px; font-weight:600;">
+                Verify Email
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-bottom:16px; font-size:13px; color:#666; line-height:1.5;">
+              If the button doesn't work, copy and paste this link into your browser:<br>
+              <a href="{{ verify_url }}" style="color:#047857; word-break:break-all;">{{ verify_url }}</a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-bottom:16px; font-size:13px; color:#666; line-height:1.5;">
+              If you did not create an account on CoRE Stack, you can safely ignore this email.
+            </td>
+          </tr>
+          <tr>
+            <td style="border-top:1px solid #eee; padding-top:20px; font-size:12px; color:#999;">
+              CoRE Stack
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
