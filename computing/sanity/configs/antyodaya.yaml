@@ -11,12 +11,15 @@
 # version (standard-boundary admin columns and antyodaya_status) and fail
 # the schema here until they're regenerated.
 #
-# Excel: the served sheets still have the previous format.
-# stats_generator create_excel_for_antyodaya_20 drops rows without a
-# village_id, drops every *_feat_value except shg_pen_feat_value, renames
-# antyodaya_status to data_availability_status and rounds numbers to 2
-# places. It passes the layer's other columns through, so regenerated
-# sheets will take the new schema too.
+# Excel: stats_generator create_excel_for_antyodaya_20 passes the layer's
+# columns through, drops rows without a village_id (null, blank or 0),
+# drops every *_feat_value except shg_pen_feat_value and rounds numbers to
+# 2 places (it would rename antyodaya_status, which the new layer no longer
+# has). The API lowercases headers (TEHSIL -> tehsil); names match
+# case-insensitively. Ri-Bhoi's sheet has this format; sheets written from
+# the previous layer version (index, state_id, data_availability_status,
+# HIGH/MEDIUM/LOW, *_in_hac) fail as stale until the workbook is
+# regenerated.
 layer_name: antyodaya
 sheet_names: [antyodaya]
 
@@ -27,24 +30,12 @@ table_rules:
     applies_to: vector
     require_all: [state_name, district_name, TEHSIL, village_id, village_name, pc11_state_id, pc11_district_id, pc11_subdistrict_id, total_hhd, "*_cat_cluster", "*_cat_value", "*_feat_cluster", "*_feat_value"]
 
+  # The layer's columns minus the *_feat_value scores the export drops.
   - name: schema
     applies_to: excel
-    require_all: [index, state_id, district_id, tehsil_id, village_id, state_name, district_name, tehsil_name, village_name, data_availability_status, total_hhd, "*_cat_cluster", "*_cat_value", shg_pen_feat_value]
-
-  # Survey values exist only for matched villages.
-  - name: data_only_when_matched
-    applies_to: excel
-    expression: "total_hhd >= 0 and data_availability_status == 'matched'"
+    require_all: [state_name, district_name, TEHSIL, village_id, village_name, pc11_state_id, pc11_district_id, pc11_subdistrict_id, total_hhd, "*_cat_cluster", "*_cat_value", "*_feat_cluster", shg_pen_feat_value]
 
 column_rules:
-  # Row index of the village in the standard admin boundary: one per row.
-  - name: admin_index
-    applies_to: excel
-    data_type: integer
-    not_null: true
-    unique: true
-    fields: [index]
-
   # Census 2011 village code, one row per village. The vector keeps polygons
   # without a code, whose PC11 codes and survey values are null too; the
   # Excel export drops them.
@@ -71,48 +62,30 @@ column_rules:
     min_value: 1
     fields: [pc11_state_id, pc11_district_id, pc11_subdistrict_id]
 
+  # The sheet keeps only rows with a village code, and those have their
+  # PC11 codes.
   - name: admin_codes
     applies_to: excel
     data_type: integer
     min_value: 1
     not_null: true
-    fields: [state_id, district_id, tehsil_id]
+    fields: [pc11_state_id, pc11_district_id, pc11_subdistrict_id]
 
-  # Admin names; set on every row. The vector's tehsil name is TEHSIL (as in
-  # the source; uppercase, or as the source spells it).
+  # Admin names; set on every row. The tehsil name is TEHSIL (as in the
+  # source; uppercase, or as the source spells it).
   - name: admin_names
-    applies_to: vector
+    applies_to: vector_and_excel
     data_type: string
     not_null: true
     fields: [state_name, district_name, TEHSIL, village_name]
 
-  - name: admin_names
-    applies_to: excel
-    data_type: string
-    not_null: true
-    fields: [state_name, district_name, tehsil_name, village_name]
-
-  - name: status
-    applies_to: excel
-    data_type: string
-    allowed_values: [matched, "no data available for this village"]
-    not_null: true
-    fields: [data_availability_status]
-
-  # Category and feature clusters: High/Medium/Low in the vector (null when
-  # the village has no survey data). The served sheets still have the
-  # previous HIGH/MEDIUM/LOW.
+  # Category and feature clusters: High/Medium/Low (null when the village
+  # has no survey data).
   - name: cluster
-    applies_to: vector
+    applies_to: vector_and_excel
     data_type: string
     allowed_values: [High, Medium, Low]
     fields: ["*_cat_cluster", "*_feat_cluster"]
-
-  - name: category_cluster
-    applies_to: excel
-    data_type: string
-    allowed_values: [HIGH, MEDIUM, LOW]
-    fields: ["*_cat_cluster"]
 
   # Category and feature scores are normalized to 0..1 (antyodaya_pipeline.yaml
   # validation value_min/value_max).
@@ -211,22 +184,14 @@ column_rules:
     allowed_values: [Mandis, "Regular market", "Weekly haat"]
     fields: [availability_of_market]
 
-  # Survey areas in hectares (fractional): *_in_ha in the vector, *_in_hac in
-  # the served sheets. A village's cultivable area is at most a few thousand
-  # ha; 100,000 ha flags unit errors.
+  # Survey areas in hectares (fractional). A village's cultivable area is at
+  # most a few thousand ha; 100,000 ha flags unit errors.
   - name: survey_area
-    applies_to: vector
+    applies_to: vector_and_excel
     data_type: numeric
     min_value: 0
     max_value: 100000
     fields: ["*_in_ha"]
-
-  - name: survey_area
-    applies_to: excel
-    data_type: numeric
-    min_value: 0
-    max_value: 100000
-    fields: ["*_in_hac"]
 
   # NREGA labour budget and NRM expenditure in rupees (no natural ceiling).
   - name: survey_rupees
