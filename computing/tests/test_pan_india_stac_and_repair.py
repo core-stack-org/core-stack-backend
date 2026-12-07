@@ -8,25 +8,20 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import rasterio
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase
 from rasterio.transform import from_bounds
 
 from computing.STAC_specs.s3_catalog_repair import (
     _parse_json_lenient,
     _reconcile_parent_collection,
     rebuild_block_collection_payload,
-    repair_s3_stac_catalog,
 )
 from computing.STAC_specs.stac_collection import (
     LocalFileMetadataReader,
     STACCollectionGenerator,
     STACConfig,
 )
-from public_api.local_layer_serving import (
-    build_local_layer_download_url,
-    extract_relative_layer_path,
-    verify_local_layer_signature,
-)
+from public_api.local_layer_serving import extract_relative_layer_path
 
 
 def _create_sample_tif(path):
@@ -207,7 +202,7 @@ class LocalSTACAndSwapTests(SimpleTestCase):
             self.assertEqual(swap2["already_geoserver"], 2)
 
 
-class LocalServingBaseLayerAndRotationTests(SimpleTestCase):
+class LocalServingBaseLayerTests(SimpleTestCase):
     def test_extract_relative_path_allows_mws_and_admin_base_layers(self):
         self.assertEqual(
             extract_relative_layer_path(
@@ -224,33 +219,6 @@ class LocalServingBaseLayerAndRotationTests(SimpleTestCase):
         self.assertIsNone(
             extract_relative_layer_path("/storage/data/base_layers/secret/file.tif")
         )
-
-    @override_settings(
-        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://local.example",
-        LOCAL_LAYER_SIGNING_SECRET="old-secret",
-        LOCAL_LAYER_URL_TTL_SECONDS=0,
-    )
-    def test_previous_signing_secret_validates_rotated_non_expiring_urls(self):
-        from urllib.parse import parse_qs, urlparse
-
-        layer = SimpleNamespace(
-            gee_asset_path="/data/layers/bihar/banka/banka/terrain/a.gpkg",
-            state=SimpleNamespace(state_name="Bihar"),
-            district=SimpleNamespace(district_name="Banka"),
-            block=SimpleNamespace(tehsil_name="Banka"),
-            dataset=SimpleNamespace(workspace="terrain", layer_type="vector"),
-        )
-        url = build_local_layer_download_url(layer)
-        self.assertIsNotNone(url)
-        qparams = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
-        self.assertEqual(qparams["exp"], "0")
-
-        with override_settings(
-            LOCAL_LAYER_SIGNING_SECRET="new-secret",
-            LOCAL_LAYER_SIGNING_SECRET_PREVIOUS="old-secret",
-        ):
-            ok, err = verify_local_layer_signature(qparams, "new-secret")
-            self.assertTrue(ok, err)
 
 
 class S3CatalogRepairTests(SimpleTestCase):

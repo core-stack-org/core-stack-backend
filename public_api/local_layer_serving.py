@@ -333,15 +333,8 @@ def verify_local_layer_signature(query_params, secret, *, now=None):
         return False, exp_err
 
     params = {key: (query_params.get(key) or "") for key in _SIGNED_PARAM_KEYS}
-    secrets = [secret]
-    prev_secret = getattr(settings, "LOCAL_LAYER_SIGNING_SECRET_PREVIOUS", "").strip()
-    if prev_secret and prev_secret != secret:
-        secrets.append(prev_secret)
-
-    if not any(
-        hmac.compare_digest(sig, compute_signature(params, candidate_secret))
-        for candidate_secret in secrets
-    ):
+    expected_sig = compute_signature(params, secret)
+    if not hmac.compare_digest(sig, expected_sig):
         return False, "Invalid download signature."
 
     return True, None
