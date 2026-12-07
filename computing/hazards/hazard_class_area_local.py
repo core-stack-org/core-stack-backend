@@ -4,7 +4,7 @@ Yearly class-area time series for hazard resistance / resilience rasters.
 Shared by every hazard pipeline (drought, rainfall, high wind, forest fire).
 All of them export the same band layout from GEE: one band per year named
 ``resistance_class_<year>`` and ``resilience_class_<year>``. This module reads
-the AEZ-wide GeoTIFF exported from that GEE asset and, for each watershed,
+the hazard's pan-India GeoTIFF of those class bands and, for each watershed,
 adds up the area (ha) of every class in every year.
 
 This module has no Django / GEE imports on purpose, so it can be tested on its
@@ -16,16 +16,14 @@ import re
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import rasterio
 from rasterio.mask import mask
 from shapely.geometry import box, mapping
 
 from computing.local_compute_helper import (
-    AEZ_VECTOR_PATH,
     compute_pixel_area_grid,
     ensure_file_exists,
-    get_union_geometry,
-    read_validated_vector_file,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,104 +41,74 @@ RESISTANCE_RESILIENCE_METRICS = (
     ("resilience_class", "resilience_c", (1, 2, 3, 4, 5)),
 )
 
-# A tehsil can touch an AEZ only by a thin sliver because the AEZ and tehsil
-# boundaries don't line up exactly. If such an AEZ covers less than this share
-# of the tehsil and its raster isn't on disk, skip it instead of failing.
-MIN_AEZ_OVERLAP_SHARE = 0.01
-
 
 def class_area_column(column_prefix, class_value, year):
     # e.g. ("resistance_c", 2, 2010) -> "resistance_c2_2010"
     return f"{column_prefix}{class_value}_{year}"
 
 
-def resolve_intersecting_aez_codes(roi_gdf, aez_vector_path=AEZ_VECTOR_PATH):
-    """Returns {aez_code: share of ROI area} for every AEZ touching the ROI."""
-    ensure_file_exists(aez_vector_path, "AEZ vector")
-    aez_gdf = read_validated_vector_file(
-        aez_vector_path, f"AEZ vector has no valid geometries: {aez_vector_path}"
-    )
-    if roi_gdf.crs is None:
-        raise ValueError("ROI CRS is missing; cannot resolve AEZ.")
-
-    # Use an equal-area CRS so the overlap shares are real area shares.
-    roi_union = get_union_geometry(roi_gdf.to_crs("EPSG:6933"))
-    aez_gdf = aez_gdf.to_crs("EPSG:6933")
-    hits = aez_gdf.loc[aez_gdf.intersects(roi_union)].copy()
-    if hits.empty:
-        raise ValueError("No AEZ polygon intersects the ROI.")
-
-    # One AEZ code can have several polygons, so sum the overlap per code.
-    hits["overlap"] = hits.geometry.intersection(roi_union).area
-    shares = hits.groupby(hits["ae_regcode"].astype(int))["overlap"].sum()
-    return (shares / roi_union.area).to_dict()
-
-
-def resolve_aez_raster_paths(
-    roi_gdf,
-    raster_dir,
-    filename_template,
-    aez_vector_path=AEZ_VECTOR_PATH,
-    min_overlap_share=MIN_AEZ_OVERLAP_SHARE,
-):
+def interleaved_band_names(band_count, metrics, start_year):
     """
-    Picks the AEZ rasters the ROI needs, largest overlap first.
+    Band names for a raster exported without band descriptions.
 
-    filename_template must contain "{aez}", e.g. "Rain_Metrics_{aez}.tif".
-    A missing raster is an error unless that AEZ only covers a sliver
-    (< min_overlap_share) of the ROI.
+    Assumes the GEE yearly layout with only the class bands kept, in metric
+    order per year: [<metric0>_<y0>, <metric1>_<y0>, <metric0>_<y0+1>, ...].
     """
-    shares = resolve_intersecting_aez_codes(roi_gdf, aez_vector_path)
-    raster_paths, missing = [], []
-    for aez_code, share in sorted(shares.items(), key=lambda kv: -kv[1]):
-        path = Path(raster_dir) / filename_template.format(aez=aez_code)
-        if path.exists():
-            raster_paths.append(str(path))
-        elif share >= min_overlap_share:
-            # A real part of the tehsil would be left out: fail loudly.
-            missing.append((aez_code, round(share * 100, 2), str(path)))
-        else:
-            # Boundary sliver: safe to skip, but say so.
-            logger.warning(
-                "Skipping AEZ %s raster (covers %.3f%% of ROI, not found): %s",
-                aez_code,
-                share * 100,
-                path,
-            )
-
-    if missing:
-        raise FileNotFoundError(
-            "AEZ rasters needed for this ROI are missing "
-            f"(aez, % of ROI, expected path): {missing}"
+    per_year = len(metrics)
+    if band_count % per_year:
+        raise ValueError(
+            f"Raster has {band_count} bands, not a multiple of {per_year} "
+            "class bands per year; cannot infer the band layout."
         )
-    if not raster_paths:
-        raise FileNotFoundError(f"No AEZ raster found for this ROI in {raster_dir}.")
-    return raster_paths
+    names = []
+    for offset in range(band_count // per_year):
+        for band_prefix, _, _ in metrics:
+            names.append(f"{band_prefix}_{start_year + offset}")
+    return names
 
 
-def _band_years(src, band_prefix):
-    """{year: band index} from band descriptions like '<prefix>_2010'."""
-    # GEE keeps band names as GeoTIFF band descriptions on export, so years
-    # are read from the names rather than assumed from band order.
+def _band_names(src, metrics, fallback_start_year=None):
+    """
+    Band names for this raster: the GeoTIFF band descriptions when present
+    (GEE keeps band names on export), else the interleaved layout starting
+    at fallback_start_year.
+    """
+    descriptions = [(d or "").strip() for d in src.descriptions]
+    if any(descriptions) or fallback_start_year is None:
+        return descriptions
+    # No names at all (e.g. a mosaic/COG re-written without descriptions).
+    names = interleaved_band_names(src.count, metrics, int(fallback_start_year))
+    logger.warning(
+        "%s has no band names; assuming %d years from %s, bands per year: %s",
+        src.name,
+        src.count // len(metrics),
+        fallback_start_year,
+        [m[0] for m in metrics],
+    )
+    return names
+
+
+def _band_years(band_names, band_prefix):
+    """{year: band index (1-based)} from band names like '<prefix>_2010'."""
     pattern = re.compile(rf"^{re.escape(band_prefix)}_(\d{{4}})$")
     years = {}
-    for index, description in enumerate(src.descriptions, start=1):
-        match = pattern.match((description or "").strip())
+    for index, name in enumerate(band_names, start=1):
+        match = pattern.match(name)
         if match:
             years[int(match.group(1))] = index
     return years
 
 
-def _resolve_band_targets(src, metrics, years):
+def _resolve_band_targets(src, band_names, metrics, years):
     """{band index: [(column name, class value), ...]} for this raster."""
     targets = {}
     for band_prefix, column_prefix, class_values in metrics:
-        band_years = _band_years(src, band_prefix)
+        band_years = _band_years(band_names, band_prefix)
         for year in years:
             band_index = band_years.get(year)
             if band_index is None:
-                # Another AEZ raster has this year but this one doesn't; its
-                # part of the tehsil simply adds nothing for that year.
+                # Another raster has this year but this one doesn't; its
+                # part of the area simply adds nothing for that year.
                 logger.warning(
                     "%s has no band %s_%s; leaving it at 0 ha for this raster.",
                     src.name,
@@ -155,13 +123,16 @@ def _resolve_band_targets(src, metrics, years):
     return targets
 
 
-def resolve_metric_years(raster_paths, metrics, start_year=None, end_year=None):
+def resolve_metric_years(
+    raster_paths, metrics, start_year=None, end_year=None, fallback_start_year=None
+):
     """Years present in any raster, limited to [start_year, end_year]."""
     years = set()
     for raster_path in raster_paths:
         with rasterio.open(raster_path) as src:
+            band_names = _band_names(src, metrics, fallback_start_year)
             for band_prefix, _, _ in metrics:
-                years.update(_band_years(src, band_prefix))
+                years.update(_band_years(band_names, band_prefix))
     if start_year is not None:
         years = {y for y in years if y >= int(start_year)}
     if end_year is not None:
@@ -181,13 +152,16 @@ def compute_yearly_class_areas_for_watersheds(
     metrics=RESISTANCE_RESILIENCE_METRICS,
     start_year=None,
     end_year=None,
+    fallback_start_year=None,
 ):
     """
     Area (ha) of each class for each year inside each watershed.
 
-    Areas from several rasters (a tehsil spanning AEZs) are summed; the AEZ
-    rasters are clipped to their own AEZ, so they don't overlap.
-    Unscored pixels must be nodata in the raster; they add no area.
+    Normally one pan-India raster. If several rasters are given (e.g. tiles
+    that don't overlap), their areas are summed.
+    Unscored pixels may be nodata or 0: only the listed classes are counted,
+    and none of them is 0.
+    fallback_start_year: first year of a raster that has no band names.
     """
     if watersheds_gdf.crs is None:
         raise ValueError("Watershed CRS is missing; cannot align with raster.")
@@ -196,7 +170,9 @@ def compute_yearly_class_areas_for_watersheds(
 
     # Build the full, fixed list of output columns up front so every
     # watershed gets every column (0 ha where nothing was found).
-    years = resolve_metric_years(raster_paths, metrics, start_year, end_year)
+    years = resolve_metric_years(
+        raster_paths, metrics, start_year, end_year, fallback_start_year
+    )
     columns = [
         class_area_column(column_prefix, value, year)
         for band_prefix, column_prefix, class_values in metrics
@@ -210,7 +186,8 @@ def compute_yearly_class_areas_for_watersheds(
     for raster_path in raster_paths:
         with rasterio.open(raster_path) as src:
             # Map this raster's band indexes to the columns they feed.
-            targets = _resolve_band_targets(src, metrics, years)
+            band_names = _band_names(src, metrics, fallback_start_year)
+            targets = _resolve_band_targets(src, band_names, metrics, years)
             if not targets:
                 continue
             band_indexes = sorted(targets)
@@ -224,8 +201,7 @@ def compute_yearly_class_areas_for_watersheds(
 
             total = len(working_gdf)
             for row_index, geom in enumerate(working_gdf.geometry):
-                # Cheap bounds test first: most watersheds of a multi-AEZ
-                # tehsil fall in only one of the AEZ rasters.
+                # Cheap bounds test first: skip watersheds outside this raster.
                 if geom is None or geom.is_empty or not geom.intersects(raster_bounds):
                     continue
 
@@ -286,8 +262,12 @@ def compute_yearly_class_areas_for_watersheds(
                         Path(raster_path).name,
                     )
 
-    # Attach the columns to the original watersheds (original CRS kept).
-    result = watersheds_gdf.copy()
-    for name, i in column_index.items():
-        result[name] = np.round(totals[:, i], 4)
+    # Attach all columns to the original watersheds in one join (original CRS
+    # kept); adding ~200 columns one by one fragments the frame.
+    values = pd.DataFrame(
+        np.round(totals, 4), columns=columns, index=watersheds_gdf.index
+    )
+    result = watersheds_gdf.drop(
+        columns=[c for c in columns if c in watersheds_gdf.columns]
+    ).join(values)
     return result

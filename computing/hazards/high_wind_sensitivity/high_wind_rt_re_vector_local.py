@@ -2,9 +2,9 @@
 Celery task: per-MWS yearly area (ha) of high-wind resistance / resilience
 classes.
 
-Input: AEZ GeoTIFFs exported from the GEE asset
-``wind_metrics_harmonized_kNDVI_AEZ_<aez>`` (high_wind_sensitivity), saved in
-HIGH_WIND_RT_RE_RASTER_DIR. The work is done by the shared hazard runner.
+Input: pan-India GeoTIFF of the high wind class bands (from the GEE assets
+``wind_metrics_harmonized_kNDVI_AEZ_<aez>``), path HIGH_WIND_RT_RE_RASTER_DIR.
+The work is done by the shared hazard runner.
 """
 
 from computing.hazards.hazard_rt_re_vector_local import run_hazard_rt_re_vector_local

@@ -2,8 +2,8 @@
 Celery task: per-MWS yearly area (ha) of drought resistance / resilience
 classes.
 
-Input: AEZ GeoTIFFs exported from the GEE asset ``Drought_Metrics_AEZ_<aez>``
-(generate_drought_resistance), saved in DROUGHT_RT_RE_RASTER_DIR. The work is
+Input: pan-India GeoTIFF of the drought class bands (from the GEE assets
+``Drought_Metrics_AEZ_<aez>``), path DROUGHT_RT_RE_RASTER_DIR. The work is
 done by the shared hazard runner.
 """
 

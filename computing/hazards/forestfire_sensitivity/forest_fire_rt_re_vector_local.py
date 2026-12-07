@@ -2,9 +2,9 @@
 Celery task: per-MWS yearly area (ha) of forest-fire resistance / resilience
 classes.
 
-Input: AEZ GeoTIFFs exported from the GEE asset
-``fire_metrics_harmonized_kNDVI_AEZ_<aez>`` (forest_fire_sensitivity), saved in
-FIRE_RT_RE_RASTER_DIR. The work is done by the shared hazard runner.
+Input: pan-India GeoTIFF of the forest fire class bands (from the GEE assets
+``fire_metrics_harmonized_kNDVI_AEZ_<aez>``), path FIRE_RT_RE_RASTER_DIR.
+The work is done by the shared hazard runner.
 """
 
 from computing.hazards.hazard_rt_re_vector_local import run_hazard_rt_re_vector_local

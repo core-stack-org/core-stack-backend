@@ -2,9 +2,9 @@
 Celery task: per-MWS yearly area (ha) of extreme-rainfall resistance /
 resilience classes.
 
-Input: AEZ GeoTIFFs exported from the GEE asset ``Rain_Metrics_<aez>``
-(generate_rainfall_resilience), saved in RAINFALL_RT_RE_RASTER_DIR. The work
-is done by the shared hazard runner.
+Input: pan-India GeoTIFF of the extreme rainfall class bands (from the GEE
+assets ``Rain_Metrics_<aez>``), path RAINFALL_RT_RE_RASTER_DIR. The work is
+done by the shared hazard runner.
 """
 
 from computing.hazards.hazard_rt_re_vector_local import run_hazard_rt_re_vector_local

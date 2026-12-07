@@ -2,22 +2,21 @@
 Generic local runner: per-MWS yearly resistance / resilience class areas.
 
 Every hazard (drought, rainfall, high wind, forest fire) writes the same band
-layout from GEE, so one runner serves all of them. Only the input raster name,
+layout from GEE, so one runner serves all of them. Only the input raster,
 output folder and GeoServer workspace differ; those live in HAZARD_CONFIGS.
 
-Input per hazard: AEZ GeoTIFFs exported from the hazard's GEE yearly metrics
-asset, saved as ``<raster_dir>/<raster_filename with aez filled in>``. When
-exporting from GEE:
-  * export only the class bands, as Int16 (the asset mixes float and Int16),
-  * set a nodata value (e.g. ``formatOptions={"noData": -9999}``) so unscored
-    pixels aren't read as class 0,
-  * keep the band names (they become the GeoTIFF band descriptions).
+Input per hazard: one pan-India GeoTIFF of the yearly class bands
+(``resistance_class_<year>``, ``resilience_class_<year>``), path from
+config.yaml base layers. If the bands have no names, they are read as
+[resistance_class_y, resilience_class_y, ...] from ``fallback_start_year``.
+Unscored pixels may be nodata or 0; only classes >= 1 are counted.
 """
 
 import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from computing.config_loader import (
     DROUGHT_RT_RE_RASTER_DIR,
@@ -32,7 +31,6 @@ from computing.config_loader import (
 from computing.hazards.hazard_class_area_local import (
     RESISTANCE_RESILIENCE_METRICS,
     compute_yearly_class_areas_for_watersheds,
-    resolve_aez_raster_paths,
 )
 from computing.local_compute_helper import (
     PRECOMPUTED_TEHSIL_WATERSHED_DIR,
@@ -49,10 +47,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class HazardConfig:
-    # Folder holding the AEZ GeoTIFFs exported from GEE.
-    raster_dir: Path
-    # File name per AEZ; must contain "{aez}". Matches the GEE asset name.
-    raster_filename: str
+    # Pan-India GeoTIFF of the yearly class bands (config.yaml base layer).
+    raster_path: Path
     # Base output dir (from config.yaml derived_layers).
     output_dir: Path
     # Output layer is "<asset_suffix>_<layer_suffix>".
@@ -61,14 +57,16 @@ class HazardConfig:
     # Dataset row name; only used when sync_layer_metadata=True.
     dataset_name: str
     algorithm: str
+    # First year of a raster with no band names (bands are then read as
+    # [resistance_class_y, resilience_class_y, ...] from this year). 2004 is
+    # the default start_year of every GEE hazard pipeline.
+    fallback_start_year: Optional[int] = 2004
 
 
-# One entry per hazard. raster_filename follows each GEE pipeline's
-# OUTPUT_DESC so the exported file keeps the asset's name.
+# One entry per hazard.
 HAZARD_CONFIGS = {
     "drought": HazardConfig(
-        raster_dir=DROUGHT_RT_RE_RASTER_DIR,
-        raster_filename="Drought_Metrics_AEZ_{aez}.tif",
+        raster_path=DROUGHT_RT_RE_RASTER_DIR,
         output_dir=LOCAL_DROUGHT_RT_RE_OUTPUT,
         layer_suffix="drought_rt_re",
         geoserver_workspace="drought_rt_re",
@@ -76,8 +74,7 @@ HAZARD_CONFIGS = {
         algorithm="local_drought_rt_re_class_area",
     ),
     "rainfall": HazardConfig(
-        raster_dir=RAINFALL_RT_RE_RASTER_DIR,
-        raster_filename="Rain_Metrics_{aez}.tif",
+        raster_path=RAINFALL_RT_RE_RASTER_DIR,
         output_dir=LOCAL_RAINFALL_RT_RE_OUTPUT,
         layer_suffix="rainfall_rt_re",
         geoserver_workspace="rainfall_rt_re",
@@ -85,8 +82,7 @@ HAZARD_CONFIGS = {
         algorithm="local_rainfall_rt_re_class_area",
     ),
     "high_wind": HazardConfig(
-        raster_dir=HIGH_WIND_RT_RE_RASTER_DIR,
-        raster_filename="wind_metrics_harmonized_kNDVI_AEZ_{aez}.tif",
+        raster_path=HIGH_WIND_RT_RE_RASTER_DIR,
         output_dir=LOCAL_HIGH_WIND_RT_RE_OUTPUT,
         layer_suffix="high_wind_rt_re",
         geoserver_workspace="high_wind_rt_re",
@@ -94,8 +90,7 @@ HAZARD_CONFIGS = {
         algorithm="local_high_wind_rt_re_class_area",
     ),
     "forest_fire": HazardConfig(
-        raster_dir=FIRE_RT_RE_RASTER_DIR,
-        raster_filename="fire_metrics_harmonized_kNDVI_AEZ_{aez}.tif",
+        raster_path=FIRE_RT_RE_RASTER_DIR,
         output_dir=LOCAL_FIRE_RT_RE_OUTPUT,
         layer_suffix="forest_fire_rt_re",
         geoserver_workspace="forest_fire_rt_re",
@@ -114,7 +109,7 @@ def run_hazard_rt_re_vector_local(
     end_year=None,
     asset_suffix=None,
     roi=None,
-    raster_dir=None,
+    raster_path=None,
     precomputed_roi_dir=PRECOMPUTED_TEHSIL_WATERSHED_DIR,
     push_to_geoserver=True,
     sync_layer_metadata=False,
@@ -123,8 +118,8 @@ def run_hazard_rt_re_vector_local(
     Writes one GPKG per tehsil (or custom ROI) with yearly class areas per MWS
     and optionally publishes it. Returns True on success.
 
-    hazard: a key of HAZARD_CONFIGS. raster_dir overrides the configured input
-    folder (handy for tests / one-off runs).
+    hazard: a key of HAZARD_CONFIGS. raster_path overrides the configured
+    pan-India raster (handy for tests / one-off runs).
     """
     if hazard not in HAZARD_CONFIGS:
         raise ValueError(f"Unknown hazard '{hazard}'. Use one of {list(HAZARD_CONFIGS)}.")
@@ -147,13 +142,9 @@ def run_hazard_rt_re_vector_local(
     )
     asset_suffix = valid_gee_text(str(asset_suffix).strip().lower())
 
-    # Every AEZ raster the tehsil touches (a tehsil can span AEZs).
-    raster_paths = resolve_aez_raster_paths(
-        roi_gdf=watersheds_gdf,
-        raster_dir=raster_dir or config.raster_dir,
-        filename_template=config.raster_filename,
-    )
-    logger.info("Using %s Rt/Re rasters: %s", hazard, raster_paths)
+    # One pan-India raster covers every tehsil.
+    raster_paths = [str(raster_path or config.raster_path)]
+    logger.info("Using %s Rt/Re raster: %s", hazard, raster_paths[0])
 
     # Core step: ha per class per year for each MWS.
     result_gdf = compute_yearly_class_areas_for_watersheds(
@@ -162,6 +153,7 @@ def run_hazard_rt_re_vector_local(
         metrics=RESISTANCE_RESILIENCE_METRICS,
         start_year=start_year,
         end_year=end_year,
+        fallback_start_year=config.fallback_start_year,
     )
 
     # Write <output_dir>/<state>/<district>/<block>/<asset_suffix>_<suffix>.gpkg
