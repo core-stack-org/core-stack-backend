@@ -272,3 +272,109 @@ class S3CatalogRepairTests(SimpleTestCase):
         self.assertEqual(payload["extent"]["spatial"]["bbox"], [[85.0, 23.1, 85.4, 23.5]])
         item_hrefs = [l["href"] for l in payload["links"] if l["rel"] == "item"]
         self.assertEqual(item_hrefs, ["./item_a/item_a.json", "./item_b/item_b.json"])
+
+
+class ActivateBlockSyncApiStacSwapTests(SimpleTestCase):
+    @patch("computing.tasks.swap_tehsil_stac_to_geoserver_task.apply_async")
+    @patch("computing.pending_geoserver_sync._sync_boundaries")
+    @patch("computing.pending_geoserver_sync.fetch_unsynced_layers", return_value=[])
+    def test_skip_stac_false_queues_stac_swap_for_tehsil(
+        self, _fetch, _boundaries, mock_swap_async
+    ):
+        from django.test import override_settings
+        from rest_framework.test import APIRequestFactory
+
+        from computing.api import sync_local_layers_to_geoserver
+
+        mock_swap_async.return_value = SimpleNamespace(id="swap-task-1")
+        factory = APIRequestFactory()
+
+        with override_settings(PROD_BACKEND_API_KEY="test-key"):
+            req = factory.post(
+                "/api/v1/sync_local_layers_to_geoserver/",
+                {
+                    "state": "Rajasthan",
+                    "district": "Bhilwara",
+                    "block": "Mandalgarh",
+                    "skip_stac": False,
+                },
+                format="json",
+                HTTP_X_API_KEY="test-key",
+            )
+            resp = sync_local_layers_to_geoserver(req)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("stac_swap", resp.data)
+        self.assertEqual(resp.data["stac_swap"]["queued"], 1)
+        self.assertEqual(resp.data["stac_swap"]["tehsils"][0]["task_id"], "swap-task-1")
+        mock_swap_async.assert_called_once_with(
+            kwargs={
+                "state": "Rajasthan",
+                "district": "Bhilwara",
+                "block": "Mandalgarh",
+                "keep_local_alternate": True,
+            },
+            queue="geoserver",
+        )
+
+    @patch("computing.tasks.swap_tehsil_stac_to_geoserver_task.apply_async")
+    @patch("computing.pending_geoserver_sync._sync_boundaries")
+    @patch("computing.pending_geoserver_sync.fetch_unsynced_layers", return_value=[])
+    def test_dry_run_previews_stac_swap_without_queuing(
+        self, _fetch, _boundaries, mock_swap_async
+    ):
+        from django.test import override_settings
+        from rest_framework.test import APIRequestFactory
+
+        from computing.api import sync_local_layers_to_geoserver
+
+        factory = APIRequestFactory()
+        with override_settings(PROD_BACKEND_API_KEY="test-key"):
+            req = factory.post(
+                "/api/v1/sync_local_layers_to_geoserver/",
+                {
+                    "state": "Rajasthan",
+                    "district": "Bhilwara",
+                    "block": "Mandalgarh",
+                    "skip_stac": False,
+                    "dry_run": True,
+                },
+                format="json",
+                HTTP_X_API_KEY="test-key",
+            )
+            resp = sync_local_layers_to_geoserver(req)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["stac_swap"]["queued"], 1)
+        self.assertNotIn("task_id", resp.data["stac_swap"]["tehsils"][0])
+        mock_swap_async.assert_not_called()
+
+    @patch("computing.tasks.swap_tehsil_stac_to_geoserver_task.apply_async")
+    @patch("computing.pending_geoserver_sync._sync_boundaries")
+    @patch("computing.pending_geoserver_sync.fetch_unsynced_layers", return_value=[])
+    def test_default_skip_stac_true_does_not_queue_swap(
+        self, _fetch, _boundaries, mock_swap_async
+    ):
+        from django.test import override_settings
+        from rest_framework.test import APIRequestFactory
+
+        from computing.api import sync_local_layers_to_geoserver
+
+        factory = APIRequestFactory()
+        with override_settings(PROD_BACKEND_API_KEY="test-key"):
+            req = factory.post(
+                "/api/v1/sync_local_layers_to_geoserver/",
+                {
+                    "state": "Rajasthan",
+                    "district": "Bhilwara",
+                    "block": "Mandalgarh",
+                },
+                format="json",
+                HTTP_X_API_KEY="test-key",
+            )
+            resp = sync_local_layers_to_geoserver(req)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("stac_swap", resp.data)
+        mock_swap_async.assert_not_called()
+

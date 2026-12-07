@@ -265,8 +265,52 @@ def bulk_generate_layer(
         )
 
 
+@app.task(name="computing.tasks.swap_tehsil_stac_to_geoserver")
+def swap_tehsil_stac_to_geoserver_task(
+    state,
+    district,
+    block,
+    upload_to_s3=None,
+    keep_local_alternate=True,
+):
+    """Swap local-serving STAC data URLs to GeoServer WCS/WFS URLs for a tehsil.
+
+    Queued on ``GEOSERVER_QUEUE`` after ``publish_local_layer`` /
+    ``publish_gee_layer`` tasks for an activated tehsil so the swap runs once
+    layers are published, with zero GeoServer requests.
+    """
+    from django.conf import settings
+
+    from computing.STAC_specs.stac_collection import STACCollectionGenerator
+
+    if upload_to_s3 is None:
+        upload_to_s3 = bool(getattr(settings, "STAC_UPLOAD_TO_S3", False))
+
+    generator = STACCollectionGenerator()
+    result = generator.swap_tehsil_urls_to_geoserver(
+        state,
+        district,
+        block,
+        upload_to_s3=bool(upload_to_s3),
+        keep_local_alternate=bool(keep_local_alternate),
+        dry_run=False,
+    )
+    logger.info(
+        "STAC URL swap for %s/%s/%s: swapped=%d already_geoserver=%d skipped=%d s3_synced=%s",
+        state,
+        district,
+        block,
+        len(result["swapped"]),
+        result["already_geoserver"],
+        len(result["skipped"]),
+        result["s3_synced"],
+    )
+    return result
+
+
 __all__ = ["bulk_generate_layer",
            "sync_unsynced_local_layers",
+           "swap_tehsil_stac_to_geoserver_task",
            "generate_stac_collection_task",
            "et_download",
            "generate_hydrology",
