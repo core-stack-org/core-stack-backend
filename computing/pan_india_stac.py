@@ -18,10 +18,13 @@ import logging
 import os
 import re
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Iterable
 
 from django.conf import settings
+from django.db import connections
 
 from computing.models import Layer
 from computing.pending_geoserver_sync import _resolve_local_path
@@ -114,6 +117,7 @@ def plan_pan_india_stac(
     limit_tehsils: int | None = None,
     active_keys: frozenset | None = None,
     skip_thumbnails: bool = True,
+    local_thumbnails: bool = False,
 ):
     """Plan Pan-India STAC targets per tehsil.
 
@@ -192,7 +196,9 @@ def plan_pan_india_stac(
                 "layer_ids": [layer.id],
                 "local_path": local_path,
                 "local_download_url": local_url,
-                "skip_thumbnail": bool(skip_thumbnails or use_local_url),
+                "skip_thumbnail": bool(skip_thumbnails or use_local_url) and not local_thumbnails,
+                "local_thumbnail": bool(local_thumbnails and local_path),
+                "preserve_existing_thumbnail": True,
                 "local_only": bool(use_local_url),
             }
         else:
@@ -221,6 +227,25 @@ def plan_pan_india_stac(
     }
 
 
+def _worker_build_tehsil(payload):
+    """ProcessPool worker: build items + block collection.json in O(N) for one tehsil."""
+    tp, overwrite, upload_to_s3, mark_db, config = payload
+    gen = STACCollectionGenerator(config=config)
+    res = gen.sync_tehsil_layers(
+        state=tp["state"],
+        district=tp["district"],
+        block=tp["block"],
+        targets=tp["targets"],
+        upload_to_s3=bool(upload_to_s3),
+        overwrite=overwrite,
+        overwrite_metadata=False,
+        batch_write=True,
+        update_parents=False,
+        mark_db=mark_db,
+    )
+    return {**res, "asset_source": tp["asset_source"]}
+
+
 def sync_pan_india_stac(
     *,
     mode: str = "auto",
@@ -235,10 +260,15 @@ def sync_pan_india_stac(
     dry_run: bool = True,
     limit_tehsils: int | None = None,
     skip_thumbnails: bool = True,
+    local_thumbnails: bool = False,
+    workers: int = 1,
     active_keys: frozenset | None = None,
     generator: STACCollectionGenerator | None = None,
 ):
-    """Build Pan-India STAC items serially per tehsil with zero GeoServer pressure."""
+    """Build Pan-India STAC items in O(N) per tehsil, optionally parallelized across local workers."""
+    if workers < 1:
+        raise ValueError("--workers must be >= 1.")
+
     plan = plan_pan_india_stac(
         mode=mode,
         state=state,
@@ -249,11 +279,14 @@ def sync_pan_india_stac(
         limit_tehsils=limit_tehsils,
         active_keys=active_keys,
         skip_thumbnails=skip_thumbnails,
+        local_thumbnails=local_thumbnails,
     )
     tehsil_plans = plan["tehsil_plans"]
     summary = {
         **plan,
         "upload_to_s3": bool(upload_to_s3),
+        "workers": int(workers),
+        "local_thumbnails": bool(local_thumbnails),
         "tehsils_selected": len(tehsil_plans),
         "tehsils_processed": 0,
         "targets_built": 0,
@@ -268,22 +301,91 @@ def sync_pan_india_stac(
     if overwrite_metadata:
         generator.metadata.refresh_metadata()
 
-    for tp in tehsil_plans:
-        res = generator.sync_tehsil_layers(
-            state=tp["state"],
-            district=tp["district"],
-            block=tp["block"],
-            targets=tp["targets"],
-            upload_to_s3=bool(upload_to_s3),
-            overwrite=overwrite,
+    # Only flip prod DB is_stac_specs_generated=True when actually syncing to S3.
+    mark_db = bool(upload_to_s3)
+    touched_blocks = []
+
+    if workers > 1 and len(tehsil_plans) > 1:
+        # Ensure metadata CSVs are cached on disk once before forking workers
+        generator.metadata._read_or_fetch_csv(
+            generator.config.layer_map_csv,
+            "https://raw.githubusercontent.com/core-stack-org/layers_metadata/main/layer_mapping.csv",
             overwrite_metadata=False,
         )
-        summary["tehsils_processed"] += 1
-        summary["targets_built"] += len(res["built"])
-        summary["targets_failed"] += len(res["failed"])
-        if upload_to_s3 and res["built"] and res["s3_synced"] is False:
-            summary["s3_sync_failures"] += 1
-        summary["tehsil_results"].append({**res, "asset_source": tp["asset_source"]})
+        connections.close_all()
+        worker_payloads = [
+            (tp, overwrite, False, False, generator.config)
+            for tp in tehsil_plans
+        ]
+        ctx = get_context("fork")
+        with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
+            futs = [ex.submit(_worker_build_tehsil, p) for p in worker_payloads]
+            for fut in as_completed(futs):
+                res = fut.result()
+                summary["tehsils_processed"] += 1
+                summary["targets_built"] += len(res["built"])
+                summary["targets_failed"] += len(res["failed"])
+                summary["tehsil_results"].append(res)
+                if res["built"] and res.get("bbox"):
+                    touched_blocks.append(
+                        (
+                            res["state_slug"],
+                            res["district_slug"],
+                            res["block_slug"],
+                            res["bbox"],
+                        )
+                    )
+        parent_paths = generator.catalog_mgr.reconcile_parents(touched_blocks)
+        if upload_to_s3 and touched_blocks:
+            upload_targets = list(parent_paths)
+            for st_s, d_s, b_s, _ in touched_blocks:
+                upload_targets.append(generator.catalog_mgr._block_dir(st_s, d_s, b_s))
+            if local_thumbnails and os.path.isdir(generator.config.thumbnail_dir):
+                upload_targets.append(generator.config.thumbnail_dir)
+            synced = bool(generator._sync_s3(paths=sorted(set(upload_targets))))
+            if not synced:
+                summary["s3_sync_failures"] += 1
+            elif mark_db:
+                from computing.STAC_specs.stac_collection import _mark_layer_stac_generated
+
+                for res in summary["tehsil_results"]:
+                    for entry in res["built"]:
+                        for lid in entry.get("layer_ids") or []:
+                            if lid:
+                                _mark_layer_stac_generated(lid)
+    else:
+        for tp in tehsil_plans:
+            res = generator.sync_tehsil_layers(
+                state=tp["state"],
+                district=tp["district"],
+                block=tp["block"],
+                targets=tp["targets"],
+                upload_to_s3=bool(upload_to_s3),
+                overwrite=overwrite,
+                overwrite_metadata=False,
+                batch_write=True,
+                update_parents=False,
+                mark_db=mark_db,
+            )
+            summary["tehsils_processed"] += 1
+            summary["targets_built"] += len(res["built"])
+            summary["targets_failed"] += len(res["failed"])
+            if upload_to_s3 and res["built"] and res["s3_synced"] is False:
+                summary["s3_sync_failures"] += 1
+            summary["tehsil_results"].append({**res, "asset_source": tp["asset_source"]})
+            if res["built"] and res.get("bbox"):
+                touched_blocks.append(
+                    (
+                        res["state_slug"],
+                        res["district_slug"],
+                        res["block_slug"],
+                        res["bbox"],
+                    )
+                )
+        parent_paths = generator.catalog_mgr.reconcile_parents(touched_blocks)
+        if upload_to_s3 and parent_paths:
+            if not generator._sync_s3(paths=sorted(set(parent_paths))):
+                summary["s3_sync_failures"] += 1
 
     return summary
 
