@@ -51,6 +51,23 @@ class Command(BaseCommand):
             help="Allow GeoServer WMS thumbnail fetches for active tehsils (skipped by default).",
         )
         parser.add_argument(
+            "--local-thumbnails",
+            action="store_true",
+            help=(
+                "Render compact (~10-25 KB) quantized PNG thumbnails locally from "
+                ".tif/.gpkg/.geojson files on this compute host (0 GeoServer load)."
+            ),
+        )
+        parser.add_argument(
+            "--workers",
+            type=int,
+            default=1,
+            help=(
+                "Parallel worker processes on the local compute host (e.g. 12 on "
+                "a 24-core machine). Uses O(N) batch writes + single parent reconciliation."
+            ),
+        )
+        parser.add_argument(
             "--local-db",
             action="store_true",
             help="Read active locations from local DB instead of PROD_BACKEND_URL.",
@@ -78,6 +95,8 @@ class Command(BaseCommand):
                 dry_run=options["dry_run"],
                 limit_tehsils=options["limit_tehsils"],
                 skip_thumbnails=not options["with_thumbnails"],
+                local_thumbnails=options["local_thumbnails"],
+                workers=options["workers"],
             )
         except ValueError as exc:
             raise CommandError(str(exc)) from exc

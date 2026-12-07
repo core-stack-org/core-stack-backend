@@ -378,3 +378,155 @@ class ActivateBlockSyncApiStacSwapTests(SimpleTestCase):
         self.assertNotIn("stac_swap", resp.data)
         mock_swap_async.assert_not_called()
 
+
+class LocalThumbnailAndBatchWriterTests(SimpleTestCase):
+    def test_local_thumbnail_renderer_creates_compact_raster_and_vector_pngs(self):
+        from PIL import Image
+
+        from computing.STAC_specs.stac_collection import LocalThumbnailRenderer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tif_path = os.path.join(tmp, "r.tif")
+            _create_sample_tif(tif_path)
+            r_png = os.path.join(tmp, "r.png")
+            ok_r = LocalThumbnailRenderer.render_raster_thumbnail(
+                tif_path,
+                r_png,
+                style_classes=[{"value": 1, "color": "#2e7d32", "label": "Forest"}],
+            )
+            self.assertTrue(ok_r)
+            self.assertTrue(os.path.isfile(r_png))
+            self.assertLess(os.path.getsize(r_png), 15_000)
+            with Image.open(r_png) as im:
+                self.assertEqual(im.format, "PNG")
+
+            gj_path = os.path.join(tmp, "v.geojson")
+            with open(gj_path, "w") as fh:
+                json.dump(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {"id": 1},
+                                "geometry": {
+                                    "type": "Polygon",
+                                    "coordinates": [
+                                        [
+                                            [75.0, 25.0],
+                                            [75.5, 25.0],
+                                            [75.5, 25.4],
+                                            [75.0, 25.4],
+                                            [75.0, 25.0],
+                                        ]
+                                    ],
+                                },
+                            }
+                        ],
+                    },
+                    fh,
+                )
+            v_png = os.path.join(tmp, "v.png")
+            ok_v = LocalThumbnailRenderer.render_vector_thumbnail(gj_path, v_png)
+            self.assertTrue(ok_v)
+            self.assertTrue(os.path.isfile(v_png))
+            self.assertLess(os.path.getsize(v_png), 15_000)
+            with Image.open(v_png) as im:
+                self.assertEqual(im.format, "PNG")
+
+    @patch("computing.STAC_specs.stac_collection._mark_layer_stac_generated")
+    def test_batch_write_and_reconcile_parents_with_local_thumbnail_and_no_db_mark(
+        self, mock_mark
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tif_path = os.path.join(tmp, "r.tif")
+            _create_sample_tif(tif_path)
+
+            cfg = STACConfig(
+                geoserver_base_url="https://gs.example.org/geoserver",
+                local_data_dir=tmp,
+                stac_files_dir=os.path.join(tmp, "catalog"),
+                thumbnail_dir=os.path.join(tmp, "thumbs"),
+                style_file_dir=os.path.join(tmp, "styles"),
+            )
+            # Pre-seed root catalog with PanIndiaCatalogs to ensure reconcile preserves it
+            os.makedirs(cfg.stac_files_dir, exist_ok=True)
+            with open(os.path.join(cfg.stac_files_dir, "catalog.json"), "w") as fh:
+                json.dump(
+                    {
+                        "type": "Catalog",
+                        "id": "corestack_STAC",
+                        "stac_version": "1.1.0",
+                        "description": "root",
+                        "links": [
+                            {"rel": "child", "href": "./PanIndiaCatalogs/collection.json", "title": "Pan India"}
+                        ],
+                    },
+                    fh,
+                )
+
+            gen = STACCollectionGenerator(config=cfg)
+            gen.geoserver._get = MagicMock(side_effect=AssertionError("GeoServer hit!"))
+            gen.metadata.get_layer_description = MagicMock(return_value="desc")
+            gen.metadata.get_layer_mapping = MagicMock(
+                return_value={
+                    "workspace": "terrain",
+                    "layer_name": "bhilwara_mandalgarh_terrain_raster",
+                    "style_file_url": "",
+                    "display_name": "Terrain",
+                    "ee_layer_name": "terrain_raster",
+                    "gsd": 30.0,
+                    "theme": "terrain",
+                }
+            )
+
+            res = gen.sync_tehsil_layers(
+                "Rajasthan",
+                "Bhilwara",
+                "Mandalgarh",
+                [
+                    {
+                        "layer_type": "raster",
+                        "layer_name": "terrain_raster",
+                        "layer_ids": [101],
+                        "local_path": tif_path,
+                        "local_download_url": "https://local.example/api/v1/download_local_layer/?path=r.tif&exp=0&sig=abc",
+                        "local_thumbnail": True,
+                        "local_only": True,
+                    }
+                ],
+                upload_to_s3=False,
+                batch_write=True,
+                update_parents=False,
+                mark_db=False,
+            )
+            self.assertEqual(len(res["built"]), 1)
+            self.assertIsNotNone(res["bbox"])
+            mock_mark.assert_not_called()
+            gen.geoserver._get.assert_not_called()
+
+            # Reconcile parent collections once
+            gen.catalog_mgr.reconcile_parents(
+                [(res["state_slug"], res["district_slug"], res["block_slug"], res["bbox"])]
+            )
+            with open(os.path.join(cfg.stac_files_dir, "catalog.json")) as fh:
+                root = json.load(fh)
+            child_hrefs = {l["href"] for l in root["links"] if l["rel"] == "child"}
+            self.assertIn("./PanIndiaCatalogs/collection.json", child_hrefs)
+            self.assertIn("./tehsil_wise/catalog.json", child_hrefs)
+
+            # Verify local thumbnail PNG was generated and linked
+            thumb_file = os.path.join(
+                cfg.thumbnail_dir, "rajasthan_bhilwara_mandalgarh_terrain_raster.png"
+            )
+            self.assertTrue(os.path.isfile(thumb_file))
+            item_json = os.path.join(
+                gen.catalog_mgr._block_dir("rajasthan", "bhilwara", "mandalgarh"),
+                "rajasthan_bhilwara_mandalgarh_terrain_raster",
+                "rajasthan_bhilwara_mandalgarh_terrain_raster.json",
+            )
+            with open(item_json) as fh:
+                item_dict = json.load(fh)
+            self.assertIn("thumbnail", item_dict["assets"])
+
+
