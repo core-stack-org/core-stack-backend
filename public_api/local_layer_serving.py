@@ -166,9 +166,17 @@ def extract_relative_layer_path(raw_path):
     if not parts or ".." in parts:
         return None
 
-    # Anchor at the last 'layers' segment when present (e.g.
-    # /storage/ssd2tb-01/cs-data/data/layers/maharashtra/... -> maharashtra/...)
+    # Anchor at allowed base_layers subtrees (admin boundaries & tehsil MWS) or
+    # at the last 'layers' segment when present.
     for idx in range(len(parts) - 1, -1, -1):
+        if parts[idx] == "base_layers" and idx + 1 < len(parts):
+            candidate = "/".join(parts[idx:])
+            if any(
+                candidate.startswith(prefix + "/")
+                for prefix in ALLOWED_QUERY_BASE_SUBDIRS
+            ):
+                return candidate
+            return None
         if parts[idx] == "layers" and idx + 1 < len(parts):
             return "/".join(parts[idx + 1 :])
 
@@ -430,7 +438,29 @@ def resolve_downloadable_local_file(query_params):
     if not raw_rel or ".." in Path(raw_rel).parts or os.path.isabs(raw_rel):
         return None, None
 
-    layers_root = (Path(config_loader.DATA_DIR) / "layers").resolve()
+    data_root = Path(config_loader.DATA_DIR).resolve()
+    for prefix in ALLOWED_QUERY_BASE_SUBDIRS:
+        if raw_rel.startswith(prefix + "/"):
+            allowed_root = (data_root / prefix).resolve()
+            if not allowed_root.is_dir():
+                return None, None
+            found = _pick_existing_file(str(data_root / raw_rel))
+            if found is None:
+                return None, None
+            try:
+                resolved = found.resolve(strict=True)
+                resolved.relative_to(allowed_root)
+                rel_to_data = resolved.relative_to(data_root)
+            except (OSError, ValueError):
+                return None, None
+            if (
+                not resolved.is_file()
+                or resolved.suffix.lower() not in ALLOWED_LOCAL_LAYER_EXTENSIONS
+            ):
+                return None, None
+            return resolved, rel_to_data.as_posix()
+
+    layers_root = (data_root / "layers").resolve()
     if not layers_root.is_dir():
         return None, None
 
