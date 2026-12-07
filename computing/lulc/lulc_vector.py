@@ -131,14 +131,13 @@ def generate_vector(
     # 2 - Water in Kharif
     # 3 - Water in Kharif+Rabi
     # 4 - Water in Kharif+Rabi+Zaid
-    # 6 - Tree/Forests
+    # 6, 13 - Tree/Forests and Plantation
     # 7 - Barrenlands
     # 8 - Single cropping cropland
     # 9 - Single Non-Kharif cropping cropland
     # 10 - Double cropping cropland
     # 11 - Triple cropping cropland
     # 12 - Shrub_Scrub
-    # 13 - Plantation
 
     args = [
         {"label": 1, "txt": "built-up_area_"},
@@ -146,14 +145,13 @@ def generate_vector(
         {"label": 3, "txt": "kr_water_area_"},
         {"label": 4, "txt": "krz_water_area_"},
         {"label": 5, "txt": "cropland_area_"},
-        {"label": 6, "txt": "tree_forest_area_"},
+        {"label": [6, 13], "txt": "tree_forest_area_"},
         {"label": 7, "txt": "barrenlands_area_"},
         {"label": 8, "txt": "single_kharif_cropped_area_"},
         {"label": 9, "txt": "single_non_kharif_cropped_area_"},
         {"label": 10, "txt": "doubly_cropped_area_"},
         {"label": 11, "txt": "triply_cropped_area_"},
         {"label": 12, "txt": "shrub_scrub_area_"},
-        {"label": 13, "txt": "plantation_area_"},
     ]
 
     def res(feature):
@@ -166,7 +164,12 @@ def generate_vector(
         while s_year <= end_year:
             sy = s_year
             image = ee.Image(lulc.get(sy - start_year)).select(["predicted_label"])
-            mask = image.eq(ee.Number(arg["label"]))
+            if isinstance(arg["label"], list):
+                mask = image.eq(ee.Number(arg["label"][0]))
+                for label in arg["label"][1:]:
+                    mask = mask.Or(image.eq(ee.Number(label)))
+            else:
+                mask = image.eq(ee.Number(arg["label"]))
             pixel_area = ee.Image.pixelArea()
             forest_area = pixel_area.updateMask(mask)
             fc = forest_area.reduceRegions(fc, ee.Reducer.sum(), 10, image.projection())
