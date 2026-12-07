@@ -1,9 +1,11 @@
 from contextlib import contextmanager
 import datetime
 import fcntl
+import json
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -17,6 +19,7 @@ import pystac
 import pystac.extensions.classification
 import pystac.extensions.projection
 import pystac.extensions.table
+import pystac.stac_io
 import requests
 from shapely.geometry import Polygon, mapping
 
@@ -88,6 +91,38 @@ def _file_lock(lock_path):
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+def _write_text_atomic(text, path):
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+            tmp_file.write(text)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+class AtomicStacIO(pystac.stac_io.DefaultStacIO):
+    """Atomic filesystem writes for pystac so collection/catalog JSONs never corrupt."""
+
+    def write_text_to_href(self, href, txt):
+        href_str = str(href)
+        parsed = urllib.parse.urlparse(href_str)
+        if parsed.scheme in ("", "file"):
+            target = parsed.path if parsed.scheme == "file" else href_str
+            _write_text_atomic(txt, target)
+            return
+        super().write_text_to_href(href, txt)
+
+
+pystac.StacIO.set_default(AtomicStacIO)
+
+
 def _write_csv_atomic(df, path):
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
@@ -152,6 +187,159 @@ class STACConfig:
     column_desc_csv: str = os.path.join(
         _STAC_DATA, "input", "metadata", "vector_column_descriptions.csv"
     )
+
+
+class LocalFileMetadataReader:
+    """Extract STAC raster/vector metadata directly from local disk (0 GeoServer hits)."""
+
+    _SQLITE_TYPE_MAP = {
+        "INTEGER": "int64",
+        "INT": "int64",
+        "BIGINT": "int64",
+        "SMALLINT": "int64",
+        "REAL": "float64",
+        "DOUBLE": "float64",
+        "FLOAT": "float64",
+        "NUMERIC": "float64",
+        "BOOLEAN": "bool",
+        "BOOL": "bool",
+        "DATE": "datetime64",
+        "DATETIME": "datetime64",
+        "TIMESTAMP": "datetime64",
+    }
+
+    @staticmethod
+    def _bbox_to_footprint(bbox):
+        return mapping(
+            Polygon(
+                [
+                    [bbox[0], bbox[1]],
+                    [bbox[0], bbox[3]],
+                    [bbox[2], bbox[3]],
+                    [bbox[2], bbox[1]],
+                    [bbox[0], bbox[1]],
+                ]
+            )
+        )
+
+    @classmethod
+    def fetch_raster_metadata(cls, file_path):
+        if not file_path or not os.path.isfile(file_path):
+            log.error("Local raster file not found: %s", file_path)
+            return None
+        try:
+            import rasterio
+            from rasterio.warp import transform_bounds
+
+            with rasterio.open(file_path) as src:
+                bounds = src.bounds
+                if src.crs and str(src.crs).upper() not in ("EPSG:4326", "OGC:CRS84"):
+                    west, south, east, north = transform_bounds(
+                        src.crs, "EPSG:4326", bounds.left, bounds.bottom, bounds.right, bounds.top
+                    )
+                else:
+                    west, south, east, north = (
+                        bounds.left,
+                        bounds.bottom,
+                        bounds.right,
+                        bounds.top,
+                    )
+                bbox = [float(west), float(south), float(east), float(north)]
+                shape = [int(src.height), int(src.width)]
+            return bbox, cls._bbox_to_footprint(bbox), 4326, shape
+        except Exception as exc:  # noqa: BLE001
+            log.error("Local raster metadata read failed for %s: %s", file_path, exc)
+            return None
+
+    @classmethod
+    def _read_gpkg_metadata_sqlite(cls, file_path):
+        conn = sqlite3.connect(f"file:{file_path}?mode=ro", uri=True)
+        try:
+            cur = conn.cursor()
+            row = cur.execute(
+                "SELECT table_name, min_x, min_y, max_x, max_y, srs_id "
+                "FROM gpkg_contents WHERE data_type = 'features' LIMIT 1"
+            ).fetchone()
+            if not row:
+                return None
+            table_name, min_x, min_y, max_x, max_y, srs_id = row
+            if None in (min_x, min_y, max_x, max_y):
+                return None
+            bbox = [float(min_x), float(min_y), float(max_x), float(max_y)]
+            if srs_id and int(srs_id) not in (4326, 0, -1):
+                try:
+                    from pyproj import Transformer
+
+                    transformer = Transformer.from_crs(
+                        f"EPSG:{int(srs_id)}", "EPSG:4326", always_xy=True
+                    )
+                    x1, y1 = transformer.transform(bbox[0], bbox[1])
+                    x2, y2 = transformer.transform(bbox[2], bbox[3])
+                    bbox = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("CRS transform EPSG:%s failed for %s: %s", srs_id, file_path, exc)
+
+            safe_table = str(table_name).replace('"', '""')
+            col_rows = cur.execute(f'PRAGMA table_info("{safe_table}")').fetchall()
+            columns = []
+            for col in col_rows:
+                name = str(col[1])
+                raw_type = str(col[2] or "").upper()
+                if name.lower() in ("geom", "the_geom", "geometry") or any(
+                    g in raw_type for g in ("POINT", "LINE", "POLYGON", "GEOM")
+                ):
+                    continue
+                base_type = raw_type.split("(")[0].strip()
+                columns.append(
+                    {"name": name, "type": cls._SQLITE_TYPE_MAP.get(base_type, "object")}
+                )
+            return bbox, cls._bbox_to_footprint(bbox), columns
+        finally:
+            conn.close()
+
+    @classmethod
+    def fetch_vector_metadata(cls, file_path):
+        if not file_path or not os.path.isfile(file_path):
+            log.error("Local vector file not found: %s", file_path)
+            return None
+        if str(file_path).lower().endswith(".gpkg"):
+            try:
+                meta = cls._read_gpkg_metadata_sqlite(file_path)
+                if meta is not None:
+                    return meta
+            except Exception as exc:  # noqa: BLE001
+                log.warning("SQLite fast-path failed for %s (%s); falling back to geopandas", file_path, exc)
+        try:
+            import geopandas as gpd
+
+            gdf = gpd.read_file(file_path)
+            if gdf.empty:
+                return None
+            if gdf.crs and str(gdf.crs).upper() not in ("EPSG:4326", "OGC:CRS84"):
+                gdf = gdf.to_crs("EPSG:4326")
+            bounds = gdf.total_bounds
+            bbox = [float(bounds[0]), float(bounds[1]), float(bounds[2]), float(bounds[3])]
+            geom_col = gdf.geometry.name
+            columns = [
+                {"name": str(col), "type": str(dtype)}
+                for col, dtype in gdf.dtypes.items()
+                if col != geom_col
+            ]
+            return bbox, cls._bbox_to_footprint(bbox), columns
+        except Exception as exc:  # noqa: BLE001
+            log.error("Local vector metadata read failed for %s: %s", file_path, exc)
+            return None
+
+
+def _local_media_type(file_path, fallback):
+    ext = os.path.splitext(str(file_path or ""))[1].lower()
+    if ext in (".tif", ".tiff"):
+        return pystac.MediaType.GEOTIFF
+    if ext == ".gpkg":
+        return "application/geopackage+sqlite3"
+    if ext in (".geojson", ".json"):
+        return pystac.MediaType.GEOJSON
+    return fallback
 
 
 # ---------------------------------------------------------------------------
@@ -1008,14 +1196,21 @@ class BaseSTACItemBuilder(ABC):
         if item is None:
             log.error("Item creation returned None for layer=%s", layer_name)
             return None
-        item = self._add_data_asset(item, layer_map)
+        local_download_url = (kwargs.get("local_download_url") or "").strip()
+        item.properties["corestack:asset_source"] = (
+            "local" if local_download_url else "geoserver"
+        )
+        item.properties["corestack:geoserver_workspace"] = layer_map["workspace"]
+        item.properties["corestack:geoserver_layer"] = layer_map["layer_name"]
+        item = self._add_data_asset(item, layer_map, **kwargs)
         item = self._add_extensions(
             item, layer_map, overwrite_metadata=overwrite_metadata, **kwargs
         )
         self._add_style_asset(item, layer_map)
-        item = self._add_thumbnail(
-            item, state, district, block, layer_name, layer_map, **kwargs
-        )
+        if not kwargs.get("skip_thumbnail") and not local_download_url:
+            item = self._add_thumbnail(
+                item, state, district, block, layer_name, layer_map, **kwargs
+            )
         log.info(
             "Built STAC item id=%s assets=%s bbox=%s",
             item.id,
@@ -1030,7 +1225,7 @@ class BaseSTACItemBuilder(ABC):
     ): ...
 
     @abstractmethod
-    def _add_data_asset(self, item, layer_map): ...
+    def _add_data_asset(self, item, layer_map, **kw): ...
 
     @abstractmethod
     def _add_extensions(self, item, layer_map, **kw): ...
@@ -1121,17 +1316,23 @@ class RasterSTACItemBuilder(BaseSTACItemBuilder):
     ):
         start_year = kw.get("start_year", "")
         ws, gs_layer = layer_map["workspace"], layer_map["layer_name"]
+        local_path = kw.get("local_path")
 
-        desc_url = self.geoserver.raster_describe_url(ws, gs_layer)
-        meta = self.geoserver.fetch_raster_metadata(desc_url)
-        if meta is None:
-            meta = self.geoserver.fetch_raster_metadata_rest(ws, gs_layer)
+        meta = None
+        if local_path:
+            meta = LocalFileMetadataReader.fetch_raster_metadata(local_path)
+        if meta is None and not kw.get("local_only"):
+            desc_url = self.geoserver.raster_describe_url(ws, gs_layer)
+            meta = self.geoserver.fetch_raster_metadata(desc_url)
+            if meta is None:
+                meta = self.geoserver.fetch_raster_metadata_rest(ws, gs_layer)
         if meta is None:
             log.error(
-                "Could not fetch raster metadata for layer=%s ws=%s gs_layer=%s",
+                "Could not fetch raster metadata for layer=%s ws=%s gs_layer=%s local_path=%s",
                 layer_name,
                 ws,
                 gs_layer,
+                local_path,
             )
             return None
 
@@ -1173,15 +1374,23 @@ class RasterSTACItemBuilder(BaseSTACItemBuilder):
         proj.shape = shape
         return item
 
-    def _add_data_asset(self, item, layer_map):
-        url = self.geoserver.raster_data_url(
-            layer_map["workspace"], layer_map["layer_name"]
-        )
+    def _add_data_asset(self, item, layer_map, **kw):
+        local_url = (kw.get("local_download_url") or "").strip()
+        if local_url:
+            media_type = _local_media_type(
+                kw.get("local_path"), pystac.MediaType.GEOTIFF
+            )
+            url = local_url
+        else:
+            media_type = pystac.MediaType.GEOTIFF
+            url = self.geoserver.raster_data_url(
+                layer_map["workspace"], layer_map["layer_name"]
+            )
         item.add_asset(
             "data",
             pystac.Asset(
                 href=url,
-                media_type=pystac.MediaType.GEOTIFF,
+                media_type=media_type,
                 roles=["data"],
                 title="Raster Layer",
             ),
@@ -1217,14 +1426,20 @@ class VectorSTACItemBuilder(BaseSTACItemBuilder):
         self, state, district, block, layer_name, description, layer_map, **kw
     ):
         ws, gs_layer = layer_map["workspace"], layer_map["layer_name"]
+        local_path = kw.get("local_path")
 
-        meta = self.geoserver.fetch_vector_metadata(ws, gs_layer)
+        meta = None
+        if local_path:
+            meta = LocalFileMetadataReader.fetch_vector_metadata(local_path)
+        if meta is None and not kw.get("local_only"):
+            meta = self.geoserver.fetch_vector_metadata(ws, gs_layer)
         if meta is None:
             log.error(
-                "Could not fetch vector metadata for layer=%s ws=%s gs_layer=%s",
+                "Could not fetch vector metadata for layer=%s ws=%s gs_layer=%s local_path=%s",
                 layer_name,
                 ws,
                 gs_layer,
+                local_path,
             )
             return None
 
@@ -1252,15 +1467,23 @@ class VectorSTACItemBuilder(BaseSTACItemBuilder):
         )
         return item
 
-    def _add_data_asset(self, item, layer_map):
-        url = self.geoserver.vector_data_url(
-            layer_map["workspace"], layer_map["layer_name"]
-        )
+    def _add_data_asset(self, item, layer_map, **kw):
+        local_url = (kw.get("local_download_url") or "").strip()
+        if local_url:
+            media_type = _local_media_type(
+                kw.get("local_path"), "application/geopackage+sqlite3"
+            )
+            url = local_url
+        else:
+            media_type = pystac.MediaType.GEOJSON
+            url = self.geoserver.vector_data_url(
+                layer_map["workspace"], layer_map["layer_name"]
+            )
         item.add_asset(
             "data",
             pystac.Asset(
                 href=url,
-                media_type=pystac.MediaType.GEOJSON,
+                media_type=media_type,
                 roles=["data"],
                 title="Vector Layer",
             ),
@@ -1493,6 +1716,8 @@ class STACCollectionGenerator:
             layer_name = target["layer_name"]
             start_year = str(target.get("start_year", "") or "")
             end_year = str(target.get("end_year", "") or "")
+            skip_thumbnail = bool(target.get("skip_thumbnail", False))
+            local_only = bool(target.get("local_only", False))
             try:
                 if layer_type == "raster":
                     if start_year and end_year:
@@ -1501,16 +1726,31 @@ class STACCollectionGenerator:
                         ]
                     else:
                         years = [start_year]
+                    local_paths_by_year = target.get("local_paths_by_year") or {}
+                    local_urls_by_year = target.get("local_download_urls_by_year") or {}
                     items_with_years = []
                     for year in years:
+                        build_kwargs = {
+                            "overwrite": overwrite,
+                            "overwrite_metadata": overwrite_metadata,
+                            "start_year": year,
+                        }
+                        lpath = local_paths_by_year.get(year) or target.get("local_path")
+                        lurl = local_urls_by_year.get(year) or target.get("local_download_url")
+                        if lpath:
+                            build_kwargs["local_path"] = lpath
+                        if lurl:
+                            build_kwargs["local_download_url"] = lurl
+                        if skip_thumbnail:
+                            build_kwargs["skip_thumbnail"] = True
+                        if local_only:
+                            build_kwargs["local_only"] = True
                         item = raster_builder.build(
                             state_s,
                             district_s,
                             block_s,
                             layer_name,
-                            overwrite=overwrite,
-                            overwrite_metadata=overwrite_metadata,
-                            start_year=year,
+                            **build_kwargs,
                         )
                         if item is None:
                             log.error(
@@ -1529,13 +1769,24 @@ class STACCollectionGenerator:
                         continue
                     built_entries.append((target, items_with_years))
                 elif layer_type == "vector":
+                    build_kwargs = {
+                        "overwrite": overwrite,
+                        "overwrite_metadata": overwrite_metadata,
+                    }
+                    if target.get("local_path"):
+                        build_kwargs["local_path"] = target["local_path"]
+                    if target.get("local_download_url"):
+                        build_kwargs["local_download_url"] = target["local_download_url"]
+                    if skip_thumbnail:
+                        build_kwargs["skip_thumbnail"] = True
+                    if local_only:
+                        build_kwargs["local_only"] = True
                     item = vector_builder.build(
                         state_s,
                         district_s,
                         block_s,
                         layer_name,
-                        overwrite=overwrite,
-                        overwrite_metadata=overwrite_metadata,
+                        **build_kwargs,
                     )
                     if item is None:
                         log.error(
@@ -1627,6 +1878,136 @@ class STACCollectionGenerator:
             "failed": failed,
             "s3_synced": s3_synced,
             "s3_paths_count": len(s3_paths),
+        }
+
+    def swap_tehsil_urls_to_geoserver(
+        self,
+        state,
+        district,
+        block,
+        *,
+        upload_to_s3=False,
+        keep_local_alternate=True,
+        dry_run=False,
+    ):
+        """Swap local-serving STAC ``data`` asset URLs to GeoServer WCS/WFS URLs.
+
+        Performs zero GeoServer requests: reads the tehsil's STAC item JSONs on
+        disk, rewrites ``assets["data"]`` using each item's stored GeoServer
+        workspace/layer metadata (or ``layer_mapping.csv`` fallback), writes
+        atomically, and runs one targeted S3 upload when ``upload_to_s3=True``.
+        """
+        state_s, district_s, block_s = (
+            sanitize_text(x.lower()) for x in (state, district, block)
+        )
+        block_dir = self.catalog_mgr._block_dir(state_s, district_s, block_s)
+        if not os.path.isdir(block_dir):
+            return {
+                "state": state,
+                "district": district,
+                "block": block,
+                "swapped": [],
+                "already_geoserver": 0,
+                "skipped": [],
+                "s3_synced": None,
+            }
+
+        swapped = []
+        already_geoserver = 0
+        skipped = []
+        touched_paths = []
+        item_prefix = f"{state_s}_{district_s}_{block_s}_"
+
+        with _file_lock(self.catalog_mgr.lock_path):
+            for entry in sorted(os.listdir(block_dir)):
+                item_path = os.path.join(block_dir, entry, f"{entry}.json")
+                if not os.path.isfile(item_path):
+                    continue
+                try:
+                    with open(item_path, "r", encoding="utf-8") as fh:
+                        item_dict = json.load(fh)
+                except Exception as exc:  # noqa: BLE001
+                    skipped.append({"item": entry, "reason": f"invalid json: {exc}"})
+                    continue
+
+                assets = item_dict.get("assets") or {}
+                data_asset = assets.get("data")
+                if not isinstance(data_asset, dict):
+                    skipped.append({"item": entry, "reason": "no data asset"})
+                    continue
+
+                props = item_dict.setdefault("properties", {})
+                href = str(data_asset.get("href") or "")
+                asset_source = props.get("corestack:asset_source")
+                is_local = asset_source == "local" or "/download_local_layer/" in href
+                if not is_local:
+                    already_geoserver += 1
+                    continue
+
+                ws = props.get("corestack:geoserver_workspace")
+                gs_layer = props.get("corestack:geoserver_layer")
+                is_raster = (
+                    "geotiff" in str(data_asset.get("type") or "").lower()
+                    or "tiff" in str(data_asset.get("type") or "").lower()
+                    or str(data_asset.get("title") or "").lower().startswith("raster")
+                )
+
+                if not (ws and gs_layer):
+                    # Derive layer_name (+ optional start_year) from item ID
+                    rest = entry[len(item_prefix) :] if entry.startswith(item_prefix) else entry
+                    m_yr = re.match(r"^(.+)_(\d{4})$", rest)
+                    stac_layer = m_yr.group(1) if m_yr else rest
+                    start_year = m_yr.group(2) if m_yr else ""
+                    try:
+                        layer_map = self.metadata.get_layer_mapping(
+                            stac_layer, district_s, block_s, start_year
+                        )
+                        ws = layer_map["workspace"]
+                        gs_layer = layer_map["layer_name"]
+                    except Exception as exc:  # noqa: BLE001
+                        skipped.append(
+                            {"item": entry, "reason": f"mapping lookup failed: {exc}"}
+                        )
+                        continue
+
+                if is_raster:
+                    gs_url = self.geoserver.raster_data_url(ws, gs_layer)
+                    gs_type = pystac.MediaType.GEOTIFF
+                else:
+                    gs_url = self.geoserver.vector_data_url(ws, gs_layer)
+                    gs_type = pystac.MediaType.GEOJSON
+
+                if keep_local_alternate and href:
+                    assets["local_download"] = {
+                        "href": href,
+                        "type": data_asset.get("type"),
+                        "title": "Local Direct Download",
+                        "roles": ["data", "alternate"],
+                    }
+
+                data_asset["href"] = gs_url
+                data_asset["type"] = gs_type
+                props["corestack:asset_source"] = "geoserver"
+                props["corestack:geoserver_workspace"] = ws
+                props["corestack:geoserver_layer"] = gs_layer
+
+                if not dry_run:
+                    _write_text_atomic(json.dumps(item_dict, indent=2), item_path)
+                    touched_paths.append(item_path)
+                swapped.append({"item": entry, "href": gs_url})
+
+            s3_synced = None
+            if upload_to_s3 and not dry_run and touched_paths:
+                s3_synced = bool(self._sync_s3(paths=sorted(touched_paths)))
+
+        return {
+            "state": state,
+            "district": district,
+            "block": block,
+            "swapped": swapped,
+            "already_geoserver": already_geoserver,
+            "skipped": skipped,
+            "s3_synced": s3_synced,
         }
 
     def _sync_s3(self, paths=None):

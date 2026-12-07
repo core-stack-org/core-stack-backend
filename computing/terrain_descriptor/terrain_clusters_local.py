@@ -9,6 +9,7 @@ from computing.config_loader import (
 )
 from nrm_app.celery import app
 from utilities.gee_utils import valid_gee_text
+from utilities.geoserver_sync_gate import skip_and_record
 
 from computing.local_compute_helper import (
     PRECOMPUTED_TEHSIL_WATERSHED_DIR,
@@ -27,7 +28,17 @@ LOCAL_CLUSTER_OUTPUT_DIR = TERRAIN_CLUSTER_OUTPUT_DIR
 GEOSERVER_WORKSPACE = "terrain"
 
 
-def _push_vector_to_geoserver(gdf, layer_name):
+def _push_vector_to_geoserver(gdf, layer_name, local_path=None):
+    skipped = skip_and_record(
+        "vector",
+        local_path or layer_name,
+        layer_name,
+        GEOSERVER_WORKSPACE,
+        file_type="gpkg",
+    )
+    if skipped:
+        return skipped
+
     from utilities.geoserver_utils import Geoserver
 
     temp_dir = tempfile.mkdtemp(prefix=f"{layer_name}_")
@@ -120,11 +131,13 @@ def run_terrain_clusters_local(
     )
     print(f"Saved local terrain cluster vector: {local_vector_path}")
 
+    geoserver_response = None
     if push_to_geoserver:
         try:
             geoserver_response = _push_vector_to_geoserver(
                 gdf=terrain_clusters_gdf,
                 layer_name=layer_name,
+                local_path=local_vector_path,
             )
             print(f"GeoServer response: {geoserver_response}")
         except Exception as error:
@@ -132,7 +145,6 @@ def run_terrain_clusters_local(
             return False
 
     if sync_layer_metadata and use_precomputed:
-        from computing.STAC_specs import generate_STAC_layerwise
         from computing.utils import save_layer_info_to_db, update_layer_sync_status
 
         layer_id = save_layer_info_to_db(
@@ -146,18 +158,15 @@ def run_terrain_clusters_local(
             algorithm="FABDEM",
             algorithm_version="2.0",
         )
-        if layer_id:
+        synced = bool(
+            push_to_geoserver
+            and not (
+                isinstance(geoserver_response, dict)
+                and geoserver_response.get("skipped")
+            )
+        )
+        if layer_id and synced:
             update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
-            layer_stac_generated = generate_STAC_layerwise.generate_vector_stac(
-                state=state,
-                district=district,
-                block=block,
-                layer_name="terrain_vector",
-            )
-            update_layer_sync_status(
-                layer_id=layer_id,
-                is_stac_specs_generated=layer_stac_generated,
-            )
 
     print(f"Completed terrain cluster computation for {state}/{district}/{block}")
     print(f"Watershed boundary source: {watershed_source}")

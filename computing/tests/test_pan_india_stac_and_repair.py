@@ -1,0 +1,306 @@
+import json
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import rasterio
+from django.test import SimpleTestCase, override_settings
+from rasterio.transform import from_bounds
+
+from computing.STAC_specs.s3_catalog_repair import (
+    _parse_json_lenient,
+    _reconcile_parent_collection,
+    rebuild_block_collection_payload,
+    repair_s3_stac_catalog,
+)
+from computing.STAC_specs.stac_collection import (
+    LocalFileMetadataReader,
+    STACCollectionGenerator,
+    STACConfig,
+)
+from public_api.local_layer_serving import (
+    build_local_layer_download_url,
+    extract_relative_layer_path,
+    verify_local_layer_signature,
+)
+
+
+def _create_sample_tif(path):
+    arr = np.ones((10, 12), dtype=np.uint8)
+    transform = from_bounds(75.0, 25.0, 75.5, 25.4, 12, 10)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=10,
+        width=12,
+        count=1,
+        dtype="uint8",
+        crs="EPSG:4326",
+        transform=transform,
+    ) as dst:
+        dst.write(arr, 1)
+
+
+def _create_sample_gpkg(path):
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE gpkg_contents (
+                table_name TEXT,
+                data_type TEXT,
+                min_x REAL,
+                min_y REAL,
+                max_x REAL,
+                max_y REAL,
+                srs_id INTEGER
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO gpkg_contents VALUES ('terrain_tbl', 'features', 75.1, 25.1, 75.4, 25.3, 4326)"
+        )
+        conn.execute(
+            "CREATE TABLE terrain_tbl (fid INTEGER PRIMARY KEY, geom BLOB, uid TEXT, area_ha REAL)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class LocalSTACAndSwapTests(SimpleTestCase):
+    def test_local_metadata_reader_extracts_raster_and_gpkg_without_geoserver(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tif_path = os.path.join(tmp, "sample.tif")
+            gpkg_path = os.path.join(tmp, "sample.gpkg")
+            _create_sample_tif(tif_path)
+            _create_sample_gpkg(gpkg_path)
+
+            r_meta = LocalFileMetadataReader.fetch_raster_metadata(tif_path)
+            self.assertIsNotNone(r_meta)
+            r_bbox, _, r_epsg, r_shape = r_meta
+            self.assertEqual(r_epsg, 4326)
+            self.assertEqual(r_shape, [10, 12])
+            self.assertAlmostEqual(r_bbox[0], 75.0)
+            self.assertAlmostEqual(r_bbox[3], 25.4)
+
+            v_meta = LocalFileMetadataReader.fetch_vector_metadata(gpkg_path)
+            self.assertIsNotNone(v_meta)
+            v_bbox, _, cols = v_meta
+            self.assertEqual(v_bbox, [75.1, 25.1, 75.4, 25.3])
+            col_map = {c["name"]: c["type"] for c in cols}
+            self.assertEqual(col_map["uid"], "object")
+            self.assertEqual(col_map["area_ha"], "float64")
+            self.assertNotIn("geom", col_map)
+
+    def test_sync_local_stac_then_swap_to_geoserver_makes_zero_geoserver_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tif_path = os.path.join(tmp, "r.tif")
+            gpkg_path = os.path.join(tmp, "v.gpkg")
+            _create_sample_tif(tif_path)
+            _create_sample_gpkg(gpkg_path)
+
+            cfg = STACConfig(
+                geoserver_base_url="https://gs.example.org/geoserver",
+                local_data_dir=tmp,
+                stac_files_dir=os.path.join(tmp, "catalog"),
+                thumbnail_dir=os.path.join(tmp, "thumbs"),
+                style_file_dir=os.path.join(tmp, "styles"),
+            )
+            gen = STACCollectionGenerator(config=cfg)
+            # Guard: any GeoServer network method called must fail the test
+            gen.geoserver._get = MagicMock(side_effect=AssertionError("GeoServer hit!"))
+            gen.metadata.get_layer_description = MagicMock(return_value="desc")
+            gen.metadata.get_vector_column_descriptions = MagicMock(
+                return_value={"column_name": [], "column_description": []}
+            )
+            gen.metadata.get_layer_mapping = MagicMock(
+                side_effect=lambda lname, d, b, yr="", **kw: (
+                    {
+                        "workspace": "terrain",
+                        "layer_name": f"{d}_{b}_terrain_raster",
+                        "style_file_url": "",
+                        "display_name": "Terrain",
+                        "ee_layer_name": "terrain_raster",
+                        "gsd": 30.0,
+                        "theme": "terrain",
+                    }
+                    if lname == "terrain_raster"
+                    else {
+                        "workspace": "terrain",
+                        "layer_name": f"{d}_{b}_cluster",
+                        "style_file_url": "",
+                        "display_name": "Terrain Clusters",
+                        "ee_layer_name": "terrain_clusters",
+                        "gsd": None,
+                        "theme": "terrain",
+                    }
+                )
+            )
+
+            targets = [
+                {
+                    "layer_type": "raster",
+                    "layer_name": "terrain_raster",
+                    "local_path": tif_path,
+                    "local_download_url": "https://local.example/api/v1/download_local_layer/?path=a.tif&exp=0&sig=abc",
+                    "skip_thumbnail": True,
+                    "local_only": True,
+                },
+                {
+                    "layer_type": "vector",
+                    "layer_name": "terrain_vector",
+                    "local_path": gpkg_path,
+                    "local_download_url": "https://local.example/api/v1/download_local_layer/?path=a.gpkg&exp=0&sig=def",
+                    "skip_thumbnail": True,
+                    "local_only": True,
+                },
+            ]
+            res = gen.sync_tehsil_layers(
+                "Rajasthan", "Bhilwara", "Mandalgarh", targets, upload_to_s3=False
+            )
+            self.assertEqual(len(res["built"]), 2)
+            self.assertEqual(len(res["failed"]), 0)
+            gen.geoserver._get.assert_not_called()
+
+            # Verify items on disk have local URLs
+            block_dir = gen.catalog_mgr._block_dir("rajasthan", "bhilwara", "mandalgarh")
+            r_item_path = os.path.join(
+                block_dir,
+                "rajasthan_bhilwara_mandalgarh_terrain_raster",
+                "rajasthan_bhilwara_mandalgarh_terrain_raster.json",
+            )
+            with open(r_item_path) as fh:
+                r_item = json.load(fh)
+            self.assertEqual(r_item["properties"]["corestack:asset_source"], "local")
+            self.assertIn("/download_local_layer/", r_item["assets"]["data"]["href"])
+
+            # Swap to GeoServer on activation (still 0 GeoServer calls!)
+            swap = gen.swap_tehsil_urls_to_geoserver(
+                "Rajasthan", "Bhilwara", "Mandalgarh", upload_to_s3=False
+            )
+            self.assertEqual(len(swap["swapped"]), 2)
+            self.assertEqual(swap["already_geoserver"], 0)
+            gen.geoserver._get.assert_not_called()
+
+            with open(r_item_path) as fh:
+                r_item_after = json.load(fh)
+            self.assertEqual(
+                r_item_after["properties"]["corestack:asset_source"], "geoserver"
+            )
+            self.assertIn("/terrain/wcs?", r_item_after["assets"]["data"]["href"])
+            self.assertIn(
+                "/download_local_layer/",
+                r_item_after["assets"]["local_download"]["href"],
+            )
+
+            # Second swap is idempotent
+            swap2 = gen.swap_tehsil_urls_to_geoserver(
+                "Rajasthan", "Bhilwara", "Mandalgarh", upload_to_s3=False
+            )
+            self.assertEqual(len(swap2["swapped"]), 0)
+            self.assertEqual(swap2["already_geoserver"], 2)
+
+
+class LocalServingBaseLayerAndRotationTests(SimpleTestCase):
+    def test_extract_relative_path_allows_mws_and_admin_base_layers(self):
+        self.assertEqual(
+            extract_relative_layer_path(
+                "/storage/data/base_layers/tehsil_mws/bihar/banka/banka/filtered_mws_banka_banka_uid.geojson"
+            ),
+            "base_layers/tehsil_mws/bihar/banka/banka/filtered_mws_banka_banka_uid.geojson",
+        )
+        self.assertEqual(
+            extract_relative_layer_path(
+                "/storage/data/base_layers/admin-boundary/output/bihar/banka/banka/banka_banka.geojson"
+            ),
+            "base_layers/admin-boundary/output/bihar/banka/banka/banka_banka.geojson",
+        )
+        self.assertIsNone(
+            extract_relative_layer_path("/storage/data/base_layers/secret/file.tif")
+        )
+
+    @override_settings(
+        LOCAL_LAYER_DOWNLOAD_BASE_URL="https://local.example",
+        LOCAL_LAYER_SIGNING_SECRET="old-secret",
+        LOCAL_LAYER_URL_TTL_SECONDS=0,
+    )
+    def test_previous_signing_secret_validates_rotated_non_expiring_urls(self):
+        from urllib.parse import parse_qs, urlparse
+
+        layer = SimpleNamespace(
+            gee_asset_path="/data/layers/bihar/banka/banka/terrain/a.gpkg",
+            state=SimpleNamespace(state_name="Bihar"),
+            district=SimpleNamespace(district_name="Banka"),
+            block=SimpleNamespace(tehsil_name="Banka"),
+            dataset=SimpleNamespace(workspace="terrain", layer_type="vector"),
+        )
+        url = build_local_layer_download_url(layer)
+        self.assertIsNotNone(url)
+        qparams = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        self.assertEqual(qparams["exp"], "0")
+
+        with override_settings(
+            LOCAL_LAYER_SIGNING_SECRET="new-secret",
+            LOCAL_LAYER_SIGNING_SECRET_PREVIOUS="old-secret",
+        ):
+            ok, err = verify_local_layer_signature(qparams, "new-secret")
+            self.assertTrue(ok, err)
+
+
+class S3CatalogRepairTests(SimpleTestCase):
+    def test_parse_json_lenient_detects_trailing_garbage(self):
+        corrupt = '{"type": "Collection", "id": "patamda", "links": []}\n  ]\n}'
+        obj, was_corrupt = _parse_json_lenient(corrupt)
+        self.assertTrue(was_corrupt)
+        self.assertEqual(obj["id"], "patamda")
+
+    def test_reconcile_parent_adds_missing_and_prunes_inactive(self):
+        existing = {
+            "type": "Collection",
+            "id": "ranchi",
+            "links": [
+                {"rel": "child", "href": "./ormanjhi/collection.json", "title": "ormanjhi"},
+                {"rel": "child", "href": "./inactive_block/collection.json", "title": "inactive_block"},
+            ],
+        }
+        updated, added, pruned = _reconcile_parent_collection(
+            existing,
+            coll_id="ranchi",
+            title="ranchi",
+            description="desc",
+            parent_href="../collection.json",
+            parent_title="jharkhand",
+            root_href="../../../catalog.json",
+            child_entries=[
+                ("ormanjhi", "./ormanjhi/collection.json", [85.0, 23.0, 85.5, 23.5]),
+                ("kanke", "./kanke/collection.json", [85.1, 23.1, 85.6, 23.6]),
+            ],
+            keywords=["ranchi"],
+            prune_inactive=True,
+        )
+        self.assertEqual(added, 1)
+        self.assertEqual(pruned, 1)
+        child_hrefs = [l["href"] for l in updated["links"] if l["rel"] == "child"]
+        self.assertEqual(
+            child_hrefs, ["./kanke/collection.json", "./ormanjhi/collection.json"]
+        )
+
+    def test_rebuild_block_collection_merges_item_bboxes(self):
+        payload = rebuild_block_collection_payload(
+            "jharkhand",
+            "ranchi",
+            "ormanjhi",
+            [
+                ("./item_b/item_b.json", [85.2, 23.2, 85.4, 23.5]),
+                ("./item_a/item_a.json", [85.0, 23.1, 85.3, 23.4]),
+            ],
+        )
+        self.assertEqual(payload["extent"]["spatial"]["bbox"], [[85.0, 23.1, 85.4, 23.5]])
+        item_hrefs = [l["href"] for l in payload["links"] if l["rel"] == "item"]
+        self.assertEqual(item_hrefs, ["./item_a/item_a.json", "./item_b/item_b.json"])
