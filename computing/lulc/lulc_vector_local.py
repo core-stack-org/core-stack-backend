@@ -29,14 +29,13 @@ LULC_VECTOR_CLASS_DEFINITIONS = (
     {"value": 3, "label": "kr_water_area_"},
     {"value": 4, "label": "krz_water_area_"},
     {"value": 5, "label": "cropland_area_"},
-    {"value": 6, "label": "tree_forest_area_"},
+    {"value": [6, 13], "label": "tree_forest_area_"},
     {"value": 7, "label": "barrenlands_area_"},
     {"value": 8, "label": "single_kharif_cropped_area_"},
     {"value": 9, "label": "single_non_kharif_cropped_area_"},
     {"value": 10, "label": "doubly_cropped_area_"},
     {"value": 11, "label": "triply_cropped_area_"},
     {"value": 12, "label": "shrub_scrub_area_"},
-    {"value": 13, "label": "plantation_area_"},
 )
 
 

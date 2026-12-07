@@ -425,3 +425,30 @@ PAN_INDIA_FOREST_FIRE = _base_layer_path(
     allowed_suffixes=(".geojson", ".gpkg", ".shp"),
 )
 LOCAL_FOREST_FIRE_OUTPUT = _derived_output_dir("forest fire")
+
+# Hazard resistance / resilience: input folders hold the AEZ GeoTIFFs exported
+# from GEE; outputs are per-tehsil GPKGs of yearly class areas per MWS
+# (computing/hazards/hazard_rt_re_vector_local.py).
+FIRE_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "forest fire resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/fire_rt_re/",
+)
+LOCAL_FIRE_RT_RE_OUTPUT = _derived_output_dir("forest fire resistance resilience")
+
+DROUGHT_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "drought resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/drought_rt_re/",
+)
+LOCAL_DROUGHT_RT_RE_OUTPUT = _derived_output_dir("drought resistance resilience")
+
+RAINFALL_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "rainfall resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/rainfall_rt_re/",
+)
+LOCAL_RAINFALL_RT_RE_OUTPUT = _derived_output_dir("rainfall resistance resilience")
+
+HIGH_WIND_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "high wind resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/high_wind_rt_re/",
+)
+LOCAL_HIGH_WIND_RT_RE_OUTPUT = _derived_output_dir("high wind resistance resilience")
