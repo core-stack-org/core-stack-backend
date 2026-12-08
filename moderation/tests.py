@@ -18,7 +18,13 @@ class SyncFormTypeTest(TestCase):
         mock_client.get_edited_updated_submissions.return_value = []
         mock_client_cls.return_value = mock_client
 
-        with patch("moderation.utils.update_csdb.resync_settlement") as mock_resync:
+        # sync_form_type reads the resync function from _FORM_SYNC_CONFIG, which
+        # is built at import, so patch the entry rather than the module name.
+        mock_resync = MagicMock()
+        with patch.dict(
+            "moderation.utils.update_csdb._FORM_SYNC_CONFIG",
+            {"settlement": ("Settlement Form", mock_resync)},
+        ):
             result = sync_form_type("settlement")
 
         self.assertTrue(result)

@@ -155,7 +155,7 @@ class EnvelopeAndTransformerTests(SimpleTestCase):
                 "features": [
                     {
                         "type": "Feature",
-                        "properties": {"area": 10.555},
+                        "properties": {"area": 10.556},
                         "geometry": {
                             "type": "Polygon",
                             "coordinates": SAMPLE_MWS_POLYGON,
