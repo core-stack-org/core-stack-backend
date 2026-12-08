@@ -192,7 +192,7 @@ class HazardClassAreaTests(unittest.TestCase):
         self.assertEqual(len(expected_cols), 27)
         for column in expected_cols:
             self.assertIn(column, result.columns)
-        self.assertFalse(any(c.startswith("resilience_c0") for c in result.columns))
+        self.assertFalse(any(c.startswith("re_c0") for c in result.columns))
         # One row per MWS, input index / columns / CRS kept, no NaNs.
         self.assertEqual(list(result.index), list(self.gdf.index))
         self.assertEqual(list(result["uid"]), list(self.gdf["uid"]))
@@ -208,7 +208,7 @@ class HazardClassAreaTests(unittest.TestCase):
     def test_unnamed_bands_use_fallback_start_year(self):
         named = self._run(self.named_path)
         unnamed = self._run(self.unnamed_path, fallback_start_year=YEARS[0])
-        cols = [c for c in named.columns if c.startswith(("resistance_c", "resilience_c"))]
+        cols = [c for c in named.columns if c.startswith(("rt_c", "re_c"))]
         np.testing.assert_array_equal(named[cols].to_numpy(), unnamed[cols].to_numpy())
 
     def test_unnamed_bands_without_fallback_raise(self):
@@ -217,7 +217,7 @@ class HazardClassAreaTests(unittest.TestCase):
 
     def test_outside_and_missing_geometries_are_zero(self):
         result = self._run(self.named_path)
-        cols = [c for c in result.columns if c.startswith(("resistance_c", "resilience_c"))]
+        cols = [c for c in result.columns if c.startswith(("rt_c", "re_c"))]
         self.assertEqual(result.loc[14, cols].sum(), 0.0)  # fully outside
         self.assertEqual(result.loc[15, cols].sum(), 0.0)  # no geometry
         self.assertGreater(result.loc[13, cols].sum(), 0.0)  # partly outside
@@ -230,7 +230,7 @@ class HazardClassAreaTests(unittest.TestCase):
         # Per-MWS window reads.
         with patch.object(hca, "_use_shared_tehsil_window", return_value=False):
             per_mws = self._run(self.named_path)
-        cols = [c for c in default.columns if c.startswith(("resistance_c", "resilience_c"))]
+        cols = [c for c in default.columns if c.startswith(("rt_c", "re_c"))]
         np.testing.assert_array_equal(default[cols].to_numpy(), chunked[cols].to_numpy())
         np.testing.assert_array_equal(default[cols].to_numpy(), per_mws[cols].to_numpy())
 
@@ -243,7 +243,7 @@ class HazardClassAreaTests(unittest.TestCase):
 
     def test_year_filter(self):
         result = self._run(self.named_path, start_year=2011, end_year=2011)
-        metric_cols = [c for c in result.columns if c.startswith(("resistance_c", "resilience_c"))]
+        metric_cols = [c for c in result.columns if c.startswith(("rt_c", "re_c"))]
         self.assertEqual(len(metric_cols), 9)
         self.assertTrue(all(c.endswith("_2011") for c in metric_cols))
         expected_2011 = [_reference(g, self.data) for g in self.gdf.geometry]
@@ -261,14 +261,29 @@ class HazardClassAreaTests(unittest.TestCase):
 
     def test_existing_metric_columns_are_replaced(self):
         stale = self.gdf.copy()
-        stale["resistance_c1_2010"] = 12345.0
+        stale["rt_c1_2010"] = 12345.0
         result = self._run(self.named_path, gdf=stale)
-        self.assertEqual(list(result.columns).count("resistance_c1_2010"), 1)
+        self.assertEqual(list(result.columns).count("rt_c1_2010"), 1)
         self.assertAlmostEqual(
-            result.loc[10, "resistance_c1_2010"],
-            self.expected[0]["resistance_c1_2010"],
+            result.loc[10, "rt_c1_2010"],
+            self.expected[0]["rt_c1_2010"],
             places=4,
         )
+
+    def test_excluded_mws_metadata_columns_are_dropped(self):
+        # Precomputed tehsil MWS vectors include bacode, sbcode, wsconc, stroke;
+        # output layers must omit them while keeping uid and area_in_ha.
+        with_meta = self.gdf.copy()
+        with_meta["area_in_ha"] = 123.45
+        with_meta["bacode"] = "12"
+        with_meta["sbcode"] = "12A"
+        with_meta["wsconc"] = "12A01"
+        with_meta["stroke"] = "#555555"
+        result = self._run(self.named_path, gdf=with_meta)
+        for dropped in ("bacode", "sbcode", "wsconc", "stroke"):
+            self.assertNotIn(dropped, result.columns)
+        self.assertIn("uid", result.columns)
+        self.assertIn("area_in_ha", result.columns)
 
     def test_tiling_mws_sum_to_whole_raster(self):
         # 4 x 3 tiles with edges on pixel boundaries partition every pixel once.
@@ -297,9 +312,9 @@ class HazardClassAreaTests(unittest.TestCase):
         path = _write_raster(Path(self.tmp.name) / "consistent.tif", data)
         result = self._run(path)
         for year in YEARS:
-            resilience = sum(result[f"resilience_c{v}_{year}"] for v in range(1, 6))
+            resilience = sum(result[f"re_c{v}_{year}"] for v in range(1, 6))
             np.testing.assert_allclose(
-                resilience, result[f"resistance_c1_{year}"], atol=1e-3
+                resilience, result[f"rt_c1_{year}"], atol=1e-3
             )
 
     def test_interleaved_band_names(self):

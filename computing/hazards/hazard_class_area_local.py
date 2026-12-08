@@ -46,14 +46,35 @@ MAX_SHARED_WINDOW_PIXELS = 36_000_000
 #   1: still < 0.95 and not recovering   2: still < 0.95 but recovering
 #   3: 0.95-1   4: 1-1.05   5: >= 1.05
 # Resilience class 0 means "not computed" (no deep drop), so it is not reported.
+# Redundant basin / sub-basin / watershed hierarchy IDs and styling fields
+# carried by precomputed MWS vectors (bacode, sbcode, wsconc, stroke, plus
+# common spelled-out aliases) that are omitted from hazard output layers.
+EXCLUDED_MWS_COLUMNS = frozenset(
+    {
+        "bacode",
+        "sbcode",
+        "wsconc",
+        "stroke",
+        "basin_id",
+        "basin_code",
+        "subbasin_id",
+        "sub_basin_id",
+        "subbasin_code",
+        "sub_basin_code",
+        "watershed_id",
+        "watershed_code",
+    }
+)
+
+# Output columns use short prefixes ("rt_c<class>_<year>" and "re_c<class>_<year>").
 RESISTANCE_RESILIENCE_METRICS = (
-    ("resistance_class", "resistance_c", (1, 2, 3, 4)),
-    ("resilience_class", "resilience_c", (1, 2, 3, 4, 5)),
+    ("resistance_class", "rt_c", (1, 2, 3, 4)),
+    ("resilience_class", "re_c", (1, 2, 3, 4, 5)),
 )
 
 
 def class_area_column(column_prefix, class_value, year):
-    # e.g. ("resistance_c", 2, 2010) -> "resistance_c2_2010"
+    # e.g. ("rt_c", 2, 2010) -> "rt_c2_2010"
     return f"{column_prefix}{class_value}_{year}"
 
 
@@ -413,11 +434,15 @@ def compute_yearly_class_areas_for_micro_watersheds(
             )
 
     # Attach all columns to the original micro-watersheds in one join (original
-    # CRS kept); adding ~200 columns one by one fragments the frame.
+    # CRS kept) while dropping pre-existing metric columns and redundant
+    # basin / sub-basin / watershed / stroke metadata fields.
     values = pd.DataFrame(
         np.round(totals, 4), columns=columns, index=micro_watersheds_gdf.index
     )
-    result = micro_watersheds_gdf.drop(
-        columns=[c for c in columns if c in micro_watersheds_gdf.columns]
-    ).join(values)
+    drop_columns = [
+        c
+        for c in micro_watersheds_gdf.columns
+        if c in column_index or str(c).lower() in EXCLUDED_MWS_COLUMNS
+    ]
+    result = micro_watersheds_gdf.drop(columns=drop_columns).join(values)
     return result
