@@ -307,6 +307,8 @@ from .farm_boundaries.farm_boundary import (
     update_existing_parquet,
 )
 from .forest_fire.forest_fire_local_compute import generate_forest_fire_local
+from .fortnightly_water.water import LAYERS as FORTNIGHTLY_WATER_LAYERS
+from .fortnightly_water.water import generate_fortnightly_water
 
 
 @api_security_check(allowed_methods="POST")
@@ -3982,6 +3984,87 @@ def generate_forest_fringe(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_forest_fringe api")
+        return Response(
+            {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def fortnightly_water(request):
+    logger.info("Inside fortnightly_water API.")
+    try:
+        location = {
+            field: request.data.get(field) for field in ("state", "district", "block")
+        }
+        missing_fields = [field for field, value in location.items() if not value]
+        if missing_fields:
+            return Response(
+                {"Exception": f"Missing required fields: {', '.join(missing_fields)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        compute = _normalize_layer_order_compute(request.data.get("compute") or "gee")
+        if compute != "gee":
+            return Response(
+                {
+                    "Exception": "Fortnightly Water only supports compute=gee"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        start_year = request.data.get("start_year")
+        end_year = request.data.get("end_year")
+        start_date = request.data.get("start_date") or request.data.get("start")
+        end_date = request.data.get("end_date") or request.data.get("end")
+        if not ((start_date and end_date) or start_year is not None):
+            return Response(
+                {
+                    "Exception": (
+                        "Provide start_date and end_date (YYYY-MM-DD), "
+                        "or start_year (and optional end_year)."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        layer = (request.data.get("layer") or "none").strip().lower()
+        if layer not in FORTNIGHTLY_WATER_LAYERS:
+            return Response(
+                {
+                    "Exception": (
+                        f"Invalid layer {layer!r}; choose from {FORTNIGHTLY_WATER_LAYERS}."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        generate_fortnightly_water.apply_async(
+            kwargs={
+                "state": location["state"].strip().lower(),
+                "district": location["district"].strip().lower(),
+                "block": location["block"].strip().lower(),
+                "start_year": start_year,
+                "end_year": end_year,
+                "start_date": start_date,
+                "end_date": end_date,
+                "layer": layer,
+                "weeks_only": parse_bool(request.data.get("weeks_only", False)),
+                "built_up_rule": parse_bool(request.data.get("built_up_rule", False)),
+                "overwrite": parse_bool(request.data.get("overwrite", False)),
+                "gee_account_id": request.data.get("gee_account_id"),
+            },
+            queue="nrm",
+        )
+        return Response(
+            {"Success": "Fortnightly Water gee task initiated"},
+            status=status.HTTP_200_OK,
+        )
+    except ValueError as e:
+        return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        logger.exception("Exception in fortnightly_water api")
         return Response(
             {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )

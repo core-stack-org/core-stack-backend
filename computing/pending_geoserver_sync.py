@@ -70,6 +70,7 @@ RASTER_DEFAULT_STYLES = {
     "natural_depression": "natural_depression",
     "slope_percentage": "slope_percentage",
     "dem": "dem_style",
+    "fortnightly_water": "fortnightly_water_style",
 }
 # Change detection layers share one Dataset row ("Change Detection Raster") and
 # derive their GeoServer style from the layer name suffix (param_name.lower()).

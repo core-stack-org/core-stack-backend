@@ -151,6 +151,7 @@ from computing.forest_fringe.forest_fringe_local_compute import (
 from computing.tree_in_grassland.tree_in_grassland_local_compute import (
     generate_tree_in_grassland_local,
 )
+from computing.fortnightly_water.water import generate_fortnightly_water
 from stats_generator.utils import generate_stats_excel_file
 from utilities.gee_utils import valid_gee_text
 import os
@@ -260,6 +261,8 @@ GEE_TASK_REGISTRY = {
     "generate_zoi_data": generate_zoi,
     "generate_mws_centroid_data": generate_mws_centroid_data,
     "generate_mws_centroid": generate_mws_centroid_data,
+    "generate_fortnightly_water": generate_fortnightly_water,
+    "fortnightly_water": generate_fortnightly_water,
 }
 
 
@@ -390,6 +393,8 @@ LOCAL_TASK_REGISTRY = {
     "generate_ndvi_timeseries": ndvi_timeseries,
     "generate_clart_layer": generate_clart_layer,
     "generate_clart": generate_clart_layer,
+    "generate_fortnightly_water": generate_fortnightly_water,
+    "fortnightly_water": generate_fortnightly_water,
 }
 
 TASK_REGISTRIES = {

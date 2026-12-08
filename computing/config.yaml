@@ -460,6 +460,13 @@ base_layers:
               local_path: "{DATA_DIR}/base_layers/on_demand/aerosol_density/"
               source: ""
               type: file
+
+            - name: generate_fortnightly_water
+              aliases:
+                  - fortnightly water
+              local_path: "{DATA_DIR}/base_layers/on_demand/fortnightly_water/"
+              source: ""
+              type: file
 # Per-tehsil outputs written by local compute.
 #
 # local_path: where the layer is written. Vector layers live under
@@ -927,3 +934,5 @@ derived_layers:
       geoserver_workspace: high_wind_rt_re
       geoserver_layer: "{district}_{block}_high_wind_rt_re"
       layer_type: vector
+
+    - name: generate_fortnightly_water

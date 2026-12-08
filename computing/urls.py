@@ -393,4 +393,9 @@ urlpatterns = [
         api.generate_forest_fringe,
         name="generate_forest_fringe",
     ),
+    path(
+        "generate_fortnightly_water/",
+        api.fortnightly_water,
+        name="generate_fortnightly_water",
+    ),
 ]
