@@ -850,11 +850,7 @@ derived_layers:
 
     - name: clip_drought_spei
 
-    - name: forest resistance and resilience to drought
-
     - name: extreme rainfall
-
-    - name: forest resistance and resilience to extreme rainfall
 
     - name: drought sensitivity
 

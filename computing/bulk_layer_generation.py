@@ -199,6 +199,19 @@ LOCAL_TASK_DATASETS = {
         "Tree in Grassland",
     ),
     "computing.drought.drought_causality_local.drought_causality_local": ("Drought Causality",),
+    # Local per-MWS yearly hazard resistance / resilience class-area pipelines.
+    "computing.hazards.drought_sensitivity.drought_rt_re_vector_local.drought_rt_re_vector_local": (
+        "Drought Resistance Resilience",
+    ),
+    "computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local.forest_fire_rt_re_vector_local": (
+        "Forest Fire Resistance Resilience",
+    ),
+    "computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local.rainfall_rt_re_vector_local": (
+        "Rainfall Resistance Resilience",
+    ),
+    "computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local.high_wind_rt_re_vector_local": (
+        "High Wind Resistance Resilience",
+    ),
 }
 
 

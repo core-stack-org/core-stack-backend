@@ -14,6 +14,19 @@ from computing.lulc.v4.temporal_correction.tasks import (  # noqa: F401  (regist
     lulc_temporal_correction_incremental,
     lulc_temporal_correction_six_year,
 )
+# Register local per-MWS hazard resistance/resilience time-series tasks on worker startup.
+from computing.hazards.drought_sensitivity.drought_rt_re_vector_local import (  # noqa: F401
+    drought_rt_re_vector_local,
+)
+from computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local import (  # noqa: F401
+    forest_fire_rt_re_vector_local,
+)
+from computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (  # noqa: F401
+    rainfall_rt_re_vector_local,
+)
+from computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (  # noqa: F401
+    high_wind_rt_re_vector_local,
+)
 from computing.zoi_layers.zoi_local import sync_zoi_ndvi_gee
 
 

@@ -2,9 +2,9 @@
 Celery task: per-MWS yearly area (ha) of drought resistance / resilience
 classes.
 
-Input: pan-India GeoTIFF of the drought class bands (from the GEE assets
-``Drought_Metrics_AEZ_<aez>``), path DROUGHT_RT_RE_RASTER_DIR. The work is
-done by the shared hazard runner.
+Input: pan-India GeoTIFF of the drought class bands (exported from GEE asset
+``projects/corestack-trees/assets/hazards/drought_Rt_Re/Drought_Metrics_merged``),
+path DROUGHT_RT_RE_RASTER_DIR. The work is done by the shared hazard runner.
 """
 
 from computing.hazards.hazard_rt_re_vector_local import run_hazard_rt_re_vector_local
@@ -23,7 +23,7 @@ def drought_rt_re_vector_local(
     roi=None,
     gee_account_id=None,
     push_to_geoserver=True,
-    sync_layer_metadata=False,
+    sync_layer_metadata=True,
 ):
     # gee_account_id is accepted only to match the GEE task signature.
     _ = self, gee_account_id
