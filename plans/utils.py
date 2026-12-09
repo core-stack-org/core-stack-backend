@@ -1,5 +1,6 @@
 import csv
 import logging
+import os
 import re
 from datetime import datetime, timezone
 
@@ -52,6 +53,9 @@ _RESOURCE_TYPES_UNION_HEADER = frozenset({
 
 
 def _write_csv(resource_type, modified_response_list, all_keys, csv_path):
+    # TMP_LOCATION may not exist yet (e.g. a checkout set up without install.sh).
+    if folder := os.path.dirname(csv_path):
+        os.makedirs(folder, exist_ok=True)
     if resource_type in _RESOURCE_TYPES_FLAT_HEADER:
         header_keys = modified_response_list[0].keys()
         with open(csv_path, "w", encoding="utf-8") as output_file:
