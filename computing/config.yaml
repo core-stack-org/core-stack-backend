@@ -418,27 +418,27 @@ base_layers:
               source: ""
               type: file
 
-            # AEZ GeoTIFFs exported from the GEE hazard Rt/Re assets (bands
-            # resistance_class_<year>, resilience_class_<year>). Used by
-            # computing/hazards/hazard_rt_re_vector_local.py. Files keep the GEE
-            # asset name, e.g. fire_metrics_harmonized_kNDVI_AEZ_<aez>.tif.
-            - name: forest fire resistance resilience rasters
-              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/fire_rt_re/"
+            # Pan-India GeoTIFFs of the hazard Rt/Re yearly class bands
+            # (resistance_class / resilience_class per year from 2004; band
+            # names may be missing). Used by
+            # computing/hazards/hazard_rt_re_vector_local.py.
+            - name: forest fire resistance resilience raster
+              local_path: "{DATA_DIR}/base_layers/Hazard/forest_fire_cog.tif"
               source: ""
               type: file
 
-            - name: drought resistance resilience rasters
-              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/drought_rt_re/"
+            - name: drought resistance resilience raster
+              local_path: "{DATA_DIR}/base_layers/Hazard/drought_cog.tif"
               source: ""
               type: file
 
-            - name: rainfall resistance resilience rasters
-              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/rainfall_rt_re/"
+            - name: rainfall resistance resilience raster
+              local_path: "{DATA_DIR}/base_layers/Hazard/rainfall_cog.tif"
               source: ""
               type: file
 
-            - name: high wind resistance resilience rasters
-              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/high_wind_rt_re/"
+            - name: high wind resistance resilience raster
+              local_path: "{DATA_DIR}/base_layers/Hazard/highwind_cog.tif"
               source: ""
               type: file
 
@@ -856,11 +856,7 @@ derived_layers:
 
     - name: clip_drought_spei
 
-    - name: forest resistance and resilience to drought
-
     - name: extreme rainfall
-
-    - name: forest resistance and resilience to extreme rainfall
 
     - name: drought sensitivity
 

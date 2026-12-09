@@ -307,6 +307,18 @@ from .farm_boundaries.farm_boundary import (
     update_existing_parquet,
 )
 from .forest_fire.forest_fire_local_compute import generate_forest_fire_local
+from .hazards.drought_sensitivity.drought_rt_re_vector_local import (
+    drought_rt_re_vector_local,
+)
+from .hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local import (
+    forest_fire_rt_re_vector_local,
+)
+from .hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (
+    rainfall_rt_re_vector_local,
+)
+from .hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (
+    high_wind_rt_re_vector_local,
+)
 
 
 @api_security_check(allowed_methods="POST")
@@ -3997,3 +4009,90 @@ def generate_forest_fringe(request):
         return Response(
             {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
+
+
+def _enqueue_hazard_rt_re_task(request, task, api_name):
+    """
+    Validate tehsil arguments and enqueue a local hazard Rt/Re class-area task.
+    Accepts optional ``start_year`` and ``end_year`` overrides in request body.
+    """
+    logger.info("Inside %s API.", api_name)
+    try:
+        location = {
+            field: request.data.get(field) for field in ("state", "district", "block")
+        }
+        missing_fields = [field for field, value in location.items() if not value]
+        if missing_fields:
+            return Response(
+                {"Exception": f"Missing required fields: {', '.join(missing_fields)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        kwargs = {
+            field: str(value).strip().lower() for field, value in location.items()
+        }
+        for year_field in ("start_year", "end_year"):
+            if request.data.get(year_field) is not None:
+                # Reject non-integer years with a 400 instead of a 500.
+                try:
+                    kwargs[year_field] = int(request.data.get(year_field))
+                except (TypeError, ValueError):
+                    return Response(
+                        {"Exception": f"{year_field} must be an integer year"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+        task.apply_async(kwargs=kwargs, queue="nrm")
+        return Response(
+            {"Success": f"Successfully initiated {api_name} task"},
+            status=status.HTTP_200_OK,
+        )
+    except Exception as e:
+        logger.exception("Exception in %s api", api_name)
+        return Response(
+            {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_drought_rt_re(request):
+    """Trigger local per-MWS drought resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, drought_rt_re_vector_local, "generate_drought_rt_re"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_forest_fire_rt_re(request):
+    """Trigger local per-MWS forest fire resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, forest_fire_rt_re_vector_local, "generate_forest_fire_rt_re"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_rainfall_rt_re(request):
+    """Trigger local per-MWS extreme rainfall resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, rainfall_rt_re_vector_local, "generate_rainfall_rt_re"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_high_wind_rt_re(request):
+    """Trigger local per-MWS high wind resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, high_wind_rt_re_vector_local, "generate_high_wind_rt_re"
+    )
