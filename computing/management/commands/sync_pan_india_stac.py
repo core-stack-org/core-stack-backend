@@ -68,6 +68,14 @@ class Command(BaseCommand):
             ),
         )
         parser.add_argument(
+            "--output-dir",
+            default=None,
+            help=(
+                "Local root directory for generated STAC catalogs & thumbnails "
+                "(default: <DATA_DIR>/STAC_specs/pan_india, writing to catalog/ and thumbnails/)."
+            ),
+        )
+        parser.add_argument(
             "--local-db",
             action="store_true",
             help="Read active locations from local DB instead of PROD_BACKEND_URL.",
@@ -97,6 +105,7 @@ class Command(BaseCommand):
                 skip_thumbnails=not options["with_thumbnails"],
                 local_thumbnails=options["local_thumbnails"],
                 workers=options["workers"],
+                output_dir=options["output_dir"],
             )
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
@@ -104,6 +113,7 @@ class Command(BaseCommand):
         tag = "DRY-RUN" if options["dry_run"] else "RUN"
         self.stdout.write(
             f"[sync_pan_india_stac:{tag}] mode={summary['mode']} "
+            f"catalog_dir={summary['catalog_dir']} "
             f"layers={summary['layers_found']} tehsils_found={summary['tehsils_found']} "
             f"selected={summary['tehsils_selected']} skipped={len(summary['skipped'])}"
         )
@@ -140,6 +150,7 @@ class Command(BaseCommand):
             upload_to_s3=options["upload_to_s3"],
             keep_local_alternate=not options["no_local_alternate"],
             dry_run=options["dry_run"],
+            output_dir=options["output_dir"],
         )
         tag = "DRY-RUN" if options["dry_run"] else "RUN"
         self.stdout.write(

@@ -529,4 +529,42 @@ class LocalThumbnailAndBatchWriterTests(SimpleTestCase):
                 item_dict = json.load(fh)
             self.assertIn("thumbnail", item_dict["assets"])
 
+    def test_for_local_pan_india_uses_clean_data_dir_paths_and_maps_s3_prefixes(self):
+        from computing import config_loader
+        from computing.STAC_specs.stac_collection import S3Syncer
+
+        cfg = STACConfig.for_local_pan_india()
+        expected_base = os.path.join(str(config_loader.DATA_DIR), "STAC_specs", "pan_india")
+        self.assertEqual(cfg.local_data_dir, expected_base)
+        self.assertEqual(cfg.stac_files_dir, os.path.join(expected_base, "catalog"))
+        self.assertEqual(cfg.thumbnail_dir, os.path.join(expected_base, "thumbnails"))
+        self.assertNotIn("merged_collection", cfg.stac_files_dir)
+        self.assertNotIn("merged_collection", cfg.thumbnail_dir)
+
+        # S3Syncer maps clean local dirs back to prod S3 prefixes
+        syncer = S3Syncer(
+            "k",
+            "s",
+            cfg.local_data_dir,
+            path_prefix_map=[
+                (cfg.stac_files_dir, cfg.s3_catalog_prefix),
+                (cfg.thumbnail_dir, cfg.s3_thumbnail_prefix),
+            ],
+        )
+        self.assertEqual(
+            syncer._s3_relpath(os.path.join(cfg.stac_files_dir, "tehsil_wise", "catalog.json")),
+            "CorestackCatalogs_merged_collection/tehsil_wise/catalog.json",
+        )
+        self.assertEqual(
+            syncer._s3_relpath(os.path.join(cfg.thumbnail_dir, "bihar_banka_banka_terrain.png")),
+            "STAC_output_merged_collection/bihar_banka_banka_terrain.png",
+        )
+
+        # Custom output_dir override also works
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_cfg = STACConfig.for_local_pan_india(output_dir=os.path.join(tmp, "custom_stac"))
+            self.assertEqual(custom_cfg.stac_files_dir, os.path.join(tmp, "custom_stac", "catalog"))
+            self.assertEqual(custom_cfg.thumbnail_dir, os.path.join(tmp, "custom_stac", "thumbnails"))
+
+
 
