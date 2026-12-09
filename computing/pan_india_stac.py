@@ -28,7 +28,11 @@ from django.db import connections
 
 from computing.models import Layer
 from computing.pending_geoserver_sync import _resolve_local_path
-from computing.STAC_specs.stac_collection import STACCollectionGenerator, sanitize_text
+from computing.STAC_specs.stac_collection import (
+    STACCollectionGenerator,
+    STACConfig,
+    sanitize_text,
+)
 from computing.stac_layer_resolution import stac_task_kwargs_for_layer
 from public_api.local_layer_serving import build_local_layer_download_url
 from utilities.geoserver_sync_gate import fetch_active_tehsil_keys, _key as _tehsil_key
@@ -196,7 +200,7 @@ def plan_pan_india_stac(
                 "layer_ids": [layer.id],
                 "local_path": local_path,
                 "local_download_url": local_url,
-                "skip_thumbnail": bool(skip_thumbnails or use_local_url) and not local_thumbnails,
+                "skip_thumbnail": bool(skip_thumbnails or use_local_url or local_thumbnails),
                 "local_thumbnail": bool(local_thumbnails and local_path),
                 "preserve_existing_thumbnail": True,
                 "local_only": bool(use_local_url),
@@ -262,6 +266,7 @@ def sync_pan_india_stac(
     skip_thumbnails: bool = True,
     local_thumbnails: bool = False,
     workers: int = 1,
+    output_dir: str | None = None,
     active_keys: frozenset | None = None,
     generator: STACCollectionGenerator | None = None,
 ):
@@ -282,8 +287,12 @@ def sync_pan_india_stac(
         local_thumbnails=local_thumbnails,
     )
     tehsil_plans = plan["tehsil_plans"]
+    config = generator.config if generator is not None else STACConfig.for_local_pan_india(output_dir=output_dir)
     summary = {
         **plan,
+        "output_dir": config.local_data_dir,
+        "catalog_dir": config.stac_files_dir,
+        "thumbnail_dir": config.thumbnail_dir,
         "upload_to_s3": bool(upload_to_s3),
         "workers": int(workers),
         "local_thumbnails": bool(local_thumbnails),
@@ -297,7 +306,7 @@ def sync_pan_india_stac(
     if dry_run or not tehsil_plans:
         return summary
 
-    generator = generator or STACCollectionGenerator()
+    generator = generator or STACCollectionGenerator(config=config)
     if overwrite_metadata:
         generator.metadata.refresh_metadata()
 
@@ -396,10 +405,13 @@ def swap_activated_tehsils_stac(
     upload_to_s3: bool = False,
     keep_local_alternate: bool = True,
     dry_run: bool = True,
+    output_dir: str | None = None,
     generator: STACCollectionGenerator | None = None,
 ):
     """Swap local-serving STAC URLs to GeoServer URLs for newly activated tehsils."""
-    generator = generator or STACCollectionGenerator()
+    generator = generator or STACCollectionGenerator(
+        config=STACConfig.for_local_pan_india(output_dir=output_dir)
+    )
     results = []
     total_swapped = 0
     total_already = 0
