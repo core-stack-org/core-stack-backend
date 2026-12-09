@@ -28,8 +28,11 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        # Same image as docker-compose.yml, pinned to its digest.
-        image: postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+        # Same tag as docker-compose.yml, and deliberately not pinned to a
+        # digest: docker-compose.yml isn't either, so CI pulls the same
+        # Postgres release a fresh deployment gets. The first step checks the
+        # tags match.
+        image: postgres:16-bookworm # zizmor: ignore[unpinned-images]
         env:
           POSTGRES_USER: corestack
           POSTGRES_PASSWORD: corestack
@@ -103,19 +106,35 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
+      - name: Check the Postgres image matches docker-compose.yml
+        run: bash head/.github/scripts/check_ci_versions.sh head
+      # environment.yml leaves many packages unpinned, and a fresh install
+      # gets their latest versions. Putting the date in the cache key rebuilds
+      # the environment at least once a day, so CI doesn't keep testing with
+      # older cached versions. The action also adds a hash of environment.yml
+      # to the key, so any change to that file rebuilds it immediately.
+      - name: Get the date for the environment cache key
+        id: date
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       # Built from the pull request's own environment.yml, so a dependency
-      # missing from it shows up here. Cached by the file's contents.
+      # missing from it shows up here.
       - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
         with:
           environment-file: head/installation/environment.yml
           environment-name: corestackenv
-          cache-environment: true
-      # The same geetools fix the Dockerfile applies.
+          cache-environment-key: environment-${{ steps.date.outputs.date }}-
+      # The same geetools fix the Dockerfile applies, at the version
+      # environment.yml pins (read from the file so the two can't drift).
       - name: Install geetools as the Dockerfile does
         shell: bash -el {0}
         run: |
+          version=$(sed -nE 's/^[[:space:]]*-[[:space:]]*geetools=([0-9][0-9.]*)[[:space:]]*$/\1/p' head/installation/environment.yml)
+          if [[ -z $version || $version == *$'\n'* ]]; then
+            echo "::error::Expected one 'geetools=<version>' conda pin in installation/environment.yml, found: ${version:-none}"
+            exit 1
+          fi
           python -m pip uninstall -y geetools || true
-          micromamba install -y -n corestackenv -c conda-forge --force-reinstall geetools=1.15.0
+          micromamba install -y -n corestackenv -c conda-forge --force-reinstall "geetools=$version"
       - name: Generate a throwaway Fernet key
         shell: bash -el {0}
         run: |
