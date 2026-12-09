@@ -127,14 +127,23 @@ jobs:
       # environment.yml pins (read from the file so the two can't drift).
       - name: Install geetools as the Dockerfile does
         shell: bash -el {0}
+        run: bash head/.github/scripts/fix_geetools.sh corestackenv head/installation/environment.yml
+      # If the pull request changes environment.yml, the target branch is
+      # tested in an environment built from its own environment.yml, so a
+      # dependency change that breaks tests is blamed on the pull request.
+      # Not cached: only those pull requests pay the extra build.
+      - name: Build the target branch's environment if environment.yml changed
+        id: base-env
+        shell: bash -el {0}
         run: |
-          version=$(sed -nE 's/^[[:space:]]*-[[:space:]]*geetools=([0-9][0-9.]*)[[:space:]]*$/\1/p' head/installation/environment.yml)
-          if [[ -z $version || $version == *$'\n'* ]]; then
-            echo "::error::Expected one 'geetools=<version>' conda pin in installation/environment.yml, found: ${version:-none}"
-            exit 1
+          if cmp -s base/installation/environment.yml head/installation/environment.yml; then
+            echo "environment.yml is unchanged; both branches use the same environment."
+            echo "name=corestackenv" >> "$GITHUB_OUTPUT"
+          else
+            micromamba create -y -n corestackenv-base -f base/installation/environment.yml
+            bash head/.github/scripts/fix_geetools.sh corestackenv-base base/installation/environment.yml
+            echo "name=corestackenv-base" >> "$GITHUB_OUTPUT"
           fi
-          python -m pip uninstall -y geetools || true
-          micromamba install -y -n corestackenv -c conda-forge --force-reinstall "geetools=$version"
       - name: Generate a throwaway Fernet key
         shell: bash -el {0}
         run: |
@@ -143,4 +152,6 @@ jobs:
           echo "FERNET_KEY=$key" >> "$GITHUB_ENV"
       - name: Run the suite on both branches and compare
         shell: bash -el {0}
-        run: bash head/.github/scripts/no_new_test_failures.sh base head
+        env:
+          BASE_ENV: ${{ steps.base-env.outputs.name }}
+        run: bash head/.github/scripts/no_new_test_failures.sh base "$BASE_ENV" head corestackenv
