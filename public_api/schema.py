@@ -36,8 +36,8 @@ PUBLIC_API_TAGS = [
     {
         "name": "Waterbody APIs v1",
         "description": (
-            "Remotely sensed surface waterbodies for a tehsil, or one record "
-            "by UID. Raw JSON."
+            "Remotely sensed surface waterbodies for a tehsil (optionally "
+            "filtered by waterbody UID(s))."
         ),
     },
     {

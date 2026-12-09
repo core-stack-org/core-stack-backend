@@ -11,7 +11,6 @@ from projects.urls import router as projects_router
 from .api import (
     get_merged_waterbodies_with_zoi,
     get_waterbodies_by_admin_and_uid,
-    get_waterbodies_by_uid,
     get_waterbody_geometries,
     generate_result_excel,
 )
@@ -35,11 +34,6 @@ urlpatterns = [
         "get_waterbodies_data_by_admin/",
         get_waterbodies_by_admin_and_uid,
         name="generate_waterbodies_data",
-    ),
-    path(
-        "get_waterbody_data/",
-        get_waterbodies_by_uid,
-        name="generate_waterbody_data",
     ),
     path(
         "get_waterbody_geometries/",

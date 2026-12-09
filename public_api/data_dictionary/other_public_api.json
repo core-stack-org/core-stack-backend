@@ -714,7 +714,7 @@
   },
   "get_mws_report_api": {
     "name": "Get MWS Report",
-    "description": "Returns the URL of the generated report for the requested micro-watershed and administrative location.",
+    "description": "Returns the URL of a formatted HTML/PDF micro-watershed report intended for domain experts and planners. For actual data or programmatic analysis, use the tabular APIs (get_mws_kyl_indicators, get_mws_data, get_tehsil_data, get_state_summary).",
     "type": "object",
     "variables": {
       "data": {
@@ -1134,7 +1134,7 @@
             "unit": "count"
           },
           "tehsils[]": {
-            "description": "Per-tehsil inventory entries with watershed counts and dataset availability flags.",
+            "description": "Per-tehsil inventory entries with micro-watershed counts and dataset availability flags.",
             "type": "object",
             "variables": {
               "tehsil_id": {
@@ -1162,7 +1162,7 @@
                 "type": "boolean",
                 "unit": ""
               },
-              "watershed_count": {
+              "mws_count": {
                 "description": "Number of overlapping micro-watersheds in the tehsil, or null if not yet generated.",
                 "type": "integer",
                 "unit": "count"
@@ -1261,7 +1261,7 @@
                 "type": "boolean",
                 "unit": ""
               },
-              "watershed_count": {
+              "mws_count": {
                 "description": "Number of overlapping micro-watersheds in the tehsil.",
                 "type": "integer",
                 "unit": "count"
@@ -1401,7 +1401,7 @@
                 "type": "string",
                 "unit": ""
               },
-              "watershed_count": {
+              "mws_count": {
                 "description": "Number of overlapping micro-watersheds aggregated.",
                 "type": "integer",
                 "unit": "count"
