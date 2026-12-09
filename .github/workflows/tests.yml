@@ -1,0 +1,127 @@
+name: Tests
+
+# Runs the test suite on the pull request and on its target branch, and fails
+# only if the pull request adds failing tests (or breaks manage.py check).
+# Tests that already fail on the target branch don't block a pull request.
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+# No permissions by default; the job below asks only for what it needs.
+permissions: {}
+
+# A new push to the same pull request cancels the run that's still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Django check and no new test failures
+    runs-on: ubuntu-26.04
+    # Read-only access to the code, nothing else. Pull requests from forks get
+    # a read-only token and no secrets anyway; this workflow uses no secrets.
+    permissions:
+      contents: read
+    # A normal run takes about 4 minutes; stop anything that hangs.
+    timeout-minutes: 30
+    services:
+      postgres:
+        # Same image as docker-compose.yml, pinned to its digest.
+        image: postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+        env:
+          POSTGRES_USER: corestack
+          POSTGRES_PASSWORD: corestack
+          POSTGRES_DB: corestack
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Placeholder settings: the tests mock external services.
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_NAME: corestack
+      DB_USER: corestack
+      DB_PASSWORD: corestack
+      SECRET_KEY: ci-only-not-a-secret
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      CORS_ALLOWED_ORIGINS: https://localhost
+      MISSING_LAYER_RECIPIENTS: ci@example.com
+      ADMIN_GROUP_ID: "1"
+      GEE_DEFAULT_ACCOUNT_ID: "1"
+      GEE_HELPER_ACCOUNT_ID: "1"
+      GEE_SERVICE_ACCOUNT_KEY_PATH: /tmp/none.json
+      GEE_HELPER_SERVICE_ACCOUNT_KEY_PATH: /tmp/none.json
+      GEE_DATASETS_SERVICE_ACCOUNT_KEY_PATH: /tmp/none.json
+      GEE_STORAGE_PROJECT: ci
+      GEE_STORAGE_PROJECT_HELPER: ci
+      GCS_BUCKET_NAME: ci
+      NREGA_BUCKET: ci
+      CE_BUCKET_NAME: ci
+      CE_BUCKET_URL: https://localhost
+      CE_API_URL: https://localhost
+      BASE_API_URL: https://localhost
+      LOCAL_COMPUTE_API_URL: https://localhost
+      OVERPASS_URL: https://localhost
+      ODK_USERNAME: ci
+      ODK_PASSWORD: ci
+      ODK_USER_EMAIL_SYNC: ci@example.com
+      ODK_USER_PASSWORD_SYNC: ci
+      AUTH_TOKEN_FB_META: ci
+      AUTH_TOKEN_360: ci
+      CALL_PATCH_API_KEY: ci
+      EARTH_DATA_USER: ci
+      EARTH_DATA_PASSWORD: ci
+      USERNAME_GESDISC: ci
+      PASSWORD_GESDISC: ci
+      EMAIL_HOST_USER: ci@example.com
+      EMAIL_HOST_PASSWORD: ci
+      ES_AUTH: ci
+      S3_ACCESS_KEY: ci
+      S3_SECRET_KEY: ci
+      S3_BUCKET: ci
+      S3_REGION: ap-south-1
+      EXCEL_DIR: /tmp/ci-excel
+      # Run Celery tasks in-process: CI has no broker or workers, and with
+      # eager mode off the tests that dispatch tasks wait on broker retries.
+      CELERY_TASK_ALWAYS_EAGER: "True"
+    steps:
+      # Actions are pinned to full commit SHAs (the tag is in the comment), so
+      # a moved tag can't change what runs. Credentials aren't kept on disk,
+      # since nothing after checkout needs them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      # Built from the pull request's own environment.yml, so a dependency
+      # missing from it shows up here. Cached by the file's contents.
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-file: head/installation/environment.yml
+          environment-name: corestackenv
+          cache-environment: true
+      # The same geetools fix the Dockerfile applies.
+      - name: Install geetools as the Dockerfile does
+        shell: bash -el {0}
+        run: |
+          python -m pip uninstall -y geetools || true
+          micromamba install -y -n corestackenv -c conda-forge --force-reinstall geetools=1.15.0
+      - name: Generate a throwaway Fernet key
+        shell: bash -el {0}
+        run: |
+          key=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+          echo "::add-mask::$key"
+          echo "FERNET_KEY=$key" >> "$GITHUB_ENV"
+      - name: Run the suite on both branches and compare
+        shell: bash -el {0}
+        run: bash head/.github/scripts/no_new_test_failures.sh base head
