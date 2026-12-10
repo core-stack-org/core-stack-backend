@@ -377,36 +377,88 @@ class WaterbodiesByAdminV2Tests(WaterbodyV2ApiTestCase):
         self.assertEqual(body["layer"], "swb:surface_waterbodies_bhilwara_mandalgarh")
         self.assertIn("surface_waterbodies_bhilwara_mandalgarh", body["error_message"])
 
+    @patch("waterrejuvenation.api._load_or_generate_merged_data")
+    def test_filter_by_single_and_multiple_uids(self, mock_load):
+        second_uid = "12_100174_102"
+        second_wb = {**SAMPLE_WATERBODY, "UID": second_uid, "waterbody_name": "Nadi"}
+        third_uid = "12_100174_103"
+        third_wb = {**SAMPLE_WATERBODY, "UID": third_uid, "waterbody_name": "Johad"}
+        mock_load.return_value = {
+            UID: dict(SAMPLE_WATERBODY),
+            second_uid: second_wb,
+            third_uid: third_wb,
+        }
 
-class WaterbodyByUidV2Tests(WaterbodyV2ApiTestCase):
-    url_name = "generate_waterbody_data_v2"
+        # Single UID returns a 1-element list in data
+        single_resp = self._get(self.url_name, {**GEO, "uid": UID})
+        self.assertEqual(single_resp.status_code, status.HTTP_200_OK)
+        single_body = single_resp.json()
+        assert_success_envelope(self, single_body, extra_keys=("location",))
+        self.assertIsInstance(single_body["data"], list)
+        self.assertEqual(len(single_body["data"]), 1)
+        assert_waterbody_item(self, single_body["data"][0])
 
-    def test_missing_api_key_returns_401(self):
-        response = self._get(self.url_name, {**GEO, "uid": UID}, with_key=False)
-        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        # Comma-separated UID list returns only requested waterbodies
+        multi_resp = self._get(
+            self.url_name, {**GEO, "uid": f"{UID},{second_uid}"}
+        )
+        self.assertEqual(multi_resp.status_code, status.HTTP_200_OK)
+        multi_body = multi_resp.json()
+        assert_success_envelope(self, multi_body, extra_keys=("location",))
+        self.assertEqual(
+            [item["metadata"]["UID"] for item in multi_body["data"]],
+            [UID, second_uid],
+        )
 
-    def test_missing_uid_returns_400_error_envelope(self):
-        response = self._get(self.url_name, GEO)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        assert_error_envelope(self, response.json())
+        # Repeated uid params also work
+        rep_resp = self.client.get(
+            f"{reverse(self.url_name)}?state=Rajasthan&district=Bhilwara&tehsil=Mandalgarh&uid={UID}&uid={third_uid}",
+            HTTP_X_API_KEY=self.api_key,
+        )
+        self.assertEqual(rep_resp.status_code, status.HTTP_200_OK)
+        rep_body = rep_resp.json()
+        self.assertEqual(
+            [item["metadata"]["UID"] for item in rep_body["data"]],
+            [UID, third_uid],
+        )
+
+        # Partial match returns found records + missing_uids
+        partial_resp = self._get(
+            self.url_name, {**GEO, "uid": f"{UID},99_99_99"}
+        )
+        self.assertEqual(partial_resp.status_code, status.HTTP_200_OK)
+        partial_body = partial_resp.json()
+        assert_success_envelope(
+            self, partial_body, extra_keys=("location", "missing_uids")
+        )
+        self.assertEqual(
+            [item["metadata"]["UID"] for item in partial_body["data"]], [UID]
+        )
+        self.assertEqual(partial_body["missing_uids"], ["99_99_99"])
 
     @patch("waterrejuvenation.api._load_or_generate_merged_data")
-    def test_success_format(self, mock_load):
-        mock_load.return_value = _merged_dataset()
-        response = self._get(self.url_name, {**GEO, "uid": UID})
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        body = response.json()
-        assert_success_envelope(self, body, extra_keys=("location", "uid"))
-        self.assertEqual(body["uid"], UID)
-        self.assertEqual(body["location"]["tehsil"], "mandalgarh")
-        assert_waterbody_item(self, body["data"])
-
-    @patch("waterrejuvenation.api._load_or_generate_merged_data")
-    def test_unknown_uid_returns_404_error_envelope(self, mock_load):
+    def test_unknown_uids_return_404_error_envelope(self, mock_load):
         mock_load.return_value = _merged_dataset()
         response = self._get(self.url_name, {**GEO, "uid": "99_99_99"})
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         assert_error_envelope(self, response.json())
+
+        multi_missing = self._get(self.url_name, {**GEO, "uid": "99_99_98,99_99_99"})
+        self.assertEqual(multi_missing.status_code, status.HTTP_404_NOT_FOUND)
+        body = multi_missing.json()
+        assert_error_envelope(self, body)
+        self.assertIn("99_99_98", body["error_message"])
+        self.assertIn("99_99_99", body["error_message"])
+
+    def test_deprecated_get_waterbody_data_route_removed(self):
+        from django.urls import NoReverseMatch
+
+        for url_name in ("generate_waterbody_data", "generate_waterbody_data_v2"):
+            with self.assertRaises(NoReverseMatch):
+                reverse(url_name)
+        for path in ("/api/v1/get_waterbody_data/", "/api/v2/get_waterbody_data/"):
+            resp = self.client.get(path, {**GEO, "uid": UID}, HTTP_X_API_KEY=self.api_key)
+            self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
 
 
 class WaterbodiesMultiWordAndGeoServerTests(WaterbodyV2ApiTestCase):
@@ -479,15 +531,15 @@ class WaterbodiesMultiWordAndGeoServerTests(WaterbodyV2ApiTestCase):
             for url in called_urls:
                 self.assertNotIn("geoserver.core-stack.org:8443", url)
 
-            # Single-waterbody route also succeeds for the same multi-word district.
+            # UID-filtered query on the same endpoint also succeeds for the multi-word district.
             uid_resp = self._get(
-                "generate_waterbody_data_v2", {**params, "uid": UID}
+                "generate_waterbodies_data_v2", {**params, "uid": UID}
             )
             self.assertEqual(uid_resp.status_code, status.HTTP_200_OK)
             uid_body = uid_resp.json()
-            assert_success_envelope(self, uid_body, extra_keys=("location", "uid"))
-            self.assertEqual(uid_body["uid"], UID)
-            assert_waterbody_item(self, uid_body["data"])
+            assert_success_envelope(self, uid_body, extra_keys=("location",))
+            self.assertEqual(len(uid_body["data"]), 1)
+            assert_waterbody_item(self, uid_body["data"][0])
 
     @patch("waterrejuvenation.api._save_to_mongo")
     @patch("waterrejuvenation.api._load_from_mongo", return_value=None)
@@ -546,7 +598,7 @@ class WaterbodiesMultiWordAndGeoServerTests(WaterbodyV2ApiTestCase):
             GEOSERVER_URL="https://uat-geoserver.example.org/geoserver/",
         ):
             response = self._get(
-                "generate_waterbody_data_v2",
+                "generate_waterbodies_data_v2",
                 {
                     "state": "Uttar Pradesh",
                     "district": "Sant Kabir Nagar",
@@ -588,3 +640,192 @@ class WaterbodiesMultiWordAndGeoServerTests(WaterbodyV2ApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
         body = response.json()
         assert_error_envelope(self, body)
+
+
+class WaterbodiesByLatLonV2Tests(WaterbodyV2ApiTestCase):
+    url_name = "get_waterbodies_by_latlon_v2"
+
+    @staticmethod
+    def _sample_waterbody_fc():
+        from shapely.geometry import box, mapping
+
+        # Query point will be (lon=75.005, lat=25.005).
+        # wb_0 contains the query point -> distance 0m;
+        # wb_1..wb_6 sit progressively further east in steps of 0.01 deg (~1 km).
+        specs = [
+            ("12_100174_106", "Far Pond 6", 75.07, 25.00, 1.6),
+            ("12_100174_102", "Near Pond 2", 75.03, 25.00, 1.2),
+            ("12_100174_100", "Inside Pond 0", 75.00, 25.00, 2.555),
+            ("12_100174_104", "Mid Pond 4", 75.05, 25.00, 1.4),
+            ("12_100174_101", "Near Pond 1", 75.02, 25.00, 1.1),
+            ("12_100174_105", "Far Pond 5", 75.06, 25.00, 1.5),
+            ("12_100174_103", "Mid Pond 3", 75.04, 25.00, 1.3),
+        ]
+        features = []
+        for uid, name, lon0, lat0, area in specs:
+            geom = mapping(box(lon0, lat0, lon0 + 0.01, lat0 + 0.01))
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "UID": uid,
+                        "MWS_UID": "12_100174",
+                        "waterbody_name": name,
+                        "area_ored": area,
+                    },
+                    "geometry": geom,
+                }
+            )
+        return {"type": "FeatureCollection", "features": features}
+
+    def test_missing_api_key_returns_401(self):
+        response = self._get(
+            self.url_name,
+            {"latitude": "25.005", "longitude": "75.005"},
+            with_key=False,
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_missing_or_invalid_latlon_and_limit_return_400(self):
+        for params in (
+            {},
+            {"latitude": "25.005"},
+            {"latitude": "abc", "longitude": "75.005"},
+            {"latitude": "95", "longitude": "75.005"},
+            {"latitude": "25.005", "longitude": "200"},
+            {"latitude": "25.005", "longitude": "75.005", "limit": "0"},
+            {"latitude": "25.005", "longitude": "75.005", "limit": "51"},
+            {"latitude": "25.005", "longitude": "75.005", "limit": "abc"},
+        ):
+            resp = self._get(self.url_name, params)
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, msg=params)
+            assert_error_envelope(self, resp.json())
+
+    @patch("public_api.views.get_location_info_by_lat_lon")
+    def test_outside_soi_boundary_returns_404(self, mock_loc):
+        from rest_framework.response import Response
+
+        mock_loc.return_value = Response(
+            {
+                "error": "Latitude and longitude is not in SOI boundary.",
+                "code": "UNKNOWN_LOCATION",
+            },
+            status=status.HTTP_404_NOT_FOUND,
+        )
+        resp = self._get(self.url_name, {"latitude": "0.0", "longitude": "0.0"})
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        body = resp.json()
+        assert_error_envelope(self, body)
+        self.assertEqual(body["code"], "UNKNOWN_LOCATION")
+
+    @patch("waterrejuvenation.utils.get_waterbody_geometries_data")
+    @patch("public_api.views.get_location_info_by_lat_lon")
+    def test_returns_closest_5_sorted_by_geodesic_distance_and_supports_limit(
+        self, mock_loc, mock_geoms
+    ):
+        mock_loc.return_value = {
+            "State": "RAJASTHAN",
+            "District": "BHILWARA",
+            "Tehsil": "MANDALGARH",
+        }
+        mock_geoms.return_value = self._sample_waterbody_fc()
+
+        resp = self._get(
+            self.url_name, {"latitude": "25.005", "longitude": "75.005"}
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        body = resp.json()
+        assert_success_envelope(self, body)
+        data = body["data"]
+        self.assertEqual(
+            data["location"],
+            {"State": "RAJASTHAN", "District": "BHILWARA", "Tehsil": "MANDALGARH"},
+        )
+        self.assertEqual(data["query_point"], {"latitude": 25.005, "longitude": 75.005})
+
+        wbs = data["waterbodies"]
+        self.assertEqual(len(wbs), 5)
+        self.assertEqual(
+            [w["UID"] for w in wbs],
+            [
+                "12_100174_100",
+                "12_100174_101",
+                "12_100174_102",
+                "12_100174_103",
+                "12_100174_104",
+            ],
+        )
+        # First waterbody contains the query point -> exact distance 0
+        self.assertEqual(wbs[0]["distance_m"], 0.0)
+        self.assertEqual(wbs[0]["distance_km"], 0.0)
+        self.assertEqual(wbs[0]["area"], 2.56)
+        self.assertEqual(wbs[0]["latitude"], 25.005)
+        self.assertEqual(wbs[0]["longitude"], 75.005)
+
+        # Distances strictly increase and ~1 km apart (~1510 m to edge of box at 75.02)
+        distances = [w["distance_m"] for w in wbs]
+        self.assertEqual(distances, sorted(distances))
+        self.assertGreater(wbs[1]["distance_m"], 1000.0)
+        self.assertLess(wbs[1]["distance_m"], 2000.0)
+        self.assertEqual(
+            data["waterbody_units"],
+            {
+                "UID": "id",
+                "MWS_UID": "id",
+                "waterbody_name": "name",
+                "area": "ha",
+                "distance_m": "m",
+                "distance_km": "km",
+                "latitude": "degrees",
+                "longitude": "degrees",
+            },
+        )
+
+        # Custom limit=3
+        resp_3 = self._get(
+            self.url_name, {"latitude": "25.005", "longitude": "75.005", "limit": "3"}
+        )
+        self.assertEqual(resp_3.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(resp_3.json()["data"]["waterbodies"]), 3)
+
+    @patch("waterrejuvenation.utils.get_waterbody_geometries_data")
+    @patch("public_api.views.get_location_info_by_lat_lon")
+    def test_missing_layer_returns_404_and_upstream_error_returns_502(
+        self, mock_loc, mock_geoms
+    ):
+        from waterrejuvenation.utils import (
+            WaterbodyGeoServerError,
+            WaterbodyLayerNotFoundError,
+        )
+
+        mock_loc.return_value = {
+            "State": "RAJASTHAN",
+            "District": "BHILWARA",
+            "Tehsil": "MANDALGARH",
+        }
+        mock_geoms.side_effect = WaterbodyLayerNotFoundError(
+            ["swb:surface_waterbodies_bhilwara_mandalgarh"]
+        )
+        resp_404 = self._get(
+            self.url_name, {"latitude": "25.005", "longitude": "75.005"}
+        )
+        self.assertEqual(resp_404.status_code, status.HTTP_404_NOT_FOUND)
+        body_404 = resp_404.json()
+        assert_error_envelope(self, body_404)
+        self.assertEqual(body_404["code"], "DATA_NOT_GENERATED")
+
+        mock_geoms.side_effect = WaterbodyGeoServerError("GeoServer timeout")
+        resp_502 = self._get(
+            self.url_name, {"latitude": "25.005", "longitude": "75.005"}
+        )
+        self.assertEqual(resp_502.status_code, status.HTTP_502_BAD_GATEWAY)
+        body_502 = resp_502.json()
+        assert_error_envelope(self, body_502)
+        self.assertEqual(body_502["code"], "UPSTREAM_UNAVAILABLE")
+
+    def test_schema_uses_plain_latlon_without_wgs84(self):
+        from waterrejuvenation.swagger_schemas import waterbodies_by_latlon_schema_v2
+
+        desc = waterbodies_by_latlon_schema_v2["operation_description"]
+        self.assertNotIn("wgs84", desc.lower())
+        self.assertIn("latitude and longitude", desc.lower())

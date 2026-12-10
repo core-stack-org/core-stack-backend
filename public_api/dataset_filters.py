@@ -3,6 +3,7 @@
 import re
 
 from stats_generator.sheet_names import TEHSIL_SHEET_SPECS
+from utilities.openmeteo_format import tehsil_field_metadata_for_sheets
 
 MWS_FORTNIGHT_METRIC_FIELDS = ("et", "runoff", "precipitation")
 MWS_IDENTIFIER_KEYS = ("mws_id", "uid")
@@ -252,11 +253,18 @@ def filter_tehsil_payload(payload, requested_tokens):
             filtered_data[key] = rows
             if key in tehsil_units:
                 filtered_units[key] = tehsil_units[key]
-    return {
+    out = {
         **payload,
         "tehsil_data": filtered_data,
         "tehsil_units": filtered_units,
     }
+    if "tehsil_field_metadata" in out:
+        filtered_meta = tehsil_field_metadata_for_sheets(filtered_units)
+        if filtered_meta:
+            out["tehsil_field_metadata"] = filtered_meta
+        else:
+            out.pop("tehsil_field_metadata", None)
+    return out
 
 
 def parse_fields_filter(raw_values):
@@ -709,11 +717,18 @@ def filter_tehsil_fields(payload, requested_fields):
                 or str(k).split(".", 1)[0].lower() in kept_lower_sheet
             }
 
-    return {
+    out = {
         **payload,
         "tehsil_data": filtered_data,
         "tehsil_units": filtered_units,
     }
+    if "tehsil_field_metadata" in out:
+        filtered_meta = tehsil_field_metadata_for_sheets(filtered_units)
+        if filtered_meta:
+            out["tehsil_field_metadata"] = filtered_meta
+        else:
+            out.pop("tehsil_field_metadata", None)
+    return out
 
 
 def compact_tehsil_payload(payload):

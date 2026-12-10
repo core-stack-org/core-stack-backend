@@ -2,10 +2,7 @@ import copy
 
 from drf_yasg import openapi
 
-from .dataset_filters import (
-    COVERAGE_DATASET_KEYS,
-    tehsil_data_type_help_markdown,
-)
+from .dataset_filters import COVERAGE_DATASET_KEYS
 
 # ============= COMMON PARAMETERS =============
 
@@ -80,9 +77,10 @@ tehsil_data_filter_param = openapi.Parameter(
     "data",
     openapi.IN_QUERY,
     description=(
-        "Optional v2 sheet filter. Omit or pass `all` for every sheet. "
-        "Pass one or more sheet names: `data=croppingdrought_kharif,stream_order` or "
-        "`data=croppingdrought_kharif&data=stream_order`."
+        "Optional v2 sheet filter. Omit or pass ``all`` for every available sheet. "
+        "Pass one or more canonical sheet keys (or aliases such as ``drought`` or ``ndvi_shrub``): "
+        "``data=croppingdrought_kharif,stream_order`` or ``data=croppingdrought_kharif&data=stream_order``. "
+        "Use ``list_tehsils`` to discover valid and available dataset keys for a tehsil."
     ),
     type=openapi.TYPE_STRING,
     required=False,
@@ -561,7 +559,7 @@ admin_by_latlon_schema = {
     "operation_id": "get_admin_details_by_latlon",
     "operation_summary": "Retrieve admin details",
     "operation_description": """
-    Retrieves the ``State``, ``District``, and ``Tehsil`` for a WGS84 point.
+    Retrieves the ``State``, ``District``, and ``Tehsil`` for a given latitude and longitude.
 
     Use these exact strings on every other dataset route. CoRE Stack has
     generated datasets across Pan-India tehsils — a tehsil does not need to
@@ -609,7 +607,7 @@ mws_by_latlon_schema = {
     "operation_id": "get_mwsid_by_latlon",
     "operation_summary": "Retrieve a micro-watershed ID",
     "operation_description": """
-    Retrieves the micro-watershed that contains a WGS84 point.
+    Retrieves the micro-watershed that contains a given latitude and longitude.
 
     ``uid`` (also ``mws_id``) is the join key for time series, KYL, reports,
     and geometries.
@@ -914,16 +912,22 @@ mws_report_urls_schema = {
     "operation_id": "get_mws_report",
     "operation_summary": "Retrieve an MWS report",
     "operation_description": """
-    Retrieves the URL for a micro-watershed PDF/HTML report.
+    Retrieves the URL for a formatted micro-watershed PDF/HTML report intended
+    for domain experts and planners (for visual review, sharing, or printing).
 
     Requires ``state``, ``district``, ``tehsil``, and ``mws_id``. The stats
     file and MWS layer must already exist.
+
+    **When to use:** Only use this endpoint when you need the human-readable
+    expert report URL. Do not use it to extract data or run analyses — for
+    actual data, use the tabular APIs (``get_mws_kyl_indicators``,
+    ``get_mws_data``, ``get_tehsil_data``).
 
     **Returns**
     A raw object with ``Mws_report_url``.
 
     **Related**
-    Retrieve a micro-watershed ID · Retrieve KYL indicators
+    Retrieve a micro-watershed ID · Retrieve KYL indicators · List tehsil datasets
     """,
     "manual_parameters": [
         state_param,
@@ -1360,7 +1364,7 @@ _set_json_example(
 )
 admin_by_latlon_schema_v2["operation_summary"] = "Retrieve admin details"
 admin_by_latlon_schema_v2["operation_description"] = """
-Retrieves the ``State``, ``District``, and ``Tehsil`` for a WGS84 point.
+Retrieves the ``State``, ``District``, and ``Tehsil`` for a given latitude and longitude.
 
 Use these exact strings on every other dataset route. CoRE Stack has generated
 datasets across Pan-India tehsils — a tehsil does not need to appear in
@@ -1387,7 +1391,7 @@ _set_json_example(
 )
 mws_by_latlon_schema_v2["operation_summary"] = "Retrieve a micro-watershed ID"
 mws_by_latlon_schema_v2["operation_description"] = """
-Retrieves the micro-watershed that contains a WGS84 point.
+Retrieves the micro-watershed that contains a given latitude and longitude.
 
 Use ``uid`` as ``mws_id`` on other v2 dataset routes.
 
@@ -1483,59 +1487,46 @@ tehsil_summary_param = openapi.Parameter(
     required=False,
 )
 
-tehsil_data_schema_v2["operation_description"] = f"""
-Lists analytical sheets for a tehsil: drought, hydrology, LULC, NREGA, and others.
+tehsil_data_schema_v2["operation_description"] = """
+Returns analytical dataset sheets for a tehsil (drought, hydrology, LULC,
+cropping intensity, NREGA, soil, terrain, and more).
 
 Datasets are available across Pan-India tehsils where pre-generated (not
 restricted to locations in List app-enabled locations). Filter with
-``data=all`` (default) or sheet names:
-``data=croppingdrought_kharif,stream_order``.
+``data=all`` (default) or comma-separated sheet keys such as
+``data=croppingdrought_kharif,stream_order`` (aliases such as ``drought`` and
+``ndvi_shrub`` are also accepted). Call ``list_tehsils`` to discover all valid
+dataset keys and see which ones are generated for a tehsil; passing an unknown
+``data=`` key also returns the full list of accepted keys.
 
-**Reducing response size, aggregation & paging**
-- Pass ``summary=tehsil`` to return one area-weighted tehsil summary per dataset sheet (with ``aggregation_methods``) instead of per-watershed rows.
-- Pass ``fields=`` (e.g. ``fields=mild,moderate,severe,no_drought``) to keep only needed columns/series.
-- Pass ``years=`` (e.g. ``years=2020-2024``, ``years=2022,2024``, or ``years=latest``) to slice annual series.
-- Pass ``mws_id=`` (single or comma-separated UIDs) to return only specific watersheds.
-- Pass ``compact=true`` to drop per-row ``annual_units`` / ``metadata_units`` (already in ``tehsil_units``) and hoist shared ``annual.time`` arrays once into ``tehsil_time``.
-- Pass ``limit=`` and ``offset=`` to paginate all requested sheets in lockstep (never dropping a dataset); response includes ``data.pagination``.
-- If multiple datasets are requested and one is not generated for the tehsil, ``data.missing_datasets`` lists the unavailable dataset(s) explicitly.
+**Filtering, aggregation & paging**
+- ``summary=tehsil`` — collapse watershed rows into one area-weighted tehsil summary per sheet (with ``aggregation_methods``).
+- ``fields=`` — keep only selected columns/series (e.g. ``fields=mild,moderate,severe,no_drought``).
+- ``years=`` — slice annual series (``2020-2024``, ``2022,2024``, or ``latest``).
+- ``mws_id=`` — restrict rows to one or more micro-watershed UIDs.
+- ``compact=true`` — drop repeated per-row unit maps (already in ``tehsil_units``) and hoist shared ``annual.time`` into ``tehsil_time``.
+- ``limit=`` / ``offset=`` — paginate all requested sheets in lockstep (returns ``data.pagination``).
+- ``data.missing_datasets`` lists any requested sheet not generated for the tehsil.
 
 **Boundary MWS overlap**
-A tehsil includes all overlapping micro-watersheds (MWSes), so MWSes on the
-boundary appear in adjacent tehsils as well. If you are doing an analysis
-beyond a single tehsil, de-duplicate overlapping MWSes using their unique
-ID (``uid`` / ``mws_id``).
+A tehsil includes all overlapping micro-watersheds (MWSes), so boundary MWSes
+appear in adjacent tehsils as well. When analyzing across multiple tehsils,
+de-duplicate overlapping MWSes by ``uid`` / ``mws_id``.
 
 **Zero-occurrence datasets**
 If no forest fires or mines exist in a tehsil/MWS, ``forest_fire`` and
 ``mining`` return ``0`` rather than being flagged as missing data.
 
-**Key field definitions**
-- ``croppingdrought_kharif.kharif_cropped_area`` is reported in
-  ``% of 2017-2024 normal kharif area`` — i.e., ``(season kharif-sown share / 2017-2024 mean kharif-sown share) * 100``
-  (not % of total watershed area). Values can legitimately exceed ``100%`` in
-  above-normal sowing years (e.g. ``117%`` = 17% above the 2017–2024 average).
-  Per the Drought Manual (§3.2.3.1), ``<= 75%`` is severe, ``< 85%`` is moderate,
-  and ``>= 85%`` is normal. (In legacy GEE-generated drought layers, the
-  denominator was area ever sown in Kharif rather than the 2017–2024 average.)
-- ``lulc_vector`` reports LULC v4 Level 3 class areas (``ha``) for agricultural
-  years ``2017-2018`` through ``2025-2026`` (indexed by start year ``2017``–``2025``)
-  using the 12-class legend: ``1`` Built-up, ``2`` Kharif water, ``3`` Kharif+Rabi water,
-  ``4`` Kharif+Rabi+Zaid water, ``5`` Cropland, ``6`` Trees/Forest, ``7`` Barren land,
-  ``8`` Single Kharif crop, ``9`` Single Non-Kharif crop, ``10`` Double crop,
-  ``11`` Triple/Annual/Perennial crop, ``12`` Shrubs/Scrubs.
-
 **Returns**
-``{{status, error_message, data}}`` with ``tehsil_data``, ``tehsil_units``,
-and optional ``tehsil_time`` (when ``compact=true``), ``pagination`` (when
-``limit`` / ``offset`` is used), ``summary_level`` + ``aggregation_methods``
-(when ``summary=tehsil``), and ``missing_datasets`` (when a subset of
-requested datasets is unavailable).
+``{status, error_message, request, data}`` with ``tehsil_data``,
+``tehsil_units``, and optional ``tehsil_field_metadata`` (field definitions,
+formulas, and class legends for returned sheets where applicable),
+``tehsil_time`` (when ``compact=true``), ``pagination`` (when ``limit`` /
+``offset`` is used), ``summary_level`` + ``aggregation_methods`` (when
+``summary=tehsil``), and ``missing_datasets``.
 
 **Related**
-List app-enabled locations · Retrieve state summary · Retrieve KYL indicators
-
-{tehsil_data_type_help_markdown()}
+List tehsils and dataset availability · Retrieve state summary · Retrieve KYL indicators
 """
 tehsil_data_schema_v2["manual_parameters"] = list(
     tehsil_data_schema_v2["manual_parameters"]
@@ -1647,16 +1638,23 @@ mws_report_urls_schema_v2 = v2_schema_from(
 )
 mws_report_urls_schema_v2["operation_summary"] = "Retrieve an MWS report"
 mws_report_urls_schema_v2["operation_description"] = """
-Retrieves the URL for a micro-watershed PDF/HTML report.
+Retrieves the URL for a formatted micro-watershed PDF/HTML report intended for
+domain experts and planners (for visual review, sharing, or printing).
 
 The stats file and MWS layer must already exist.
+
+**When to use:** Only use this endpoint when you need a human-readable expert
+report to read, print, or share. Do not use it to fetch or parse underlying
+numbers — for actual data and analysis (especially from scripts or LLM/MCP
+agents), use the tabular APIs (``get_mws_kyl_indicators``, ``get_mws_data``,
+``get_tehsil_data``, ``get_state_summary``) instead.
 
 **Returns**
 ``{status, error_message, data}`` with ``report.Mws_report_url`` and
 ``report_field_hints``.
 
 **Related**
-Retrieve a micro-watershed ID · Retrieve KYL indicators
+Retrieve a micro-watershed ID · Retrieve KYL indicators · List tehsil datasets
 """
 _set_json_example(
     mws_report_urls_schema_v2,
@@ -1814,7 +1812,7 @@ LIST_TEHSILS_V2_EXAMPLE = {
             "district_id": 456,
             "district": "Amritsar",
             "app_enabled": False,
-            "watershed_count": 62,
+            "mws_count": 62,
             "layer_count": 1,
             "datasets": {
                 "croppingintensity_annual": True,
@@ -1831,7 +1829,7 @@ LIST_TEHSILS_V2_EXAMPLE = {
         "district_id": "soi_district_identifier",
         "district": "exact_district_name_for_dataset_routes",
         "app_enabled": "enabled_in_core_stack_app_kyl_ui",
-        "watershed_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+        "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
         "layer_count": "number_of_servable_geospatial_layers",
         "datasets": "boolean_availability_flag_per_dataset_key",
     },
@@ -1853,7 +1851,7 @@ DATASET_COVERAGE_STATE_V2_EXAMPLE = {
             "district_id": 456,
             "district": "Amritsar",
             "available": True,
-            "watershed_count": 62,
+            "mws_count": 62,
         }
     ],
     "coverage_field_hints": {
@@ -1863,7 +1861,7 @@ DATASET_COVERAGE_STATE_V2_EXAMPLE = {
         "missing_tehsils": "tehsils_without_dataset",
         "coverage_pct": "percentage_of_tehsils_with_dataset",
         "available": "boolean_dataset_availability_for_tehsil",
-        "watershed_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+        "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
     },
 }
 
@@ -1883,6 +1881,11 @@ before fetching full dataset payloads.
 
 Pass optional ``dataset=`` (comma-separated canonical keys) to limit the
 ``datasets`` map to specific datasets for an even smaller response.
+
+**Boundary MWS overlap**
+Each tehsil's ``mws_count`` includes boundary micro-watersheds that overlap
+adjacent tehsils, so do not sum ``mws_count`` across tehsils to get a district
+or state total.
 
 **Returns**
 ``{status, error_message, data}`` with ``state``, ``state_id``,
@@ -1939,7 +1942,7 @@ Cheaply checks whether a CoRE Stack dataset is available without downloading
 dataset payloads or full layer catalogs.
 
 - Pass ``dataset`` and ``state`` (plus optional ``district``) to get per-tehsil
-  ``available`` booleans, ``watershed_count``, and coverage totals.
+  ``available`` booleans, ``mws_count``, and coverage totals.
 - Pass only ``dataset`` (omit ``state``) to get a Pan-India per-state coverage
   summary.
 
@@ -1947,6 +1950,10 @@ Accepts any canonical ``get_tehsil_data`` sheet key (or alias such as
 ``drought``) as well as ``kyl_indicators``, ``waterbodies``,
 ``fortnight_hydrology``, ``mws_geometries``, ``village_geometries``, and
 ``generated_layers``.
+
+**Boundary MWS overlap**
+Per-tehsil ``mws_count`` includes boundary micro-watersheds that overlap
+adjacent tehsils; do not sum ``mws_count`` across multiple tehsils.
 
 **Returns**
 ``{status, error_message, data}`` with coverage totals and either ``tehsils``
@@ -2036,7 +2043,7 @@ STATE_SUMMARY_V2_EXAMPLE = {
             "tehsil": "Amritsar 1",
             "district_id": 456,
             "district": "Amritsar",
-            "watershed_count": 62,
+            "mws_count": 62,
             "total_mws_area_ha": 52130.4,
             "annual": {
                 "mild": [0.52, 1.18, 0.0, 0.34, 0.0, 0.12],
@@ -2054,7 +2061,7 @@ STATE_SUMMARY_V2_EXAMPLE = {
         "tehsil": "exact_soi_tehsil_name",
         "district_id": "soi_district_identifier",
         "district": "exact_soi_district_name",
-        "watershed_count": "number_of_overlapping_micro_watersheds_aggregated",
+        "mws_count": "number_of_overlapping_micro_watersheds_aggregated",
         "total_mws_area_ha": "sum_of_overlapping_mws_areas_in_tehsil_ha",
         "time": "shared_annual_time_axis_when_identical_across_tehsils",
         "units": "unit_for_each_aggregated_field",
@@ -2081,10 +2088,17 @@ Filter with optional ``fields=`` (comma-separated) and ``years=`` (e.g.
 ``aggregation_methods`` are hoisted once at the top level. Any tehsil lacking
 the dataset is listed explicitly in ``data.missing_tehsils``.
 
+**Boundary MWS overlap**
+Each tehsil aggregates all overlapping micro-watersheds (MWSes), so boundary
+MWSes appear in adjacent tehsils as well. Do not sum per-tehsil totals
+(such as ``mws_count``, ``total_mws_area_ha``, or area/count sums) across
+multiple tehsils without de-duplicating MWSes by ``uid`` / ``mws_id``.
+
 **Returns**
-``{status, error_message, data}`` with ``tehsils`` (one aggregated row per
-tehsil), ``missing_tehsils``, ``units``, ``aggregation_methods``, and hoisted
-``time`` (for annual sheets).
+``{status, error_message, request, data}`` with ``tehsils`` (one aggregated row
+per tehsil), ``missing_tehsils``, ``units``, ``aggregation_methods``, hoisted
+``time`` (for annual sheets), and optional ``field_metadata`` (field
+definitions, formulas, and class legends when applicable).
 
 **Related**
 List tehsils and dataset availability · List tehsil datasets · Check dataset coverage

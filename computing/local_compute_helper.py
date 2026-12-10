@@ -738,6 +738,16 @@ def _push_to_geoserver_targets(publish, layer_name, layer_type):
 
 
 def push_local_vector_to_geoserver(path, layer_name, workspace, file_type="gpkg"):
+    skipped = skip_and_record(
+        "vector",
+        path,
+        layer_name,
+        workspace,
+        file_type=file_type,
+    )
+    if skipped:
+        return skipped
+
     zip_path = convert_to_zip(path, file_type)
     return _push_to_geoserver_targets(
         lambda geo: _push_vector_to_geoserver_instance(
@@ -808,6 +818,15 @@ def sync_tehsil_boundaries_to_geoserver(state, district, block, overwrite=False)
     (mws:mws_{district}_{block}) of a tehsil to GeoServer. Layers already on
     GeoServer are skipped unless overwrite is true.
     """
+    if should_skip_sync():
+        logger.info(
+            "Boundary sync to GeoServer skipped for %s/%s/%s (gate closed)",
+            state,
+            district,
+            block,
+        )
+        return {"skipped": True, "admin_boundary": None, "mws": None}
+
     district_slug = _slug(district, "unknown_district")
     block_slug = _slug(block, "unknown_tehsil")
 
@@ -892,6 +911,16 @@ def push_local_raster_to_geoserver(
     style_name=None,
     verify=False,
 ):
+    skipped = skip_and_record(
+        "raster",
+        file_path,
+        layer_name,
+        workspace,
+        style_name=style_name,
+    )
+    if skipped:
+        return skipped
+
     return _push_to_geoserver_targets(
         lambda geo: _push_raster_to_geoserver_instance(
             geo,

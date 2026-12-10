@@ -305,7 +305,7 @@ def main() -> int:
         ("/get_mws_geometries/", mws, "mws_geom"),
         ("/get_village_geometries/", geo, "village_geom"),
         ("/get_waterbodies_data_by_admin/", geo, "waterbodies_admin"),
-        ("/get_waterbody_data/", wb, "waterbody"),
+        ("/get_waterbodies_data_by_admin/", wb, "waterbodies_admin"),
     ]
 
     for path, params, kind in endpoints:

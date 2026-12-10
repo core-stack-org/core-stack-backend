@@ -51,8 +51,17 @@ class Command(BaseCommand):
             "--with-stac",
             action="store_true",
             help=(
-                "Allow per-layer STAC auto-trigger on each synced layer. "
+                "Allow per-layer STAC auto-trigger on each synced layer and queue "
+                "a zero-load STAC URL swap (local -> GeoServer) per synced tehsil. "
                 "Skipped by default during bulk sync to avoid STAC/GeoServer contention."
+            ),
+        )
+        parser.add_argument(
+            "--swap-stac",
+            action="store_true",
+            help=(
+                "Queue a zero-load STAC URL swap (local -> GeoServer) per tehsil "
+                "after GeoServer publishes, even without per-layer STAC auto-trigger."
             ),
         )
         parser.add_argument("--yes", action="store_true")
@@ -85,6 +94,7 @@ class Command(BaseCommand):
                 force=options["force"],
                 sync_boundaries=not options["skip_boundaries"],
                 skip_stac=not options["with_stac"],
+                swap_stac_to_geoserver=True if options["swap_stac"] else None,
             )
         except ValueError as exc:
             raise CommandError(str(exc))

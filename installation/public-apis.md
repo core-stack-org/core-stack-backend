@@ -87,7 +87,7 @@ That lets you copy the exact district and block names before you try the computa
 
 ### Prefer tabular APIs over geometries and layers
 
-For analytical workflows — especially LLM/MCP agents — use the regular tabular and summary APIs (`list_tehsils`, `get_state_summary`, `get_dataset_coverage`, `get_tehsil_data`, `get_mws_data`, `get_mws_kyl_indicators`, `get_waterbodies_data_by_admin`, `get_waterbody_data`) rather than calling `get_*_geometries` or downloading raw GIS layers via `get_generated_layer_urls`. The regular APIs already include village names, tehsil names, pre-computed indicators, and relational links between MWSes, villages (`mws_intersect_villages`, `village_gp`), and waterbodies (`mws_intersect_swb`); fetch geometries or layers only when map rendering or custom GIS operations are strictly necessary.
+For analytical workflows — especially LLM/MCP agents — use the regular tabular and summary APIs (`list_tehsils`, `get_state_summary`, `get_dataset_coverage`, `get_tehsil_data`, `get_mws_data`, `get_mws_kyl_indicators`, `get_waterbodies_data_by_admin`) rather than calling `get_*_geometries` or downloading raw GIS layers via `get_generated_layer_urls`. The regular APIs already include village names, tehsil names, pre-computed indicators, and relational links between MWSes, villages (`mws_intersect_villages`, `village_gp`), and waterbodies (`mws_intersect_swb`); fetch geometries or layers only when map rendering or custom GIS operations are strictly necessary.
 
 ### Inventory the published layers
 
