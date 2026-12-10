@@ -61,9 +61,9 @@ v2 tehsil sheets accept `data=croppingdrought_kharif,stream_order`, plus optiona
 5. **List tehsil datasets** or **List MWS geometries** — query any Pan-India tehsil with pre-generated data using those place names (pass `summary=tehsil` for tehsil-level rollups).
 6. **List app-enabled locations** (`get_active_locations`) — optional list of tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface (**not** a dataset coverage list; Pan-India tehsils beyond this list also have generated data).
 
-# Prefer tabular APIs over geometries and layers
+# Prefer tabular APIs over geometries, layers, and reports
 
-Use the regular tabular and summary APIs (`list_tehsils`, `get_state_summary`, `get_dataset_coverage`, `get_tehsil_data`, `get_mws_data`, `get_mws_kyl_indicators`, `get_waterbodies_data_by_admin`, `get_waterbody_data`, `get_admin_details_by_latlon`, `get_mwsid_by_latlon`) whenever possible — **do not** fetch geometries (`get_mws_geometries`, `get_village_geometries`, `get_waterbody_geometries`) or download raw GIS layers (`get_generated_layer_urls`) to run spatial operations unless actual map rendering or custom geometry computation is strictly necessary.
+Use the regular tabular and summary APIs (`list_tehsils`, `get_state_summary`, `get_dataset_coverage`, `get_tehsil_data`, `get_mws_data`, `get_mws_kyl_indicators`, `get_waterbodies_data_by_admin`, `get_waterbodies_by_latlon`, `get_admin_details_by_latlon`, `get_mwsid_by_latlon`) whenever possible — **do not** fetch geometries (`get_mws_geometries`, `get_village_geometries`, `get_waterbody_geometries`) or download raw GIS layers (`get_generated_layer_urls`) to run spatial operations unless actual map rendering or custom geometry computation is strictly necessary. Likewise, `get_mws_report` returns a human-readable HTML/PDF report for domain experts; use the tabular APIs above for actual data.
 
 The regular APIs already expose village names, tehsil/district/state names, pre-computed areas and indicators, and relational links between micro-watersheds, villages/Gram Panchayats (`mws_intersect_villages`, `village_gp`), and waterbodies (`mws_intersect_swb`, `MWS_UID` on waterbody records). LLM/MCP agents in particular should stay on the regular tabular/summary endpoints unless the user explicitly asks for polygons, GIS files, or map visualization.
 

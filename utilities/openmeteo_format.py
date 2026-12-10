@@ -424,7 +424,7 @@ TEHSIL_LIST_FIELD_HINTS = {
     "district_id": "soi_district_identifier",
     "district": "exact_district_name_for_dataset_routes",
     "app_enabled": "enabled_in_core_stack_app_kyl_ui",
-    "watershed_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+    "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
     "layer_count": "number_of_servable_geospatial_layers",
     "datasets": "boolean_availability_flag_per_dataset_key",
 }
@@ -437,7 +437,7 @@ DATASET_COVERAGE_FIELD_HINTS = {
     "missing_tehsils": "tehsils_without_dataset",
     "coverage_pct": "percentage_of_tehsils_with_dataset",
     "available": "boolean_dataset_availability_for_tehsil",
-    "watershed_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+    "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
 }
 
 
@@ -446,7 +446,7 @@ STATE_SUMMARY_FIELD_HINTS = {
     "tehsil": "exact_soi_tehsil_name",
     "district_id": "soi_district_identifier",
     "district": "exact_soi_district_name",
-    "watershed_count": "number_of_overlapping_micro_watersheds_aggregated",
+    "mws_count": "number_of_overlapping_micro_watersheds_aggregated",
     "total_mws_area_ha": "sum_of_overlapping_mws_areas_in_tehsil_ha",
     "time": "shared_annual_time_axis_when_identical_across_tehsils",
     "units": "unit_for_each_aggregated_field",
@@ -1217,6 +1217,86 @@ def _sort_dict_keys_with_priority(mapping, priority_keys=("uid", "mws_id", "vill
     }
 
 
+# Sheet-level and field-level definitions/legends returned alongside *_units
+# in get_tehsil_data and get_state_summary when those sheets/fields are present.
+_SHEET_LEVEL_METADATA_KEYS = frozenset({"lulc_classes"})
+
+TEHSIL_SHEET_FIELD_METADATA = {
+    "croppingdrought_kharif": {
+        "kharif_cropped_area": {
+            "unit": "% of 2017-2024 normal kharif area",
+            "formula": "(season kharif-sown share / 2017-2024 mean kharif-sown share) * 100",
+            "notes": (
+                "Values can legitimately exceed 100% in above-normal sowing years "
+                "(e.g. 117% = 17% above the 2017-2024 average). Per the Drought "
+                "Manual (§3.2.3.1), <= 75% is severe, < 85% is moderate, and "
+                ">= 85% is normal. In legacy GEE-generated drought layers, the "
+                "denominator was area ever sown in Kharif rather than the "
+                "2017-2024 average."
+            ),
+        },
+    },
+    "lulc_vector": {
+        "time": {
+            "notes": (
+                "Agricultural years 2017-2018 through 2025-2026 "
+                "(indexed by start year 2017-2025)."
+            ),
+        },
+        "lulc_classes": {
+            "notes": "LULC v4 Level 3 class areas in hectares (ha).",
+            "legend": {
+                "1": "Built-up",
+                "2": "Kharif water",
+                "3": "Kharif+Rabi water",
+                "4": "Kharif+Rabi+Zaid water",
+                "5": "Cropland",
+                "6": "Trees/Forest",
+                "7": "Barren land",
+                "8": "Single Kharif crop",
+                "9": "Single Non-Kharif crop",
+                "10": "Double crop",
+                "11": "Triple/Annual/Perennial crop",
+                "12": "Shrubs/Scrubs",
+            },
+        },
+    },
+}
+
+
+def tehsil_field_metadata_for_sheet(sheet_name, field_keys=None):
+    """Return field definitions/legends for one canonical tehsil sheet.
+
+    When ``field_keys`` is provided, field-specific entries are kept only if
+    that field is present in ``field_keys``; sheet-level entries (e.g.
+    ``lulc_classes``) are kept whenever ``field_keys`` is non-empty.
+    """
+    spec = TEHSIL_SHEET_FIELD_METADATA.get(_normalize_key_name(sheet_name))
+    if not spec:
+        return {}
+    if field_keys is None:
+        return json.loads(json.dumps(spec))
+    present = {str(k).lower() for k in field_keys}
+    if not present:
+        return {}
+    out = {}
+    for key, meta in spec.items():
+        if key in _SHEET_LEVEL_METADATA_KEYS or key.lower() in present:
+            out[key] = json.loads(json.dumps(meta))
+    return out
+
+
+def tehsil_field_metadata_for_sheets(tehsil_units):
+    """Return ``{sheet: field_metadata}`` for sheets in ``tehsil_units``."""
+    out = {}
+    for sheet, unit_map in (tehsil_units or {}).items():
+        keys = unit_map.keys() if isinstance(unit_map, dict) else ()
+        meta = tehsil_field_metadata_for_sheet(sheet, keys)
+        if meta:
+            out[sheet] = meta
+    return out
+
+
 def tehsil_structure_from_dict(payload):
     """Normalize tehsil sheet payloads into deterministically sorted sheets, rows, and units."""
     if not isinstance(payload, dict):
@@ -1270,12 +1350,14 @@ def tehsil_structure_from_dict(payload):
         tehsil_data[normalized_sheet] = normalized_rows
         tehsil_units[normalized_sheet] = _sort_dict_keys_with_priority(sheet_units)
 
-    return _finalize_openmeteo_block(
-        {
-            "tehsil_data": tehsil_data,
-            "tehsil_units": tehsil_units,
-        }
-    )
+    result = {
+        "tehsil_data": tehsil_data,
+        "tehsil_units": tehsil_units,
+    }
+    field_metadata = tehsil_field_metadata_for_sheets(tehsil_units)
+    if field_metadata:
+        result["tehsil_field_metadata"] = field_metadata
+    return _finalize_openmeteo_block(result)
 
 
 def fortnight_structure_from_mws(payload):

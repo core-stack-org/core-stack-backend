@@ -53,7 +53,7 @@ V2_NAMED_URLS = (
     "get_dataset_coverage_v2",
     "get_state_summary_v2",
     "generate_waterbodies_data_v2",
-    "generate_waterbody_data_v2",
+    "get_waterbodies_by_latlon_v2",
 )
 
 GEO = {
