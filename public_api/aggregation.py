@@ -9,6 +9,8 @@ from geoadmin.models import TehsilSOI
 from utilities.gee_utils import valid_gee_text
 from utilities.openmeteo_format import (
     STATE_SUMMARY_FIELD_HINTS,
+    tehsil_field_metadata_for_sheet,
+    tehsil_field_metadata_for_sheets,
     tehsil_structure_from_dict,
 )
 from utilities.renderers import round_floats
@@ -247,7 +249,7 @@ def aggregate_sheet_rows_to_tehsil(rows, sheet_units=None, uid_to_area=None):
     sheet_units = sheet_units if isinstance(sheet_units, dict) else {}
     if not isinstance(rows, list) or not rows:
         return (
-            {"watershed_count": 0, "total_mws_area_ha": None},
+            {"mws_count": 0, "total_mws_area_ha": None},
             {},
             {},
         )
@@ -372,7 +374,7 @@ def aggregate_sheet_rows_to_tehsil(rows, sheet_units=None, uid_to_area=None):
                 kept_units[key] = sheet_units[key]
 
         summary_obj = {
-            "watershed_count": len(rows),
+            "mws_count": len(rows),
             "total_mws_area_ha": total_area_ha,
             "annual": summary_annual,
         }
@@ -410,7 +412,7 @@ def aggregate_sheet_rows_to_tehsil(rows, sheet_units=None, uid_to_area=None):
             kept_units[key] = sheet_units[key]
 
     summary_obj = {
-        "watershed_count": len(rows),
+        "mws_count": len(rows),
         "total_mws_area_ha": total_area_ha,
         "values": values_out,
     }
@@ -453,6 +455,9 @@ def summarize_tehsil_payload(payload, uid_to_area=None):
         "aggregation_methods": aggregation_methods,
         "notes": [_OVERLAP_NOTE],
     }
+    field_metadata = tehsil_field_metadata_for_sheets(summary_units)
+    if field_metadata:
+        out["tehsil_field_metadata"] = field_metadata
     if "missing_datasets" in payload:
         out["missing_datasets"] = payload["missing_datasets"]
     return out
@@ -728,4 +733,7 @@ def build_state_summary(
     }
     if shared_time is not None:
         out["time"] = shared_time
+    field_metadata = tehsil_field_metadata_for_sheet(dataset_key, merged_units.keys())
+    if field_metadata:
+        out["field_metadata"] = field_metadata
     return out

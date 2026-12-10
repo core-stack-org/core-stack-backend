@@ -1259,6 +1259,120 @@ def get_waterbody_geometries_data(
     )
 
 
+_WGS84_GEOD = None
+
+
+def _get_wgs84_geod():
+    global _WGS84_GEOD
+    if _WGS84_GEOD is None:
+        from pyproj import Geod
+
+        _WGS84_GEOD = Geod(ellps="WGS84")
+    return _WGS84_GEOD
+
+
+WATERBODY_NEAREST_FIELD_UNITS = {
+    "UID": "id",
+    "MWS_UID": "id",
+    "mws_uid_list": "id_list",
+    "waterbody_name": "name",
+    "area": "ha",
+    "distance_m": "m",
+    "distance_km": "km",
+    "latitude": "degrees",
+    "longitude": "degrees",
+}
+
+
+def get_nearest_waterbodies_by_latlon(
+    state, district, block, *, lat, lon, limit=5, max_features=50000
+):
+    """Return the closest ``limit`` waterbodies in a tehsil to ``(lat, lon)``.
+
+    Computes exact geodesic distance (meters and kilometers) from ``(lat, lon)``
+    to the nearest point on each waterbody polygon boundary (``0`` if the point
+    lies inside or on the waterbody polygon).
+    """
+    from shapely.geometry import Point, shape
+    from shapely.ops import nearest_points
+
+    fc = get_waterbody_geometries_data(
+        state=state,
+        district=district,
+        block=block,
+        layer="waterbody",
+        max_features=max_features,
+    )
+    query_pt = Point(float(lon), float(lat))
+    geod = _get_wgs84_geod()
+
+    candidates = []
+    for feat in (fc or {}).get("features", []):
+        if not isinstance(feat, dict):
+            continue
+        raw_geom = feat.get("geometry")
+        if not raw_geom:
+            continue
+        try:
+            geom = shape(raw_geom)
+        except Exception:
+            continue
+        if geom.is_empty:
+            continue
+
+        if geom.covers(query_pt):
+            dist_m = 0.0
+        else:
+            _, nearest_pt = nearest_points(query_pt, geom)
+            _, _, dist_m = geod.inv(
+                float(lon), float(lat), float(nearest_pt.x), float(nearest_pt.y)
+            )
+            dist_m = abs(float(dist_m))
+
+        centroid = geom.centroid
+        props = feat.get("properties") or {}
+        record = {}
+        if props.get("UID") is not None:
+            record["UID"] = props["UID"]
+        if props.get("MWS_UID") is not None:
+            record["MWS_UID"] = props["MWS_UID"]
+        if props.get("mws_uid_list") is not None:
+            record["mws_uid_list"] = props["mws_uid_list"]
+        if props.get("waterbody_name") is not None:
+            record["waterbody_name"] = props["waterbody_name"]
+        if props.get("area_ored") is not None:
+            try:
+                record["area"] = round(float(props["area_ored"]), 2)
+            except (TypeError, ValueError):
+                record["area"] = props["area_ored"]
+        record["distance_m"] = round(dist_m, 2)
+        record["distance_km"] = round(dist_m / 1000.0, 2)
+        record["latitude"] = round(float(centroid.y), 6)
+        record["longitude"] = round(float(centroid.x), 6)
+        candidates.append((dist_m, str(record.get("UID") or ""), record))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    top_items = [item[2] for item in candidates[: int(limit)]]
+
+    present_keys = set()
+    for item in top_items:
+        present_keys.update(item.keys())
+    if present_keys:
+        units = {
+            k: v
+            for k, v in WATERBODY_NEAREST_FIELD_UNITS.items()
+            if k in present_keys
+        }
+    else:
+        units = {
+            k: v
+            for k, v in WATERBODY_NEAREST_FIELD_UNITS.items()
+            if k != "mws_uid_list"
+        }
+
+    return top_items, units
+
+
 def validate_excel_headers(file_obj, expected_headers):
     try:
         df = pd.read_excel(file_obj, nrows=0)

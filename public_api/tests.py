@@ -249,9 +249,12 @@ class GetMwsDataV2ApiTests(TestCase):
         self.assertEqual(response["Content-Type"].split(";")[0], "application/json")
 
         body = response.json()
-        self.assertEqual(set(body.keys()), {"status", "error_message", "data"})
+        self.assertEqual(
+            set(body.keys()), {"status", "error_message", "request", "data"}
+        )
         self.assertEqual(body["status"], "success")
         self.assertIsNone(body["error_message"])
+        self.assertEqual(body["request"], self.query)
         _assert_fortnight_inner_block(self, body["data"])
 
         # Round-trip JSON encoding of the live response body.
@@ -902,8 +905,16 @@ class WfsHelperAndP0FixesTests(TestCase):
         from nrm_app.urls import _PUBLIC_API_REDOC_DESCRIPTION
         from public_api.dataset_filters import TEHSIL_DATA_TYPE_DOCS
         from public_api.swagger_schemas import (
+            dataset_coverage_schema_v2,
+            list_tehsils_schema_v2,
             mws_geometries_schema_v2,
+            state_summary_schema_v2,
             tehsil_data_schema_v2,
+        )
+        from waterrejuvenation.swagger_schemas import (
+            waterbodies_by_admin_schema,
+            waterbodies_by_admin_schema_v2,
+            waterbody_geometries_schema_v2,
         )
 
         keys = [k for k, _ in TEHSIL_DATA_TYPE_DOCS]
@@ -912,9 +923,20 @@ class WfsHelperAndP0FixesTests(TestCase):
             _PUBLIC_API_REDOC_DESCRIPTION,
             tehsil_data_schema_v2["operation_description"],
             mws_geometries_schema_v2["operation_description"],
+            state_summary_schema_v2["operation_description"],
+            waterbodies_by_admin_schema["operation_description"],
+            waterbodies_by_admin_schema_v2["operation_description"],
+            waterbody_geometries_schema_v2["operation_description"],
         ):
             self.assertIn("overlapping", doc.lower())
-            self.assertIn("de-duplicate", doc.lower())
+            self.assertIn("de-duplicat", doc.lower())
+
+        for doc in (
+            list_tehsils_schema_v2["operation_description"],
+            dataset_coverage_schema_v2["operation_description"],
+        ):
+            self.assertIn("boundary mws overlap", doc.lower())
+            self.assertIn("mws_count", doc.lower())
 
 
 class PublicApiSchemaDocsTests(SimpleTestCase):
@@ -976,23 +998,80 @@ class PublicApiSchemaDocsTests(SimpleTestCase):
         self.assertIn("not a dataset coverage list", entry_desc)
         self.assertIn("pan-india", entry_desc)
 
-    def test_kharif_cropped_area_unit_and_docs_specify_normal_denominator(self):
+    def test_kharif_cropped_area_and_lulc_metadata_in_response_not_swagger_prose(self):
         import json
         from pathlib import Path
 
+        from public_api.aggregation import summarize_tehsil_payload
+        from public_api.dataset_filters import (
+            filter_tehsil_fields,
+            filter_tehsil_payload,
+        )
         from public_api.swagger_schemas import tehsil_data_schema_v2
         from utilities.openmeteo_format import tehsil_structure_from_dict
 
         structured = tehsil_structure_from_dict(
             {
                 "croppingDrought_kharif": [
-                    {"uid": "13_1", "kharif_cropped_area_percent_2024": 117.2}
-                ]
+                    {
+                        "uid": "13_1",
+                        "kharif_cropped_area_percent_2024": 117.2,
+                        "mild_2024": 1.0,
+                    }
+                ],
+                "lulc_vector": [
+                    {"uid": "13_1", "barrenlands_area_in_ha_2024": 5.0}
+                ],
+                "stream_order": [{"uid": "13_1", "stream_order": 3}],
             }
         )
         unit = structured["tehsil_units"]["croppingdrought_kharif"]["kharif_cropped_area"]
         self.assertEqual(unit, "% of 2017-2024 normal kharif area")
-        self.assertIn("2017-2024 normal", tehsil_data_schema_v2["operation_description"])
+
+        # Field definitions & LULC legend are returned in the response metadata.
+        meta = structured["tehsil_field_metadata"]
+        self.assertIn("2017-2024 normal", meta["croppingdrought_kharif"]["kharif_cropped_area"]["unit"])
+        self.assertIn("Drought Manual", meta["croppingdrought_kharif"]["kharif_cropped_area"]["notes"])
+        self.assertEqual(len(meta["lulc_vector"]["lulc_classes"]["legend"]), 12)
+        self.assertEqual(meta["lulc_vector"]["lulc_classes"]["legend"]["1"], "Built-up")
+        self.assertNotIn("stream_order", meta)
+
+        # Filtering sheets or fields trims tehsil_field_metadata accordingly.
+        only_stream = filter_tehsil_payload(structured, {"stream_order"})
+        self.assertNotIn("tehsil_field_metadata", only_stream)
+
+        only_mild = filter_tehsil_fields(
+            filter_tehsil_payload(structured, {"croppingdrought_kharif"}), ["mild"]
+        )
+        self.assertNotIn("tehsil_field_metadata", only_mild)
+
+        # Tehsil summary preserves tehsil_field_metadata.
+        summarized = summarize_tehsil_payload(structured, uid_to_area={"13_1": 100.0})
+        self.assertIn("croppingdrought_kharif", summarized["tehsil_field_metadata"])
+        self.assertIn("lulc_vector", summarized["tehsil_field_metadata"])
+
+        # State summary helper builds sheet-level field_metadata when applicable.
+        from utilities.openmeteo_format import tehsil_field_metadata_for_sheet
+
+        drought_meta = tehsil_field_metadata_for_sheet(
+            "croppingdrought_kharif", ["kharif_cropped_area", "mild"]
+        )
+        self.assertIn("kharif_cropped_area", drought_meta)
+        self.assertEqual(
+            tehsil_field_metadata_for_sheet("croppingdrought_kharif", ["mild"]), {}
+        )
+        lulc_meta = tehsil_field_metadata_for_sheet(
+            "lulc_vector", ["time", "barrenlands_area"]
+        )
+        self.assertIn("lulc_classes", lulc_meta)
+        self.assertIn("time", lulc_meta)
+
+        # Swagger description stays clean: no hardcoded field prose or giant sheet table.
+        desc = tehsil_data_schema_v2["operation_description"]
+        self.assertIn("tehsil_field_metadata", desc)
+        self.assertIn("list_tehsils", desc)
+        self.assertNotIn("Key field definitions", desc)
+        self.assertNotIn("| ``data`` value |", desc)
 
         dd_path = (
             Path(__file__).resolve().parent
@@ -1057,21 +1136,54 @@ class PublicApiSchemaDocsTests(SimpleTestCase):
         from public_api.swagger_schemas import (
             generated_layer_urls_schema_v2,
             mws_geometries_schema_v2,
+            mws_report_urls_schema,
+            mws_report_urls_schema_v2,
             village_geometries_schema_v2,
         )
         from waterrejuvenation.swagger_schemas import waterbody_geometries_schema_v2
 
         self.assertIn("prefer tabular apis", _PUBLIC_API_REDOC_DESCRIPTION.lower())
         self.assertIn("mws_intersect_villages", _PUBLIC_API_REDOC_DESCRIPTION.lower())
+        self.assertIn("get_mws_report", _PUBLIC_API_REDOC_DESCRIPTION.lower())
         for schema in (
             generated_layer_urls_schema_v2,
             mws_geometries_schema_v2,
             village_geometries_schema_v2,
             waterbody_geometries_schema_v2,
+            mws_report_urls_schema,
+            mws_report_urls_schema_v2,
         ):
             desc = schema["operation_description"].lower()
             self.assertIn("when to use", desc)
             self.assertIn("get_tehsil_data", desc)
+
+        for schema in (mws_report_urls_schema, mws_report_urls_schema_v2):
+            desc = schema["operation_description"].lower()
+            self.assertIn("expert", desc)
+            self.assertIn("tabular api", desc)
+
+    def test_latlon_schemas_use_plain_latitude_longitude_without_wgs84(self):
+        from public_api.swagger_schemas import (
+            admin_by_latlon_schema,
+            admin_by_latlon_schema_v2,
+            latitude_param,
+            longitude_param,
+            mws_by_latlon_schema,
+            mws_by_latlon_schema_v2,
+        )
+
+        for schema in (
+            admin_by_latlon_schema,
+            admin_by_latlon_schema_v2,
+            mws_by_latlon_schema,
+            mws_by_latlon_schema_v2,
+        ):
+            desc = schema["operation_description"]
+            self.assertNotIn("wgs84", desc.lower())
+            self.assertIn("latitude and longitude", desc.lower())
+
+        for param in (latitude_param, longitude_param):
+            self.assertNotIn("wgs84", param.description.lower())
 
 
 class GeoNameValidationAndInventoryTests(SimpleTestCase):
@@ -1116,7 +1228,7 @@ class GeoNameValidationAndInventoryTests(SimpleTestCase):
         for bad in invalid_names:
             self.assertFalse(is_valid_string(bad), f"Expected invalid: {bad!r}")
 
-    def test_inspect_xlsx_metadata_reads_non_empty_sheets_and_watershed_count(self):
+    def test_inspect_xlsx_metadata_reads_non_empty_sheets_and_mws_count(self):
         import os
         import tempfile
         import zipfile
@@ -1227,7 +1339,7 @@ class GeoNameValidationAndInventoryTests(SimpleTestCase):
                     "district_id": 456,
                     "district": "Amritsar",
                     "app_enabled": False,
-                    "watershed_count": 62,
+                    "mws_count": 62,
                     "layer_count": 1,
                     "datasets": {"croppingintensity_annual": True, "kyl_indicators": True},
                 }
@@ -1692,7 +1804,7 @@ class TehsilAndStateSummaryTests(SimpleTestCase):
         summary, kept_units, methods = aggregate_sheet_rows_to_tehsil(
             annual_rows, sheet_units=units, uid_to_area=area_map
         )
-        self.assertEqual(summary["watershed_count"], 2)
+        self.assertEqual(summary["mws_count"], 2)
         self.assertEqual(summary["total_mws_area_ha"], 400.0)
         self.assertEqual(summary["annual"]["time"], ["2023", "2024"])
         # 2024 ignores None from 13_2 -> returns 200.0 from 13_1
@@ -1761,7 +1873,7 @@ class TehsilAndStateSummaryTests(SimpleTestCase):
         data = resp.data["data"]
         self.assertEqual(data["summary_level"], "tehsil")
         sheet = data["tehsil_data"]["croppingdrought_kharif"]
-        self.assertEqual(sheet["watershed_count"], 2)
+        self.assertEqual(sheet["mws_count"], 2)
         self.assertEqual(sheet["total_mws_area_ha"], 400.0)
         # 2023: (100*2 + 300*6)/400 = 5.0; 2024: (100*4 + 300*0)/400 = 1.0
         self.assertEqual(sheet["annual"], {"time": ["2023", "2024"], "mild": [5.0, 1.0]})

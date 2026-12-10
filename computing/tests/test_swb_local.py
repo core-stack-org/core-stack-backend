@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, call, patch
 import pandas as pd
 from django.test import SimpleTestCase
 
-from computing.layer_dependency.layer_generation_in_order import get_args, load_map_config
+from computing.layer_dependency.layer_generation_in_order import (
+    EXTERNAL_CONFIG_DIR,
+    MAP_CONFIG_FILES,
+    get_args,
+    load_map_config,
+)
 from computing.surface_water_bodies.area_utils import add_area_ored_to_gdf
 from computing.surface_water_bodies.swb_local import (
     _build_swb2_gdf,
@@ -287,6 +292,11 @@ class LocalSwbContinuationTests(SimpleTestCase):
         self.assertIn("overwrite", signature(generate_swb_layer_local.run).parameters)
 
     def test_local_map_runs_swb_without_generated_gee_dependencies(self):
+        # The map is generated data under data/ (gitignored), so it only
+        # exists on machines that have built it.
+        map_path = Path(EXTERNAL_CONFIG_DIR, "local", MAP_CONFIG_FILES["local"])
+        if not map_path.is_file():
+            self.skipTest(f"{map_path} not present")
         swb_node = next(
             node
             for node in load_map_config("dynamic_layers", compute="local")

@@ -99,7 +99,7 @@ def _inspect_xlsx_metadata(xlsx_path):
     Read sheet names and row counts directly from an ``.xlsx`` ZIP archive
     without parsing cell values.
 
-    Returns ``(frozenset_of_available_canonical_sheets, watershed_count_or_None)``.
+    Returns ``(frozenset_of_available_canonical_sheets, mws_count_or_None)``.
     """
     cache_key = _file_cache_key(xlsx_path)
     if cache_key is not None:
@@ -156,17 +156,17 @@ def _inspect_xlsx_metadata(xlsx_path):
     except (OSError, zipfile.BadZipFile, ET.ParseError, ValueError):
         return frozenset(), None
 
-    watershed_count = None
+    mws_count = None
     for sheet_key in _MWS_COUNT_FALLBACK_SHEETS:
         if sheet_key in sheet_row_counts:
-            watershed_count = sheet_row_counts[sheet_key]
+            mws_count = sheet_row_counts[sheet_key]
             break
 
-    if watershed_count and watershed_count > 0:
+    if mws_count and mws_count > 0:
         for zero_sheet in _ZERO_DEFAULT_SHEETS:
             available_sheets.add(zero_sheet)
 
-    result = (frozenset(available_sheets), watershed_count)
+    result = (frozenset(available_sheets), mws_count)
     if cache_key is not None:
         _cache_set(_WORKBOOK_META_CACHE, cache_key, result)
     return result
@@ -181,7 +181,7 @@ def _inspect_json_workbook_metadata(json_path):
             return cached
 
     available_sheets = set()
-    watershed_count = None
+    mws_count = None
     try:
         with open(json_path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -193,13 +193,13 @@ def _inspect_json_workbook_metadata(json_path):
                     available_sheets.add(canonical_tehsil_data_token(key))
             uids = _extract_mws_uids_from_tehsil_json(data)
             if uids:
-                watershed_count = len(uids)
+                mws_count = len(uids)
                 for zero_sheet in _ZERO_DEFAULT_SHEETS:
                     available_sheets.add(zero_sheet)
     except (OSError, json.JSONDecodeError, ValueError):
         return frozenset(), None
 
-    result = (frozenset(available_sheets), watershed_count)
+    result = (frozenset(available_sheets), mws_count)
     if cache_key is not None:
         _cache_set(_WORKBOOK_META_CACHE, cache_key, result)
     return result
@@ -207,7 +207,7 @@ def _inspect_json_workbook_metadata(json_path):
 
 def inspect_tehsil_workbook(state_slug, district_slug, tehsil_slug):
     """
-    Return ``(available_canonical_sheets_frozenset, watershed_count_or_None)``
+    Return ``(available_canonical_sheets_frozenset, mws_count_or_None)``
     for a tehsil using fast ZIP header inspection (or JSON fallback).
     """
     file_path, exists = excel_file_exists(state_slug, district_slug, tehsil_slug)
@@ -345,7 +345,7 @@ def _compute_tehsil_flags(
     selected_keys,
     *,
     need_workbook=True,
-    need_watershed_count=True,
+    need_mws_count=True,
 ):
     state_slug = valid_gee_text(state_obj.state_name.lower())
     district_slug = valid_gee_text(district_obj.district_name.lower())
@@ -355,16 +355,16 @@ def _compute_tehsil_flags(
     sheet_keys_selected = selected_set - set(EXTRA_COVERAGE_DATASET_KEYS)
 
     sheets = frozenset()
-    watershed_count = None
-    if need_workbook and (sheet_keys_selected or need_watershed_count):
-        sheets, watershed_count = inspect_tehsil_workbook(
+    mws_count = None
+    if need_workbook and (sheet_keys_selected or need_mws_count):
+        sheets, mws_count = inspect_tehsil_workbook(
             state_slug, district_slug, tehsil_slug
         )
 
     kyl_path = None
     kyl_exists = False
     if "kyl_indicators" in selected_set or (
-        need_watershed_count and watershed_count is None
+        need_mws_count and mws_count is None
     ):
         kyl_path, kyl_exists = _resolve_stats_excel_file(
             state_slug,
@@ -372,8 +372,8 @@ def _compute_tehsil_flags(
             tehsil_slug,
             f"{district_slug}_{tehsil_slug}_KYL_filter_data.json",
         )
-        if need_watershed_count and watershed_count is None and kyl_exists and kyl_path:
-            watershed_count = _count_kyl_mws(kyl_path)
+        if need_mws_count and mws_count is None and kyl_exists and kyl_path:
+            mws_count = _count_kyl_mws(kyl_path)
 
     extra_flags = {}
     if "kyl_indicators" in selected_set:
@@ -444,7 +444,7 @@ def _compute_tehsil_flags(
             and district_obj.active_status
             and tehsil_obj.active_status
         ),
-        "watershed_count": watershed_count,
+        "mws_count": mws_count,
         "layer_count": len(layer_summary.layer_names),
         "datasets": datasets,
     }
@@ -481,7 +481,7 @@ def _resolve_state_and_district(state_name, district_name=None):
 def list_tehsils_inventory(state_name, district_name=None, requested_datasets=None):
     """
     List every SOI tehsil in ``state_name`` (optionally narrowed to ``district_name``)
-    along with its ID, watershed count, servable layer count, app-enabled flag,
+    along with its ID, micro-watershed count, servable layer count, app-enabled flag,
     and per-dataset availability booleans.
     """
     selected_keys = (
@@ -556,7 +556,7 @@ def get_dataset_coverage_summary(dataset_token, state_name=None, district_name=N
                     "district_id": entry["district_id"],
                     "district": entry["district"],
                     "available": avail,
-                    "watershed_count": entry["watershed_count"],
+                    "mws_count": entry["mws_count"],
                 }
             )
         total = len(tehsil_rows)
@@ -618,7 +618,7 @@ def get_dataset_coverage_summary(dataset_token, state_name=None, district_name=N
             layer_index.get(tehsil_obj.id, _EMPTY_LAYER_SUMMARY),
             (dataset_key,),
             need_workbook=need_workbook,
-            need_watershed_count=False,
+            need_mws_count=False,
         )
         bucket["total_tehsils"] += 1
         total_all += 1

@@ -3405,6 +3405,16 @@ def sync_local_layers_to_geoserver(request):
     from computing.pending_geoserver_sync import queue_unsynced_layers
 
     d = request.data
+    swap_stac = (
+        parse_bool(d.get("swap_stac_to_geoserver"))
+        if "swap_stac_to_geoserver" in d and d.get("swap_stac_to_geoserver") is not None
+        else None
+    )
+    upload_stac_to_s3 = (
+        parse_bool(d.get("upload_stac_to_s3"))
+        if "upload_stac_to_s3" in d and d.get("upload_stac_to_s3") is not None
+        else None
+    )
     try:
         summary = queue_unsynced_layers(
             d.get("state"),
@@ -3417,6 +3427,8 @@ def sync_local_layers_to_geoserver(request):
             force=parse_bool(d.get("force", False)),
             sync_boundaries=not parse_bool(d.get("skip_boundaries", False)),
             skip_stac=parse_bool(d.get("skip_stac", True)),
+            swap_stac_to_geoserver=swap_stac,
+            upload_stac_to_s3=upload_stac_to_s3,
         )
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)

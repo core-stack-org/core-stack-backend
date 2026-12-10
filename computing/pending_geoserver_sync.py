@@ -712,6 +712,47 @@ def _queue_gee_entries(entries, dry_run, gee_account_id, skip_stac=True):
     return summary
 
 
+def _queue_stac_swaps(
+    tehsils,
+    dry_run,
+    *,
+    upload_to_s3=None,
+    keep_local_alternate=True,
+):
+    """Queue 0-GeoServer-load STAC URL swaps (local -> GeoServer) for tehsils."""
+    from computing.tasks import GEOSERVER_QUEUE, swap_tehsil_stac_to_geoserver_task
+
+    sorted_tehsils = sorted(set(tehsils))
+    queued_items = []
+    for t_state, t_district, t_block in sorted_tehsils:
+        item = {
+            "state": t_state,
+            "district": t_district,
+            "block": t_block,
+        }
+        if not dry_run:
+            kwargs = {
+                "state": t_state,
+                "district": t_district,
+                "block": t_block,
+                "keep_local_alternate": keep_local_alternate,
+            }
+            if upload_to_s3 is not None:
+                kwargs["upload_to_s3"] = bool(upload_to_s3)
+            res = swap_tehsil_stac_to_geoserver_task.apply_async(
+                kwargs=kwargs,
+                queue=GEOSERVER_QUEUE,
+            )
+            item["task_id"] = res.id
+        queued_items.append(item)
+
+    return {
+        "enabled": True,
+        "queued": len(queued_items),
+        "tehsils": queued_items,
+    }
+
+
 def queue_unsynced_layers(
     state=None,
     district=None,
@@ -723,6 +764,8 @@ def queue_unsynced_layers(
     force=False,
     sync_boundaries=True,
     skip_stac=True,
+    swap_stac_to_geoserver=None,
+    upload_stac_to_s3=None,
 ):
     """
     Queue the GeoServer push of every unsynced layer of active tehsils,
@@ -730,6 +773,13 @@ def queue_unsynced_layers(
     re-pushes layers already marked as synced too. ``sync_boundaries=False``
     skips the per-tehsil admin/MWS boundary push (use when they are already on
     GeoServer).
+
+    When ``swap_stac_to_geoserver`` is True (or left ``None`` while
+    ``skip_stac=False``, e.g. when "Sync with STAC" is toggled on in the admin
+    dashboard), a lightweight ``swap_tehsil_stac_to_geoserver`` task is queued
+    on ``GEOSERVER_QUEUE`` after the layer pushes so any existing local-serving
+    STAC item URLs for the tehsil are swapped to GeoServer WCS/WFS URLs with
+    zero GeoServer load.
 
     ``source`` is "local", "gee" or "all". The top-level keys describe locally
     generated layers; GEE-generated layers are under ``gee``.
@@ -761,6 +811,22 @@ def queue_unsynced_layers(
     summary["gee"] = _queue_gee_entries(
         gee_entries, dry_run, gee_account_id, skip_stac=skip_stac
     )
+
+    should_swap = (not skip_stac) if swap_stac_to_geoserver is None else bool(swap_stac_to_geoserver)
+    if should_swap:
+        swap_tehsils = {
+            (e["state"], e["district"], e["block"])
+            for e in (local_entries + gee_entries)
+            if e.get("state") and e.get("district") and e.get("block")
+        }
+        if not swap_tehsils and state and district and block:
+            swap_tehsils.add((state, district, block))
+        summary["stac_swap"] = _queue_stac_swaps(
+            swap_tehsils,
+            dry_run,
+            upload_to_s3=upload_stac_to_s3,
+        )
+
     summary["dry_run"] = dry_run
     summary["force"] = force
     return summary

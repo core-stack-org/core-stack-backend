@@ -285,3 +285,74 @@ class GeeAndSyncFilterTests(SimpleTestCase):
         )
         with self.assertRaisesMessage(ValueError, "Unknown pipeline 'bad'."):
             fetch_unsynced_layers(layer_type="bad")
+
+
+class LeakPreventionTests(SimpleTestCase):
+    @patch("utilities.geoserver_utils.Geoserver")
+    def test_terrain_clusters_push_respects_closed_gate(self, mock_gs):
+        from computing.terrain_descriptor.terrain_clusters_local import (
+            _push_vector_to_geoserver,
+        )
+
+        with gate.geoserver_sync_context(False, *LOCATION):
+            result = _push_vector_to_geoserver(
+                gdf=None, layer_name="pune_mulshi_paud_cluster", local_path="/tmp/x.gpkg"
+            )
+        self.assertTrue(result["skipped"])
+        mock_gs.assert_not_called()
+
+    @patch("computing.local_compute_helper._push_to_geoserver_targets")
+    def test_direct_local_push_and_boundary_sync_respect_closed_gate(self, mock_push):
+        from computing.local_compute_helper import (
+            push_local_raster_to_geoserver,
+            push_local_vector_to_geoserver,
+            sync_tehsil_boundaries_to_geoserver,
+        )
+
+        with gate.geoserver_sync_context(False, *LOCATION):
+            r_vec = push_local_vector_to_geoserver("/tmp/a", "a", "ws")
+            r_ras = push_local_raster_to_geoserver("/tmp/a.tif", "a", "ws")
+            r_bnd = sync_tehsil_boundaries_to_geoserver(*LOCATION)
+        self.assertTrue(r_vec["skipped"])
+        self.assertTrue(r_ras["skipped"])
+        self.assertTrue(r_bnd["skipped"])
+        mock_push.assert_not_called()
+
+    @patch("computing.STAC_specs.stac_collection.generate_stac_collection_task.apply_async")
+    @patch("computing.signals.stac_task_kwargs_for_layer")
+    def test_stac_signal_skips_inactive_tehsil(self, mock_kwargs, mock_apply_async):
+        from computing.signals import trigger_stac_on_geoserver_sync
+
+        mock_kwargs.return_value = {
+            "layer_type": "vector",
+            "state": "Bihar",
+            "district": "Banka",
+            "block": "Banka",
+            "layer_name": "terrain_vector",
+            "start_year": "",
+            "end_year": "",
+            "upload_to_s3": False,
+            "overwrite_metadata": False,
+            "layer_id": 42,
+        }
+
+        inactive_layer = SimpleNamespace(
+            id=42,
+            is_sync_to_geoserver=True,
+            is_stac_specs_generated=False,
+            state=SimpleNamespace(active_status=True),
+            district=SimpleNamespace(active_status=True),
+            block=SimpleNamespace(active_status=False),
+        )
+        with override_settings(STAC_AUTO_TRIGGER_ON_SYNC=True):
+            trigger_stac_on_geoserver_sync(
+                None, inactive_layer, created=False, update_fields=["is_sync_to_geoserver"]
+            )
+            mock_apply_async.assert_not_called()
+
+            inactive_layer.block.active_status = True
+            trigger_stac_on_geoserver_sync(
+                None, inactive_layer, created=False, update_fields=["is_sync_to_geoserver"]
+            )
+            mock_apply_async.assert_called_once()
+

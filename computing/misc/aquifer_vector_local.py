@@ -359,6 +359,7 @@ def run_aquifer_vector_local(
     )
     print(f"Saved local aquifer vector: {asset_id}")
 
+    geoserver_response = None
     if push_to_geoserver:
         geoserver_response = push_shape_to_geoserver(
             os.path.splitext(asset_id)[0],
@@ -373,8 +374,6 @@ def run_aquifer_vector_local(
             return False
 
     if sync_layer_metadata and state and district and block:
-        from computing.STAC_specs import generate_STAC_layerwise
-
         layer_id = save_layer_info_to_db(
             state=state,
             district=district,
@@ -384,18 +383,15 @@ def run_aquifer_vector_local(
             dataset_name="Aquifer",
             misc={"is_generated_locally": True},
         )
-        if layer_id and push_to_geoserver:
+        synced = bool(
+            push_to_geoserver
+            and not (
+                isinstance(geoserver_response, dict)
+                and geoserver_response.get("skipped")
+            )
+        )
+        if layer_id and synced:
             update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
-            layer_stac_generated = generate_STAC_layerwise.generate_vector_stac(
-                state=state,
-                district=district,
-                block=block,
-                layer_name="aquifer_vector",
-            )
-            update_layer_sync_status(
-                layer_id=layer_id,
-                is_stac_specs_generated=layer_stac_generated,
-            )
 
     return True
 

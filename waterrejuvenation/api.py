@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import os
 from datetime import datetime, timezone
 
@@ -8,6 +9,7 @@ from django.http import HttpResponse
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import schema
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
 from nrm_app.settings import (
@@ -28,8 +30,7 @@ from .models import WaterbodiesDesiltingLog
 from .swagger_schemas import (
     waterbodies_by_admin_schema,
     waterbodies_by_admin_schema_v2,
-    waterbodies_by_uuid,
-    waterbodies_by_uuid_schema_v2,
+    waterbodies_by_latlon_schema_v2,
     waterbody_geometries_schema,
     waterbody_geometries_schema_v2,
 )
@@ -37,6 +38,7 @@ from .utils import (
     WaterbodyGeoServerError,
     WaterbodyLayerNotFoundError,
     get_merged_waterbodies_with_zoi,
+    get_nearest_waterbodies_by_latlon,
     get_waterbody_geometries_data,
     resolve_waterbody_merged_path,
 )
@@ -59,9 +61,14 @@ def _error_response(message, http_status, details=None, code=None, layer=None):
 
 
 def _success_response_for_admin(
-    merged_data, state_norm, district_l, block_l, request=None
+    items, state_norm, district_l, block_l, request=None, missing_uids=None
 ):
-    data = list(merged_data.values()) if isinstance(merged_data, dict) else []
+    if isinstance(items, dict):
+        data = list(items.values())
+    elif isinstance(items, list):
+        data = items
+    else:
+        data = []
     timeseries_data = [waterbody_structure_from_dict(item) for item in data]
     req_params = echo_query_params(request) if request is not None else None
     body = success_envelope(timeseries_data, request_params=req_params)
@@ -70,39 +77,32 @@ def _success_response_for_admin(
         "district": district_l,
         "tehsil": block_l,
     }
+    if missing_uids:
+        body["missing_uids"] = list(missing_uids)
     return Response(round_floats(body, precision=2), status=status.HTTP_200_OK)
 
 
-def _success_response_for_uid(
-    item, uid, state_norm, district_l, block_l, request=None
-):
-    req_params = echo_query_params(request) if request is not None else None
-    body = success_envelope(
-        waterbody_structure_from_dict(item), request_params=req_params
+def _extract_uid_list(request):
+    """Parse optional waterbody UID filter from ``uid`` (or ``uids``) query params.
+
+    Supports single, comma-separated, and repeated parameters, e.g.:
+    ``uid=1306013``, ``uid=1306013,1306007``, or
+    ``uid=1306013&uid=1306007``.
+    """
+    raw_values = list(request.query_params.getlist("uid")) + list(
+        request.query_params.getlist("uids")
     )
-    body["uid"] = str(uid)
-    body["location"] = {
-        "state": state_norm,
-        "district": district_l,
-        "tehsil": block_l,
-    }
-    return Response(round_floats(body, precision=2), status=status.HTTP_200_OK)
-
-
-def _success_response_for_admin_v2(
-    merged_data, state_norm, district_l, block_l, request=None
-):
-    return _success_response_for_admin(
-        merged_data, state_norm, district_l, block_l, request=request
-    )
-
-
-def _success_response_for_uid_v2(
-    item, uid, state_norm, district_l, block_l, request=None
-):
-    return _success_response_for_uid(
-        item, uid, state_norm, district_l, block_l, request=request
-    )
+    uids = []
+    seen = set()
+    for raw in raw_values:
+        if raw is None:
+            continue
+        for part in str(raw).split(","):
+            token = part.strip()
+            if token and token not in seen:
+                seen.add(token)
+                uids.append(token)
+    return uids
 
 
 def _extract_admin_params(request):
@@ -229,8 +229,9 @@ def _get_uid_item(merged_data, uid):
     return uid_str, item
 
 
-def _handle_waterbodies_request(request, require_uid=False):
-    state, district, block, uid = _extract_admin_params(request)
+def _handle_waterbodies_request(request):
+    state, district, block, _ = _extract_admin_params(request)
+    requested_uids = _extract_uid_list(request)
     regenerate = str(request.query_params.get("regenerate", "")).lower() in {
         "1",
         "true",
@@ -240,11 +241,6 @@ def _handle_waterbodies_request(request, require_uid=False):
     if not state or not district or not block:
         return _error_response(
             "'state', 'district' and 'tehsil' (or 'block') parameters are required.",
-            status.HTTP_400_BAD_REQUEST,
-        )
-    if require_uid and not uid:
-        return _error_response(
-            "'uid' parameter is required.",
             status.HTTP_400_BAD_REQUEST,
         )
 
@@ -302,24 +298,36 @@ def _handle_waterbodies_request(request, require_uid=False):
             layer=primary_layer,
         )
 
-    if uid:
-        uid_str, item = _get_uid_item(merged_data, uid)
-        if item is None:
+    if requested_uids:
+        matched_items = []
+        missing_uids = []
+        for req_uid in requested_uids:
+            uid_str, item = _get_uid_item(merged_data, req_uid)
+            if item is None:
+                missing_uids.append(uid_str)
+            else:
+                matched_items.append(item)
+        if not matched_items:
+            missing_label = (
+                f"UID '{missing_uids[0]}'"
+                if len(missing_uids) == 1
+                else "UIDs " + ", ".join(f"'{u}'" for u in missing_uids)
+            )
             return _error_response(
-                f"UID '{uid}' not found for state={state_norm}, district={district_l}, tehsil={block_l}.",
+                f"{missing_label} not found for state={state_norm}, district={district_l}, tehsil={block_l}.",
                 status.HTTP_404_NOT_FOUND,
             )
-        return _success_response_for_uid(
-            item=item,
-            uid=uid_str,
+        return _success_response_for_admin(
+            items=matched_items,
             state_norm=state_norm,
             district_l=district_l,
             block_l=block_l,
             request=request,
+            missing_uids=missing_uids or None,
         )
 
     return _success_response_for_admin(
-        merged_data=merged_data,
+        items=merged_data,
         state_norm=state_norm,
         district_l=district_l,
         block_l=block_l,
@@ -327,8 +335,8 @@ def _handle_waterbodies_request(request, require_uid=False):
     )
 
 
-def _handle_waterbodies_request_v2(request, require_uid=False):
-    return _handle_waterbodies_request(request, require_uid=require_uid)
+def _handle_waterbodies_request_v2(request):
+    return _handle_waterbodies_request(request)
 
 
 @swagger_auto_schema(**waterbodies_by_admin_schema)
@@ -345,20 +353,6 @@ def get_waterbodies_by_admin_and_uid(request):
         )
 
 
-@swagger_auto_schema(**waterbodies_by_uuid)
-@api_security_check(auth_type="API_key")
-def get_waterbodies_by_uid(request):
-    try:
-        return _handle_waterbodies_request(request, require_uid=True)
-    except Exception as exc:
-        print(f"Unexpected error in get_waterbodies_by_uid: {exc}")
-        return _error_response(
-            "Internal server error while retrieving waterbody data.",
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            details=str(exc),
-        )
-
-
 @swagger_auto_schema(**waterbodies_by_admin_schema_v2)
 @api_security_check(auth_type="API_key")
 def get_waterbodies_by_admin_and_uid_v2(request):
@@ -366,20 +360,6 @@ def get_waterbodies_by_admin_and_uid_v2(request):
         return _handle_waterbodies_request_v2(request)
     except Exception as exc:
         print(f"Unexpected error in get_waterbodies_by_admin_and_uid_v2: {exc}")
-        return _error_response(
-            "Internal server error while retrieving waterbody data.",
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            details=str(exc),
-        )
-
-
-@swagger_auto_schema(**waterbodies_by_uuid_schema_v2)
-@api_security_check(auth_type="API_key")
-def get_waterbodies_by_uid_v2(request):
-    try:
-        return _handle_waterbodies_request_v2(request, require_uid=True)
-    except Exception as exc:
-        print(f"Unexpected error in get_waterbodies_by_uid_v2: {exc}")
         return _error_response(
             "Internal server error while retrieving waterbody data.",
             status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -455,7 +435,7 @@ def _handle_waterbody_geometries_request(request, *, wrap_v2=False):
 @swagger_auto_schema(**waterbody_geometries_schema)
 @api_security_check(auth_type="API_key")
 def get_waterbody_geometries(request):
-    """v1: raw GeoJSON FeatureCollection for waterbody or ZOI polygons."""
+    """v1: raw GeoJSON FeatureCollection for waterbody and ZOI polygons."""
     try:
         return _handle_waterbody_geometries_request(request, wrap_v2=False)
     except Exception as exc:
@@ -476,6 +456,145 @@ def get_waterbody_geometries_v2(request):
         print(f"Unexpected error in get_waterbody_geometries_v2: {exc}")
         return _error_response(
             "Internal server error while fetching waterbody geometries.",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**waterbodies_by_latlon_schema_v2)
+@api_security_check(auth_type="API_key")
+def get_waterbodies_by_latlon_v2(request):
+    """v2: Return closest waterbodies (default 5) and geodesic distances for a lat/lon."""
+    try:
+        from public_api.views import get_location_info_by_lat_lon
+
+        lat_param = request.query_params.get("latitude")
+        lon_param = request.query_params.get("longitude")
+        if lat_param is None or lon_param is None:
+            return _error_response(
+                "Both 'latitude' and 'longitude' parameters are required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            lat = float(lat_param)
+            lon = float(lon_param)
+        except (ValueError, TypeError):
+            return _error_response(
+                "Latitude and longitude must be valid numbers(float).",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        if not (
+            math.isfinite(lat)
+            and math.isfinite(lon)
+            and -90 <= lat <= 90
+            and -180 <= lon <= 180
+        ):
+            return _error_response(
+                "Latitude must be between -90 and 90, longitude must be between -180 and 180.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        limit_raw = request.query_params.get("limit")
+        limit = 5
+        if limit_raw is not None and str(limit_raw).strip() != "":
+            try:
+                limit = int(str(limit_raw).strip())
+            except (ValueError, TypeError):
+                return _error_response(
+                    "'limit' must be an integer between 1 and 50.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            if not (1 <= limit <= 50):
+                return _error_response(
+                    "'limit' must be an integer between 1 and 50.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+
+        admin_info = get_location_info_by_lat_lon(lat, lon)
+        if isinstance(admin_info, Response):
+            err_data = admin_info.data if hasattr(admin_info, "data") else {}
+            message = (
+                err_data.get("error")
+                or err_data.get("message")
+                or "Unable to retrieve location data for the given coordinates."
+            )
+            return _error_response(
+                message,
+                admin_info.status_code,
+                details=err_data,
+                code=err_data.get("code"),
+            )
+
+        state = admin_info.get("State", "")
+        district = admin_info.get("District", "")
+        tehsil = admin_info.get("Tehsil", "")
+        if not state or not district or not tehsil:
+            return _error_response(
+                "Unable to resolve administrative location for the given coordinates.",
+                status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            waterbodies, units = get_nearest_waterbodies_by_latlon(
+                state=state,
+                district=district,
+                block=tehsil,
+                lat=lat,
+                lon=lon,
+                limit=limit,
+            )
+        except WaterbodyLayerNotFoundError as exc:
+            primary_layer = exc.layers[0] if exc.layers else None
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                details={
+                    "code": "DATA_NOT_GENERATED",
+                    "layer": primary_layer,
+                    "layers": exc.layers,
+                },
+                code="DATA_NOT_GENERATED",
+                layer=primary_layer,
+            )
+        except WaterbodyGeoServerError as exc:
+            return _error_response(
+                "Layer service is temporarily unavailable for waterbody data.",
+                status.HTTP_502_BAD_GATEWAY,
+                details={"code": "UPSTREAM_UNAVAILABLE", "reason": str(exc)},
+                code="UPSTREAM_UNAVAILABLE",
+            )
+
+        payload = {
+            "location": {
+                "State": state,
+                "District": district,
+                "Tehsil": tehsil,
+            },
+            "query_point": {
+                "latitude": round(lat, 6),
+                "longitude": round(lon, 6),
+            },
+            "waterbodies": waterbodies,
+            "waterbody_units": units,
+        }
+        req_params = echo_query_params(request)
+        body = {
+            "status": "success",
+            "error_message": None,
+        }
+        if req_params is not None:
+            body["request"] = req_params
+        body["data"] = payload
+        response = Response(body, status=status.HTTP_200_OK)
+        # Keep 6-decimal lat/lon precision (distances and area are already rounded to 2 decimals).
+        response.accepted_renderer = JSONRenderer()
+        response.accepted_media_type = "application/json"
+        response.renderer_context = {}
+        return response
+    except Exception as exc:
+        print(f"Unexpected error in get_waterbodies_by_latlon_v2: {exc}")
+        return _error_response(
+            "Internal server error while finding nearest waterbodies.",
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(exc),
         )
