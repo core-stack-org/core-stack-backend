@@ -1,3 +1,5 @@
+from datetime import date
+from typing import Iterator
 import pathlib
 import warnings
 import os
@@ -21,10 +23,10 @@ class Runoff(GenericAlgorithm):
     """
     This one saves outputs in main function. It is part of a generator. It is consumed by timeseries.py
     """
-    def load_inputs(self):
+    def load_inputs(self) -> None:
         self.rainfall_iter = rainfall.Load_from_database()
 
-    def load_sr_inputs(self):
+    def load_sr_inputs(self) -> tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
         soil = cp.asarray(self.tif_handler.load_with_padding(cfg.SOIL_PATH))
         source = getattr(cfg, "LULC_SOURCE", "dynamicworld")
         raw_lulc = cp.asarray(
@@ -36,13 +38,15 @@ class Runoff(GenericAlgorithm):
         slope = cp.asarray(self.tif_handler.load_with_padding(cfg.DEMFILE_PATH))
         return soil, raw_lulc, slope
 
-    def sr_cache_key(self, timestamp):
+    def sr_cache_key(self, timestamp: date | str) -> str:
         return lulc_cache_key_for_timestamp(
             getattr(cfg, "LULC_SOURCE", "dynamicworld"),
             timestamp,
         )
 
-    def compute_sr_for_timestamp(self, soil, raw_lulc, slope, timestamp):
+    def compute_sr_for_timestamp(
+        self, soil: cp.ndarray, raw_lulc: cp.ndarray, slope: cp.ndarray, timestamp: date | str
+    ) -> tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
         source = getattr(cfg, "LULC_SOURCE", "dynamicworld")
         sr_key = self.sr_cache_key(timestamp)
         self.logger.info("Preparing SR for LULC source=%s key=%s", source, sr_key)
@@ -53,7 +57,7 @@ class Runoff(GenericAlgorithm):
             if mapped_lulc is not raw_lulc:
                 del mapped_lulc
 
-    def main(self):
+    def main(self) -> Iterator[tuple[np.ndarray, cp.ndarray | None, str]]:
         # pathlib.Path(cfg.RUNOFFS_FOLDER).mkdir(parents=True, exist_ok=True)
 
         antecedent_images = []
@@ -145,7 +149,9 @@ class Runoff(GenericAlgorithm):
         self.logger.info("Done runoff sim")
         # return runoff_rasters
 
-    def compute_sr_and_CNs(self, soil, lulc, slope):
+    def compute_sr_and_CNs(
+        self, soil: cp.ndarray, lulc: cp.ndarray, slope: cp.ndarray
+    ) -> tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
         """
             Returns sr1, sr2 and sr3 cupy arrays.
         """
@@ -196,7 +202,7 @@ class Runoff(GenericAlgorithm):
 
         return sr1, sr2, sr3
 
-def static_all_methods(cls):
+def static_all_methods(cls: type) -> type:
     for name, attr in cls.__dict__.items():
         if callable(attr):
             setattr(cls, name, staticmethod(attr))
@@ -343,7 +349,7 @@ class LegacyCodes:
 
 
 
-    def compute_M(sr, p):
+    def compute_M(sr: cp.ndarray, p: cp.ndarray) -> cp.ndarray:
         """
         Compute M2 using CuPy, ensuring that if either sr or p is NaN, the result is NaN.
         """
@@ -353,7 +359,7 @@ class LegacyCodes:
         M2[nan_mask] = cp.nan  # Preserve NaN values
         return M2
 
-    def compute_M_alt(sr, p):
+    def compute_M_alt(sr: cp.ndarray, p: cp.ndarray) -> cp.ndarray:
         # Ensure float type, potentially float64 for precision
         sr = sr.astype(cp.float64)
         p = p.astype(cp.float64)
@@ -378,13 +384,13 @@ class LegacyCodes:
 
         return M_result
 
-    def sum_tif_images(images, start, end):
+    def sum_tif_images(images: cp.ndarray, start: int, end: int) -> cp.ndarray:
         """
         Sum multiple TIFF images using CuPy on the GPU.
         """
         return cp.sum(images[start:end], axis=0)
 
-    def calculate_p_and_p5(file_paths):
+    def calculate_p_and_p5(file_paths: list[str]) -> tuple[cp.ndarray, cp.ndarray]:
         """
         Load images, convert to CuPy, and compute total precipitation sums.
         """
@@ -393,7 +399,10 @@ class LegacyCodes:
         mid_sum = cp.sum(images[-2:], axis=0) if len(images) >= 2 else total_sum
         return total_sum, mid_sum
 
-    def calculate_runoff(P, P5, M1, M2, M3, sr1, sr2, sr3):
+    def calculate_runoff(
+        P: cp.ndarray, P5: cp.ndarray, M1: cp.ndarray, M2: cp.ndarray, M3: cp.ndarray,
+        sr1: cp.ndarray, sr2: cp.ndarray, sr3: cp.ndarray,
+    ) -> cp.ndarray:
         """
         Compute runoff using CuPy.
         """
@@ -411,7 +420,10 @@ class LegacyCodes:
         return runoff
 
     @staticmethod
-    def calculate_runoff_cupy(P, P5, m1, m2, m3, sr1, sr2, sr3):
+    def calculate_runoff_cupy(
+        P: cp.ndarray, P5: cp.ndarray, m1: cp.ndarray, m2: cp.ndarray, m3: cp.ndarray,
+        sr1: cp.ndarray, sr2: cp.ndarray, sr3: cp.ndarray,
+    ) -> cp.ndarray:
         """
         Calculates runoff using a CuPy implementation mirroring a GEE expression.
 
@@ -518,7 +530,7 @@ class LegacyCodes:
         return final_runoff
 
 
-    def runoff_total_volume(runoff):
+    def runoff_total_volume(runoff: cp.ndarray) -> cp.ndarray:
         nan_mask = cp.isnan(runoff)
         runoff[~nan_mask] = runoff[~nan_mask] * 900
         return runoff
@@ -538,7 +550,7 @@ class LegacyCodes:
     ''', 'transfer_flow')
 
     # Function to execute the kernel
-    def transfer_flow(F, V):
+    def transfer_flow(F: np.ndarray | cp.ndarray, V: np.ndarray | cp.ndarray) -> cp.ndarray:
         F_cp = cp.asarray(F, dtype=cp.int32)
         V_cp = cp.asarray(V, dtype=cp.float32)
         V_out = cp.zeros_like(V_cp)  # Initialize output matrix
