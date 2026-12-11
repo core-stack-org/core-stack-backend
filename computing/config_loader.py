@@ -12,7 +12,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR: Path = (
     Path(os.environ.get("DATA_DIR", str(PROJECT_ROOT / "data"))).expanduser().resolve()
 )
+STAC_DATA_DIR: Path = DATA_DIR / "STAC_specs"
+STATS_EXCEL_DIR: Path = DATA_DIR / "stats_excel_files"
 LULC_VERSION: str = os.environ.get("LULC_VERSION", "v4").strip().lower() or "v4"
+
+
+def resolve_stats_excel_base_dir(excel_path=None) -> Path:
+    """
+    Return the ``stats_excel_files`` root directory.
+
+    Uses ``DATA_DIR / "stats_excel_files"`` when ``EXCEL_PATH`` is unset or
+    still at its legacy ``PROJECT_ROOT`` (``$BACKEND_DIR``) default, so Docker
+    deployments with an external ``DATA_DIR`` mount read and write on the data
+    volume. If ``excel_path`` (or ``settings.EXCEL_PATH``) is explicitly set
+    to a different root (e.g. a custom directory or unit-test tempdir), honors
+    ``<excel_path>/data/stats_excel_files``.
+    """
+    raw = excel_path
+    if raw is None:
+        try:
+            from django.conf import settings as django_settings
+
+            raw = getattr(django_settings, "EXCEL_PATH", "")
+        except Exception:
+            raw = os.environ.get("EXCEL_PATH", "")
+
+    if raw:
+        candidate = Path(os.path.normpath(str(raw))).expanduser().resolve()
+        if candidate != PROJECT_ROOT.resolve():
+            return candidate / "data" / "stats_excel_files"
+    return STATS_EXCEL_DIR
 
 
 def _load(path: Path) -> dict:
