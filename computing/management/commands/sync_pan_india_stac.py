@@ -43,6 +43,16 @@ class Command(BaseCommand):
         parser.add_argument("--block")
         parser.add_argument("--layer-type")
         parser.add_argument("--force", action="store_true")
+        parser.add_argument(
+            "--from-disk",
+            action="store_true",
+            help=(
+                "Discover layers directly from <DATA_DIR>/layers/ (and "
+                "base_layers/admin-boundary/) instead of querying the local "
+                "Django Layer table. Recommended on compute hosts whose main DB "
+                "lives on EC2."
+            ),
+        )
         parser.add_argument("--overwrite", action="store_true")
         parser.add_argument("--overwrite-metadata", action="store_true")
         parser.add_argument(
@@ -97,6 +107,7 @@ class Command(BaseCommand):
                 block=options["block"],
                 layer_type=options["layer_type"],
                 force=options["force"],
+                from_disk=options["from_disk"],
                 upload_to_s3=options["upload_to_s3"],
                 overwrite=options["overwrite"],
                 overwrite_metadata=options["overwrite_metadata"],

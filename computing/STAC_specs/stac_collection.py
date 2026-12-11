@@ -875,14 +875,26 @@ class GeoServerClient:
 class MetadataProvider:
     def __init__(self, config):
         self.config = config
+        self._csv_cache = {}
 
-    @staticmethod
-    def _read_or_fetch_csv(path, url, overwrite_metadata=False):
+    def _read_or_fetch_csv(self, path, url, overwrite_metadata=False):
+        if not overwrite_metadata and path in self._csv_cache:
+            cached_mtime, cached_df = self._csv_cache[path]
+            try:
+                if os.path.getmtime(path) == cached_mtime:
+                    return cached_df
+            except OSError:
+                pass
         with _file_lock(path + ".lock"):
             if os.path.exists(path) and not overwrite_metadata:
-                return pd.read_csv(path)
-            df = pd.read_csv(url)
-            _write_csv_atomic(df, path)
+                df = pd.read_csv(path)
+            else:
+                df = pd.read_csv(url)
+                _write_csv_atomic(df, path)
+            try:
+                self._csv_cache[path] = (os.path.getmtime(path), df)
+            except OSError:
+                pass
             return df
 
     def get_layer_description(self, layer_name, overwrite_metadata=False):
@@ -973,6 +985,7 @@ class MetadataProvider:
 class StyleParser:
     def __init__(self, style_file_dir):
         self.style_file_dir = style_file_dir
+        self._raster_style_cache = {}
 
     def _ensure_local(self, url):
         local_path = os.path.join(self.style_file_dir, os.path.basename(url))
@@ -983,6 +996,13 @@ class StyleParser:
 
     def parse_raster_style(self, url):
         local = self._ensure_local(url)
+        try:
+            mtime = os.path.getmtime(local)
+        except OSError:
+            mtime = None
+        cached = self._raster_style_cache.get(local)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
         root = ET.parse(local).getroot()
         classes = []
         for tag in ("paletteEntry", "item"):
@@ -999,6 +1019,7 @@ class StyleParser:
                 classes.append(info)
             if classes:
                 break
+        self._raster_style_cache[local] = (mtime, classes)
         return classes
 
 
