@@ -109,8 +109,9 @@ class SoilTypeAPITests(APISimpleTestCase):
     def setUp(self):
         self.client.force_authenticate(user=MagicMock(is_authenticated=True))
 
+    @patch("computing.local_compute_helper.prepare_local_tehsil_boundaries")
     @patch("computing.api.generate_soil_type_local.apply_async")
-    def test_generate_soil_type_queues_local_task(self, apply_async):
+    def test_generate_soil_type_queues_local_task(self, apply_async, prepare):
         response = self.client.post(
             reverse("generate_soil_type"),
             {
@@ -123,6 +124,7 @@ class SoilTypeAPITests(APISimpleTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+        prepare.assert_called_once()
         apply_async.assert_called_once_with(
             kwargs={
                 "state": "puducherry",
