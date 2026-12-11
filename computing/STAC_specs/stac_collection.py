@@ -23,6 +23,7 @@ import pystac.stac_io
 import requests
 from shapely.geometry import Polygon, mapping
 
+from computing.config_loader import STAC_DATA_DIR
 from computing.STAC_specs import constants
 from nrm_app.celery import app
 from nrm_app.settings import (
@@ -57,7 +58,7 @@ def _clean_style_url(v):
     return url if url.lower().startswith(("http://", "https://")) else ""
 
 
-_STAC_DATA = os.path.join(BASE_DIR, "data", "STAC_specs")
+_STAC_DATA = str(STAC_DATA_DIR)
 _FILE_LOCK_STATE = threading.local()
 
 

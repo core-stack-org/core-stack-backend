@@ -3134,12 +3134,7 @@ def generate_stac_collection(request):
 # STAC catalog read helpers
 # ---------------------------------------------------------------------------
 
-_STAC_ROOT = os.path.join(
-    BASE_DIR,
-    "data",
-    "STAC_specs",
-    "CorestackCatalogs_merged_collection",
-)
+_STAC_ROOT = STACConfig().stac_files_dir
 _TEHSIL = "tehsil_wise"
 
 
