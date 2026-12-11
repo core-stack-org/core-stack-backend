@@ -202,6 +202,9 @@ from .misc.soge_vector_local_compute import (
     generate_soge_vector_local as generate_soge_vector_local_task,
 )
 from .misc.stream_order import generate_stream_order
+from .misc.stream_order_local_compute import (
+    generate_stream_order_local as generate_stream_order_local_task,
+)
 from .mws.generate_hydrology import generate_hydrology as generate_hydrology_gee_task
 from .mws.generate_hydrology_local import (
     generate_hydrology_base_layer as generate_hydrology_base_layer_task,
@@ -303,7 +306,10 @@ from .misc.livestocks import generate_livestocks_layer_task
 from .misc.digital_elevation_model import generate_dem_layer
 from .misc.canal_layer import canal_vector
 from .STAC_specs.stac_collection import generate_stac_collection_task
-from .farm_boundaries.farm_boundary import build_farm_boundary_map
+from .farm_boundaries.farm_boundary import (
+    build_farm_boundary_map,
+    update_existing_parquet,
+)
 from .forest_fire.forest_fire_local_compute import generate_forest_fire_local
 
 
@@ -317,25 +323,37 @@ def generate_farm_boundaries(request):
         block = request.data.get("block", "").lower().strip()
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
-        overwrite = parse_bool(request.data.get("overwrite", False))
+        update = request.data.get("update", False)
+        update_type = request.data.get("update_type", "")
 
         if not all([state, district, block]):
             return Response(
                 {"Error": "state, district, block are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        build_farm_boundary_map.apply_async(
-            kwargs={
-                "state": state,
-                "district": district,
-                "block": block,
-                "start_year": start_year,
-                "end_year": end_year,
-                "overwrite": overwrite,
-            },
-            queue="nrm",
-        )
+        if not update:
+            build_farm_boundary_map.apply_async(
+                kwargs={
+                    "state": state,
+                    "district": district,
+                    "block": block,
+                    "start_year": start_year,
+                    "end_year": end_year,
+                },
+                queue="nrm",
+            )
+        else:
+            update_existing_parquet.apply_async(
+                kwargs={
+                    "state": state,
+                    "district": district,
+                    "block": block,
+                    "update_type": update_type,
+                    "start_year": start_year,
+                    "end_year": end_year,
+                },
+                queue="nrm",
+            )
 
         msg = f"Farm boundary pipeline initiated for {start_year} to {end_year}"
 
@@ -2108,6 +2126,7 @@ def gee_task_status(request):
 
 @api_view(["POST"])
 @schema(None)
+@require_local_tehsil_boundaries()
 @sync_layer_generation_if_enabled
 def stream_order(request):
     logger.info("Inside stream_order_vector api")
@@ -2116,16 +2135,31 @@ def stream_order(request):
         district = request.data.get("district").lower()
         block = request.data.get("block").lower()
         gee_account_id = request.data.get("gee_account_id")
-        generate_stream_order.apply_async(
-            args=[state, district, block, gee_account_id], queue="nrm"
+        compute = _get_compute_mode(request)
+        task = _select_compute_task(
+            compute,
+            generate_stream_order,
+            generate_stream_order_local_task,
+        )
+        task.apply_async(
+            kwargs={
+                "state": state,
+                "district": district,
+                "block": block,
+                "gee_account_id": gee_account_id,
+            },
+            queue="nrm",
         )
         return Response(
             {"Success": "stream_order_vector task initiated"},
             status=status.HTTP_200_OK,
         )
+    except ValueError as e:
+        logger.warning("Invalid request in stream_order_vector api: %s", e)
+        return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in stream_order_vector api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2871,16 +2905,20 @@ def generate_zoi_to_gee(request):
 
         compute = _normalize_layer_order_compute(request.data.get("compute") or "gee")
         task = generate_zoi_local if compute == "local" else generate_zoi
+        task_kwargs = {
+            "state": state,
+            "district": district,
+            "block": block,
+            "gee_account_id": gee_account_id,
+            "start_date": start_date,
+            "end_date": end_date,
+        }
+        if compute == "local":
+            task_kwargs["run_ndvi"] = parse_bool(request.data.get("run_ndvi", False))
+            task_kwargs["fast_ndvi"] = parse_bool(request.data.get("fast_ndvi", False))
 
         task.apply_async(
-            kwargs={
-                "state": state,
-                "district": district,
-                "block": block,
-                "gee_account_id": gee_account_id,
-                "start_date": start_date,
-                "end_date": end_date,
-            },
+            kwargs=task_kwargs,
             queue="nrm" if compute == "local" else "waterbody",
         )
 
@@ -3300,6 +3338,7 @@ def update_layer_sync_remote(request):
             layer_id=layer_id,
             sync_to_geoserver=d.get("sync_to_geoserver"),
             is_stac_specs_generated=d.get("is_stac_specs_generated"),
+            skip_stac=parse_bool(d.get("skip_stac", False)),
         )
         return Response({"layer_id": result}, status=status.HTTP_200_OK)
     except Exception as e:
@@ -3412,6 +3451,16 @@ def sync_local_layers_to_geoserver(request):
     from computing.pending_geoserver_sync import queue_unsynced_layers
 
     d = request.data
+    swap_stac = (
+        parse_bool(d.get("swap_stac_to_geoserver"))
+        if "swap_stac_to_geoserver" in d and d.get("swap_stac_to_geoserver") is not None
+        else None
+    )
+    upload_stac_to_s3 = (
+        parse_bool(d.get("upload_stac_to_s3"))
+        if "upload_stac_to_s3" in d and d.get("upload_stac_to_s3") is not None
+        else None
+    )
     try:
         summary = queue_unsynced_layers(
             d.get("state"),
@@ -3423,6 +3472,9 @@ def sync_local_layers_to_geoserver(request):
             gee_account_id=d.get("gee_account_id"),
             force=parse_bool(d.get("force", False)),
             sync_boundaries=not parse_bool(d.get("skip_boundaries", False)),
+            skip_stac=parse_bool(d.get("skip_stac", True)),
+            swap_stac_to_geoserver=swap_stac,
+            upload_stac_to_s3=upload_stac_to_s3,
         )
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)

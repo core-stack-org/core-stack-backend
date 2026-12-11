@@ -1,8 +1,10 @@
 import logging
+import re
 import tempfile
 import typing
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.parse import unquote
 
 import geopandas as gpd
 import numpy as np
@@ -38,9 +40,10 @@ from utilities.download_gpkg_from_geoserver import generate_gpkg
 PRECOMPUTED_PANCHAYAT_DIR = VILLAGE_BOUNDARIES_DIR
 
 PRECOMPUTED_ROI_EXTENSIONS = (".gpkg", ".geojson")
+INDEXED_VECTOR_SUFFIXES = (".fgb", ".gpkg")
 VALID_COMPUTE_TYPES = {"gee", "local"}
 MIN_WATERSHED_AREA_HA = 400.0
-LULC_CLASSES = np.arange(1, 13, dtype=np.int16)
+LULC_CLASSES = np.arange(1, 14, dtype=np.int16)
 
 TERRAIN_CLUSTER_CENTROIDS = np.array(
     [
@@ -87,6 +90,16 @@ def ensure_file_exists(path, label):
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"{label} not found: {path}")
+
+
+def resolve_indexed_vector_path(path, suffixes=INDEXED_VECTOR_SUFFIXES):
+    """Prefer a spatially indexed sibling (.fgb/.gpkg) of a vector file if present."""
+    path = Path(path)
+    for suffix in suffixes:
+        candidate = path.with_suffix(suffix)
+        if candidate.exists():
+            return candidate
+    return path
 
 
 def validate_geometry(gdf):
@@ -303,6 +316,46 @@ def load_precomputed_roi(
     return roi_gdf
 
 
+def get_roi(
+    asset_suffix,
+    block,
+    district,
+    roi,
+    state,
+    precomputed_roi_dir=PRECOMPUTED_TEHSIL_WATERSHED_DIR,
+):
+    """
+    Resolves the ROI GeoDataFrame and asset suffix for a local pipeline.
+
+    If state, district and block are given, the precomputed tehsil ROI is
+    used (asset_suffix is derived as `<district>_<block>`). Otherwise both
+    `roi` (vector file path) and `asset_suffix` are required.
+    """
+    if state and district and block:
+        asset_suffix = (
+            f"{valid_gee_text(str(district).lower())}_"
+            f"{valid_gee_text(str(block).lower())}"
+        )
+        roi_gdf = load_precomputed_roi(
+            state=state,
+            district=district,
+            block=block,
+            precomputed_roi_dir=precomputed_roi_dir,
+        )
+    else:
+        if not roi or not asset_suffix:
+            raise ValueError(
+                "For non state/district/block runs, both `roi` and `asset_suffix` are required."
+            )
+
+        roi_gdf = read_validated_vector_file(
+            roi,
+            f"ROI file has no valid geometries: {roi}",
+        )
+    roi_gdf = validate_geometry(roi_gdf)
+    return asset_suffix, roi_gdf
+
+
 def _build_output_dir(
     output_base_dir,
     state=None,
@@ -409,6 +462,19 @@ RASTER_DECLARED_SRS = "EPSG:4326"
 VECTOR_DECLARED_SRS = "EPSG:4326"
 
 
+def _extract_owning_coveragestore(geo, workspace, layer_name):
+    """Return the coveragestore name currently owning ``workspace:layer_name``, if any."""
+    try:
+        layer_data = geo.get_layer(layer_name=layer_name, workspace=workspace)
+    except Exception:
+        return None
+    if not isinstance(layer_data, dict):
+        return None
+    href = ((layer_data.get("layer") or {}).get("resource") or {}).get("href") or ""
+    match = re.search(r"/coveragestores/([^/]+)/coverages/", href)
+    return unquote(match.group(1)) if match else None
+
+
 def _push_raster_to_geoserver_instance(
     geo,
     file_path,
@@ -418,14 +484,77 @@ def _push_raster_to_geoserver_instance(
     verify=False,
 ):
     geo.ensure_workspace(workspace)
-    upload_response = geo.create_coveragestore(
-        path=file_path,
-        workspace=workspace,
-        layer_name=layer_name,
-    )
+
+    def _upload():
+        return geo.create_coveragestore(
+            path=file_path,
+            workspace=workspace,
+            layer_name=layer_name,
+        )
+
+    def _reset_store(check_owning_store=True):
+        stores_to_delete = [layer_name]
+        owning_store = (
+            _extract_owning_coveragestore(geo, workspace, layer_name)
+            if check_owning_store
+            else None
+        )
+        if owning_store and owning_store != layer_name:
+            logger.warning(
+                "Layer %s:%s is currently owned by legacy coveragestore '%s'; deleting it before retry.",
+                workspace,
+                layer_name,
+                owning_store,
+            )
+            stores_to_delete.insert(0, owning_store)
+        for store_name in stores_to_delete:
+            try:
+                geo.delete_raster_store(workspace=workspace, store=store_name)
+            except Exception as delete_exc:
+                logger.warning(
+                    "Failed to delete coveragestore %s:%s: %s",
+                    workspace,
+                    store_name,
+                    delete_exc,
+                )
+
+    try:
+        upload_response = _upload()
+    except Exception as exc:
+        if getattr(exc, "status", None) != 500 and "Status : 500" not in str(exc):
+            raise
+        logger.warning(
+            "GeoServer returned 500 uploading %s:%s; deleting existing coveragestore and retrying once.",
+            workspace,
+            layer_name,
+        )
+        _reset_store()
+        upload_response = _upload()
+
+    status_code = upload_response.get("status_code")
+    layer_exists = None
+    if status_code in (200, 201):
+        # An orphaned coveragestore (store exists, layer missing) returns HTTP 200
+        # on PUT without registering the layer, which then causes publish_style
+        # to throw HTTP 500 NPE. Reset the store and re-upload once to self-heal.
+        layer_exists = _verify_raster_layer(geo, workspace, layer_name)
+        if not layer_exists:
+            logger.warning(
+                "Raster %s:%s uploaded (HTTP %s) without a registered layer; "
+                "deleting orphaned coveragestore and retrying once.",
+                workspace,
+                layer_name,
+                status_code,
+            )
+            _reset_store(check_owning_store=False)
+            upload_response = _upload()
+            status_code = upload_response.get("status_code")
+            if status_code in (200, 201):
+                layer_exists = _verify_raster_layer(geo, workspace, layer_name)
+
     configure_response = None
     style_response = None
-    if upload_response.get("status_code") == 201:
+    if status_code in (200, 201) and layer_exists:
         try:
             configure_response = geo.configure_coverage(
                 workspace=workspace,
@@ -457,20 +586,14 @@ def _push_raster_to_geoserver_instance(
                 workspace,
                 layer_name,
             )
-
-    status_code = upload_response.get("status_code")
-    layer_exists = None
-    if status_code in (200, 201):
-        # A 201 only means the coverage store was created; the layer record can
-        # still be missing, which makes the raster invisible to WMS.
-        layer_exists = _verify_raster_layer(geo, workspace, layer_name)
-        if not layer_exists:
-            logger.error(
-                "Raster %s:%s uploaded but no layer is registered on GeoServer.",
-                workspace,
-                layer_name,
-            )
-            status_code = 500
+    elif status_code in (200, 201) and not layer_exists:
+        logger.error(
+            "Raster %s:%s uploaded but no layer is registered on GeoServer; cleaning up coveragestore.",
+            workspace,
+            layer_name,
+        )
+        _reset_store(check_owning_store=False)
+        status_code = 500
 
     return {
         "status_code": status_code,
@@ -615,6 +738,16 @@ def _push_to_geoserver_targets(publish, layer_name, layer_type):
 
 
 def push_local_vector_to_geoserver(path, layer_name, workspace, file_type="gpkg"):
+    skipped = skip_and_record(
+        "vector",
+        path,
+        layer_name,
+        workspace,
+        file_type=file_type,
+    )
+    if skipped:
+        return skipped
+
     zip_path = convert_to_zip(path, file_type)
     return _push_to_geoserver_targets(
         lambda geo: _push_vector_to_geoserver_instance(
@@ -685,6 +818,15 @@ def sync_tehsil_boundaries_to_geoserver(state, district, block, overwrite=False)
     (mws:mws_{district}_{block}) of a tehsil to GeoServer. Layers already on
     GeoServer are skipped unless overwrite is true.
     """
+    if should_skip_sync():
+        logger.info(
+            "Boundary sync to GeoServer skipped for %s/%s/%s (gate closed)",
+            state,
+            district,
+            block,
+        )
+        return {"skipped": True, "admin_boundary": None, "mws": None}
+
     district_slug = _slug(district, "unknown_district")
     block_slug = _slug(block, "unknown_tehsil")
 
@@ -769,6 +911,16 @@ def push_local_raster_to_geoserver(
     style_name=None,
     verify=False,
 ):
+    skipped = skip_and_record(
+        "raster",
+        file_path,
+        layer_name,
+        workspace,
+        style_name=style_name,
+    )
+    if skipped:
+        return skipped
+
     return _push_to_geoserver_targets(
         lambda geo: _push_raster_to_geoserver_instance(
             geo,
@@ -929,10 +1081,11 @@ def compute_categorical_raster_areas_for_watersheds(
                 computed_rows.append(empty_result.copy())
                 continue
 
-            values = np.asarray(data, dtype=np.float64)
-            values = np.where(np.isfinite(values), values, 0)
+            raw_values = np.asarray(data, dtype=np.float64)
+            finite_mask = np.isfinite(raw_values)
+            values = np.where(finite_mask, raw_values, 0)
             values = np.rint(values).astype(np.int16, copy=False)
-            valid_mask = ~np.ma.getmaskarray(data)
+            valid_mask = (~np.ma.getmaskarray(data)) & finite_mask
             if nodata is not None and not np.isnan(nodata):
                 valid_mask &= values != int(round(nodata))
 
@@ -969,6 +1122,108 @@ def compute_categorical_raster_areas_for_watersheds(
 
     result = watersheds_gdf.copy()
     computed_df = pd.DataFrame(computed_rows)
+    for column in computed_df.columns:
+        result[column] = computed_df[column].values
+    return result
+
+
+def compute_categorical_raster_percentages_for_watersheds(
+    watersheds_gdf,
+    raster_path,
+    class_definitions,
+):
+    from rasterio.features import geometry_mask
+
+    ensure_file_exists(raster_path, "Categorical raster")
+
+    with rasterio.open(raster_path) as src:
+        working_gdf = watersheds_gdf.copy()
+        if working_gdf.crs is None:
+            raise ValueError(
+                "Watershed CRS is missing; cannot align with categorical raster."
+            )
+        if src.crs and working_gdf.crs != src.crs:
+            working_gdf = working_gdf.to_crs(src.crs)
+
+        nodata = src.nodata
+        computed_rows = []
+        class_labels = [class_definition["label"] for class_definition in class_definitions]
+        empty_result = {label: 0.0 for label in class_labels}
+
+        total = len(working_gdf)
+        for index, row in enumerate(working_gdf.itertuples(index=False), start=1):
+            geom = row.geometry
+            if geom is None or geom.is_empty:
+                computed_rows.append(empty_result.copy())
+                continue
+
+            geom_mapping = mapping(geom)
+            try:
+                clipped, clipped_transform = mask(
+                    src,
+                    [geom_mapping],
+                    crop=True,
+                    filled=False,
+                )
+            except ValueError:
+                computed_rows.append(empty_result.copy())
+                continue
+
+            data = clipped[0]
+            if data.size == 0:
+                computed_rows.append(empty_result.copy())
+                continue
+
+            inside_polygon_mask = geometry_mask(
+                [geom_mapping],
+                out_shape=data.shape,
+                transform=clipped_transform,
+                invert=True,
+            )
+            pixel_area = compute_pixel_area_grid(
+                transform=clipped_transform,
+                height=data.shape[0],
+                width=data.shape[1],
+                crs=src.crs,
+            )
+            total_area = float(pixel_area[inside_polygon_mask].sum())
+            if total_area <= 0.0:
+                computed_rows.append(empty_result.copy())
+                continue
+
+            raw_values = np.asarray(data, dtype=np.float64)
+            finite_mask = np.isfinite(raw_values)
+            values = np.where(finite_mask, raw_values, 0)
+            values = np.rint(values).astype(np.int16, copy=False)
+            valid_mask = inside_polygon_mask & (~np.ma.getmaskarray(data)) & finite_mask
+            if nodata is not None and not np.isnan(nodata):
+                valid_mask &= values != int(round(nodata))
+
+            row_result = {}
+            for class_definition in class_definitions:
+                raw_class_values = class_definition.get(
+                    "values", class_definition.get("value")
+                )
+                if isinstance(raw_class_values, (list, tuple, set, np.ndarray)):
+                    class_values = list(raw_class_values)
+                else:
+                    class_values = [raw_class_values]
+                if len(class_values) == 1:
+                    class_mask = valid_mask & (values == class_values[0])
+                else:
+                    class_mask = valid_mask & np.isin(values, class_values)
+                class_area = float(pixel_area[class_mask].sum())
+                row_result[class_definition["label"]] = (class_area / total_area) * 100.0
+
+            computed_rows.append(row_result)
+
+            if index % 200 == 0 or index == total:
+                print(
+                    f"Computed categorical raster percentages for {index}/{total} watersheds"
+                )
+
+    result = watersheds_gdf.copy()
+    computed_df = pd.DataFrame(computed_rows, columns=class_labels)
     for column in computed_df.columns:
         result[column] = computed_df[column].values
     return result
@@ -1032,11 +1287,12 @@ def compute_union_categorical_area_across_rasters_for_watersheds(
                 if data.size == 0:
                     continue
 
-                values = np.asarray(data, dtype=np.float64)
-                values = np.where(np.isfinite(values), values, 0)
+                raw_values = np.asarray(data, dtype=np.float64)
+                finite_mask = np.isfinite(raw_values)
+                values = np.where(finite_mask, raw_values, 0)
                 values = np.rint(values).astype(np.int16, copy=False)
 
-                valid_mask = ~np.ma.getmaskarray(data)
+                valid_mask = (~np.ma.getmaskarray(data)) & finite_mask
                 nodata = src.nodata
                 if nodata is not None and not np.isnan(nodata):
                     valid_mask &= values != int(round(nodata))
@@ -1146,21 +1402,25 @@ def compute_terrain_properties_for_watersheds(watersheds_gdf, raster_path):
                 continue
 
             try:
-                clipped, _ = mask(src, [mapping(geom)], crop=True, filled=True)
+                clipped, _ = mask(src, [mapping(geom)], crop=True, filled=False)
             except ValueError:
                 computed_rows.append(dummy_terrain_props())
                 continue
 
-            values = clipped[0]
-            if values.size == 0:
+            band = clipped[0]
+            if band.size == 0:
                 computed_rows.append(dummy_terrain_props())
                 continue
 
-            values = np.rint(values).astype(np.int16, copy=False)
-            valid_mask = np.ones(values.shape, dtype=bool)
+            raw_values = np.asarray(band, dtype=np.float64)
+            finite_mask = np.isfinite(raw_values)
+            values = np.rint(np.where(finite_mask, raw_values, 0)).astype(
+                np.int16, copy=False
+            )
+            valid_mask = (~np.ma.getmaskarray(band)) & finite_mask
             if nodata is not None and not np.isnan(nodata):
                 valid_mask &= values != int(round(nodata))
-            valid_mask &= values != 0
+            valid_mask &= values > 0
 
             plain_prop = _fraction(values, valid_mask, PLAIN_CLASSES)
             valley_prop = _fraction(values, valid_mask, VALLEY_CLASSES)
@@ -1212,8 +1472,6 @@ def resolve_lulc_raster_paths(
 
 
 # ── cropping intensity (shared by the watershed and farm pipelines) ─────────────
-
-CROPPING_INTENSITY_INITIAL_YEAR = 2017
 SINGLE_CROP_CLASSES = (LulcClass.SINGLE_KHARIF, LulcClass.SINGLE_NON_KHARIF)
 ALL_CROP_CLASSES = SINGLE_CROP_CLASSES + (
     LulcClass.DOUBLE_CROPPING,

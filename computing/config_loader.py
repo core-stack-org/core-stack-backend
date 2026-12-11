@@ -223,7 +223,7 @@ AQUIFER_VECTOR_PATH: Path = _base_layer_path(
 
 SWB_VECTOR_PATH: Path = _base_layer_path(
     "surface water bodies",
-    fallback="{DATA_DIR}/base_layers/pan_india_waterbodies.geojson",
+    fallback="{DATA_DIR}/base_layers/surface_waterbodies/pan_india_waterbodies_with_mws.fgb",
 )
 
 SOI_TEHSIL_PATH: Path = _base_layer_path("admin boundaries")
@@ -255,6 +255,9 @@ GDRIVE_ADMIN_BOUNDARY_FILE_ID: str = _base_layer("admin boundaries").get(
     "gdrive_id", ""
 )
 
+_tehsil_mws_layer = _base_layer("tehsil_mws", required=False) or {}
+GDRIVE_TEHSIL_MWS_FOLDER_ID: str = _tehsil_mws_layer.get("gdrive_folder_id", "")
+
 # MWS boundaries are now sourced from S3 (see config.yaml); no Google Drive
 # file ID is configured for it anymore.
 _mws_layer = _base_layer("mws", required=False) or {}
@@ -285,6 +288,7 @@ LULC_SLOPE_CLUSTER_OUTPUT_DIR: Path = _derived_output_dir("lulc slope clusters")
 LULC_PLAIN_CLUSTER_OUTPUT_DIR: Path = _derived_output_dir("lulc plain clusters")
 AQUIFER_VECTOR_OUTPUT_DIR: Path = _derived_output_dir("aquifer vector")
 SWB_VECTOR_OUTPUT_DIR: Path = _derived_output_dir("generate_swb")
+ZOI_OUTPUT_DIR: Path = _derived_output_dir("generate_zoi_data")
 SOIL_TYPE_OUTPUT_DIR: Path = _derived_output_dir("soil type")
 PAN_INDIA_SOIL_TYPE_OUTPUT_DIR: Path = DATA_DIR
 HYDROLOGY_LOCAL_OUTPUT_DIR: Path = _derived_output_dir("hydrology_fortnightly")
@@ -381,7 +385,11 @@ PAN_INDIA_SITE_SUITABILITY_PATH = _base_layer_path(
 )
 LOCAL_SITE_SUITABILITY_OUTPUT = DATA_DIR / "layers/site_suitability"
 
-PAN_INDIA_STREAM_ORDER_PATH = DATA_DIR / "base_layers/Pan_India_stream_order_raster.tif"
+PAN_INDIA_STREAM_ORDER_PATH = _base_layer_path(
+    "stream order",
+    fallback="{DATA_DIR}/base_layers/stream_order/Pan_India_stream_order_raster.tif",
+)
+LOCAL_STREAM_ORDER_OUTPUT = _derived_output_dir("stream_order")
 PAN_INDIA_VILLAGE_PATH = DATA_DIR / "base_layers/Village_pan_India.geojson"
 # Field in PAN_INDIA_VILLAGE_PATH holding the village name.
 PAN_INDIA_VILLAGE_NAME_FIELD = "name"
@@ -424,3 +432,30 @@ PAN_INDIA_FOREST_FIRE = _base_layer_path(
     allowed_suffixes=(".geojson", ".gpkg", ".shp"),
 )
 LOCAL_FOREST_FIRE_OUTPUT = _derived_output_dir("forest fire")
+
+# Hazard resistance / resilience: input folders hold the AEZ GeoTIFFs exported
+# from GEE; outputs are per-tehsil GPKGs of yearly class areas per MWS
+# (computing/hazards/hazard_rt_re_vector_local.py).
+FIRE_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "forest fire resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/fire_rt_re/",
+)
+LOCAL_FIRE_RT_RE_OUTPUT = _derived_output_dir("forest fire resistance resilience")
+
+DROUGHT_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "drought resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/drought_rt_re/",
+)
+LOCAL_DROUGHT_RT_RE_OUTPUT = _derived_output_dir("drought resistance resilience")
+
+RAINFALL_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "rainfall resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/rainfall_rt_re/",
+)
+LOCAL_RAINFALL_RT_RE_OUTPUT = _derived_output_dir("rainfall resistance resilience")
+
+HIGH_WIND_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "high wind resistance resilience rasters",
+    fallback="{DATA_DIR}/base_layers/on_demand/hazards/high_wind_rt_re/",
+)
+LOCAL_HIGH_WIND_RT_RE_OUTPUT = _derived_output_dir("high wind resistance resilience")

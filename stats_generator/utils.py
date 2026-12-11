@@ -1,6 +1,7 @@
 import os
 import re
 import requests, json
+from django.conf import settings
 from django.http import HttpResponse, Http404
 from rest_framework.response import Response
 import pandas as pd
@@ -21,6 +22,7 @@ import logging
 import time
 
 from . import local_layers
+from .sheet_names import EXCEL_SHEET_BY_KEY
 
 # Tehsil being processed; prefixed to every log line so runs over many
 # tehsils (or parallel workers) stay readable.
@@ -36,14 +38,107 @@ class _TehsilLogger(logging.LoggerAdapter):
 logger = _TehsilLogger(logging.getLogger(__name__), {})
 
 
+LAYER_INFO_FIELDS = (
+    "id",
+    "layer_name",
+    "layer_type",
+    "workspace",
+    "excel_to_be_generated",
+    "sheet_name",
+    "can_be_absent",
+    "start_year",
+    "end_year",
+    "style_name",
+)
+
+
+def _prod_backend_url() -> str:
+    return getattr(settings, "PROD_BACKEND_URL", "").strip().rstrip("/")
+
+
+def _fetch_layer_info_from_prod(
+    *, layer_type=None, workspace=None, excel_to_be_generated=None
+):
+    prod_url = _prod_backend_url()
+    endpoint = f"{prod_url}/api/v1/layer_info/"
+    params = {}
+    if layer_type is not None:
+        params["layer_type"] = layer_type
+    if workspace is not None:
+        params["workspace"] = workspace
+    if excel_to_be_generated is not None:
+        params["excel_to_be_generated"] = "true" if excel_to_be_generated else "false"
+    headers = {"X-Api-Key": getattr(settings, "PROD_BACKEND_API_KEY", "")}
+    try:
+        response = requests.get(endpoint, params=params, headers=headers, timeout=30)
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Failed to fetch LayerInfo from {endpoint}: {exc}") from exc
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("layers"), list):
+        raise RuntimeError(f"LayerInfo API at {endpoint} returned an invalid response.")
+    return payload["layers"]
+
+
 def fetch_layers_for_excel_generation():
     """
     Fetch all vector layers where `excel_to_be_generated` is True.
+
+    When PROD_BACKEND_URL is configured, reads from the prod LayerInfo API
+    and raises on failure rather than falling back to the local database.
     """
+    if _prod_backend_url():
+        rows = _fetch_layer_info_from_prod(
+            layer_type="vector", excel_to_be_generated=True
+        )
+        try:
+            return [
+                {
+                    "layer_name": row["layer_name"],
+                    "workspace": row["workspace"],
+                    "start_year": row.get("start_year"),
+                    "end_year": row.get("end_year"),
+                }
+                for row in rows
+            ]
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise RuntimeError(
+                "LayerInfo API returned a malformed layer entry."
+            ) from exc
+
     layers = LayerInfo.objects.filter(
         layer_type="vector", excel_to_be_generated=True
     ).values("layer_name", "workspace", "start_year", "end_year")
     return list(layers)
+
+
+def fetch_drought_layer_years():
+    """
+    Fetch drought year strings from LayerInfo (layer_type='vector', workspace='drought').
+
+    When PROD_BACKEND_URL is configured, reads from the prod LayerInfo API
+    and raises on failure rather than falling back to the local database.
+    """
+    if _prod_backend_url():
+        rows = _fetch_layer_info_from_prod(layer_type="vector", workspace="drought")
+        if len(rows) != 1:
+            raise RuntimeError(
+                f"Expected 1 drought LayerInfo row from prod, got {len(rows)}."
+            )
+        row = rows[0]
+        if not isinstance(row, dict):
+            raise RuntimeError("LayerInfo API returned a malformed drought entry.")
+        start_year = row.get("start_year")
+        end_year = row.get("end_year")
+        if start_year is None or end_year is None:
+            raise RuntimeError(
+                "Drought LayerInfo from prod is missing start_year/end_year."
+            )
+        return [str(year) for year in range(int(start_year), int(end_year) + 1)]
+
+    layer = LayerInfo.objects.get(layer_type="vector", workspace="drought")
+    return [str(year) for year in range(layer.start_year, layer.end_year + 1)]
 
 
 def get_url(workspace, layer_name):
@@ -53,7 +148,13 @@ def get_url(workspace, layer_name):
 
 
 def get_vector_layer_geoserver(
-    state, district, block, specific_sheets=None, layer_source=None, xlsx_file=None
+    state,
+    district,
+    block,
+    specific_sheets=None,
+    layer_source=None,
+    xlsx_file=None,
+    layers=None,
 ):
     """
     Writes the stats excel for a tehsil, one or more sheets per LayerInfo row.
@@ -63,12 +164,17 @@ def get_vector_layer_geoserver(
     generated layers instead; see generate_local_stats_excel(). `xlsx_file`
     overrides the output path.
     """
+    if layers is None:
+        layers = fetch_layers_for_excel_generation()
     local_mode = layer_source is not None
     run_started = time.monotonic()
     tehsil_token = _current_tehsil.set(f"{state}/{district}/{block}")
     logger.info(
         "Generating stats excel for %s/%s/%s (source=%s)",
-        state, district, block, "local" if local_mode else "geoserver",
+        state,
+        district,
+        block,
+        "local" if local_mode else "geoserver",
     )
     if xlsx_file is None:
         base_path = os.path.join(EXCEL_PATH, "data/stats_excel_files")
@@ -104,7 +210,7 @@ def get_vector_layer_geoserver(
         mode=mode,
         if_sheet_exists="replace" if mode == "a" else None,
     ) as writer:
-        for layer in fetch_layers_for_excel_generation():
+        for layer in layers:
             workspace = layer["workspace"]
 
             if workspaces_to_process and workspace not in workspaces_to_process:
@@ -130,7 +236,9 @@ def get_vector_layer_geoserver(
                     soge_keys.append(key)
                     years = [
                         (year, data)
-                        for year, data in layer_source.fetch_years(workspace, layer_name)
+                        for year, data in layer_source.fetch_years(
+                            workspace, layer_name
+                        )
                         if year not in soge_years_seen
                     ]
                     for year, data in years:
@@ -156,7 +264,11 @@ def get_vector_layer_geoserver(
                 except requests.exceptions.RequestException as e:
                     logger.error("Failed to fetch %s:%s: %s", workspace, layer_name, e)
                     results.append(
-                        {"layer": layer_name, "status": "failed", "workspace": workspace}
+                        {
+                            "layer": layer_name,
+                            "status": "failed",
+                            "workspace": workspace,
+                        }
                     )
                     continue
 
@@ -182,14 +294,20 @@ def get_vector_layer_geoserver(
                 elif workspace == "nrega_assets":
                     mws_lay_name = f"deltaG_well_depth_{district}_{block}"
                     if local_mode:
-                        mws_geojson_datas = layer_source.fetch("mws_layers", mws_lay_name)
+                        mws_geojson_datas = layer_source.fetch(
+                            "mws_layers", mws_lay_name
+                        )
                         if mws_geojson_datas is None:
                             logger.warning(
                                 "Skipping nrega_assets for %s/%s: MWS layer %s unavailable",
-                                district, block, mws_lay_name,
+                                district,
+                                block,
+                                mws_lay_name,
                             )
                             results.append(
-                                _layer_result(layer_source, layer_name, workspace, False)
+                                _layer_result(
+                                    layer_source, layer_name, workspace, False
+                                )
                             )
                             continue
                     else:
@@ -200,7 +318,9 @@ def get_vector_layer_geoserver(
                             response.raise_for_status()
                             mws_geojson_datas = response.json()
                         except requests.exceptions.RequestException as e:
-                            logger.error("Failed to fetch MWS data %s: %s", mws_lay_name, e)
+                            logger.error(
+                                "Failed to fetch MWS data %s: %s", mws_lay_name, e
+                            )
                             continue
 
                     create_excel_for_nrega_assets(
@@ -224,7 +344,9 @@ def get_vector_layer_geoserver(
                         )
                     except Exception:
                         logger.exception(
-                            "Village NREGA asset count failed for %s/%s", district, block
+                            "Village NREGA asset count failed for %s/%s",
+                            district,
+                            block,
                         )
 
                 elif workspace == "crop_intensity":
@@ -252,7 +374,9 @@ def get_vector_layer_geoserver(
                         )
                     except Exception:
                         logger.exception(
-                            "MWS x village intersection failed for %s/%s", district, block
+                            "MWS x village intersection failed for %s/%s",
+                            district,
+                            block,
                         )
                 elif (
                     workspace == "mws_layers"
@@ -281,7 +405,9 @@ def get_vector_layer_geoserver(
                         geojson_data, xlsx_file, writer, start_year, end_year
                     )
                 elif workspace == "tree_overall_vector":
-                    create_excel_for_overall_tree_change(geojson_data, xlsx_file, writer)
+                    create_excel_for_overall_tree_change(
+                        geojson_data, xlsx_file, writer
+                    )
                 elif (
                     workspace == "change_detection"
                     and layer_name == f"change_vector_{district}_{block}_Afforestation"
@@ -307,7 +433,9 @@ def get_vector_layer_geoserver(
                     workspace == "change_detection"
                     and layer_name == f"change_vector_{district}_{block}_Degradation"
                 ):
-                    create_excel_chan_detection_degradation(geojson_data, xlsx_file, writer)
+                    create_excel_chan_detection_degradation(
+                        geojson_data, xlsx_file, writer
+                    )
                 elif (
                     workspace == "change_detection"
                     and layer_name == f"change_vector_{district}_{block}_Urbanization"
@@ -351,7 +479,9 @@ def get_vector_layer_geoserver(
                 elif workspace == "river":
                     create_excel_for_river(geojson_data, writer)
                 elif workspace == "lulc_vector":
-                    create_excel_for_lulc_vector(geojson_data, writer, start_year, end_year)
+                    create_excel_for_lulc_vector(
+                        geojson_data, writer, start_year, end_year
+                    )
                 elif workspace == "drainage_density":
                     create_excel_for_drainage_density(geojson_data, writer)
                 elif workspace == "antyodaya_2020":
@@ -383,6 +513,15 @@ def get_vector_layer_geoserver(
                     crop_df = create_excel_for_ndvi(geojson_data, "crop_trend")
                 elif workspace == "forest_fire":
                     create_excel_for_forest_fire(geojson_data, writer)
+                elif workspace == "solar_power":
+                    _create_excel_for_power_tracker(
+                        geojson_data, writer, "solar_power", "solar power"
+                    )
+                elif workspace == "wind_power":
+                    _create_excel_for_power_tracker(
+                        geojson_data, writer, "wind_power", "wind power"
+                    )
+
             except Exception:
                 if not local_mode:
                     raise
@@ -391,11 +530,14 @@ def get_vector_layer_geoserver(
                 # blank afterwards instead of failing the whole tehsil.
                 logger.exception(
                     "Writing sheets for %s:%s failed; they will be left blank",
-                    workspace, layer_name,
+                    workspace,
+                    layer_name,
                 )
                 results.append(
-                    {**_layer_result(layer_source, layer_name, workspace, False),
-                     "status": "failed"}
+                    {
+                        **_layer_result(layer_source, layer_name, workspace, False),
+                        "status": "failed",
+                    }
                 )
                 continue
             if local_mode:
@@ -410,7 +552,10 @@ def get_vector_layer_geoserver(
                     {"layer": layer_name, "status": "success", "workspace": workspace}
                 )
             logger.info(
-                "Done %s:%s in %.1fs", workspace, layer_name, time.monotonic() - layer_started
+                "Done %s:%s in %.1fs",
+                workspace,
+                layer_name,
+                time.monotonic() - layer_started,
             )
         if soge_dfs:
             if local_mode:
@@ -437,7 +582,7 @@ def get_vector_layer_geoserver(
             else:
                 ndvi_df = ndvi_df.merge(crop_df, on="UID", how="outer")
         if ndvi_df is not None:
-            ndvi_df.to_excel(writer, sheet_name="ndvi", index=False)
+            ndvi_df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["ndvi"], index=False)
             if hasattr(writer, "book") and "ndvi_shrub" in writer.book.sheetnames:
                 del writer.book["ndvi_shrub"]
                 if hasattr(writer, "sheets") and "ndvi_shrub" in writer.sheets:
@@ -446,8 +591,13 @@ def get_vector_layer_geoserver(
     failed = [r["layer"] for r in results if r["status"] != "success"]
     logger.info(
         "Stats excel for %s/%s/%s written to %s in %.1fs: %d/%d layers ok%s",
-        state, district, block, xlsx_file, time.monotonic() - run_started,
-        len(results) - len(failed), len(results),
+        state,
+        district,
+        block,
+        xlsx_file,
+        time.monotonic() - run_started,
+        len(results) - len(failed),
+        len(results),
         f"; not available: {', '.join(failed)}" if failed else "",
     )
     _current_tehsil.reset(tehsil_token)
@@ -497,10 +647,74 @@ def _write_blank_sheets(writer, layer_source, layer_keys):
             )
 
 
+def _create_excel_for_power_tracker(geojson_data, writer, layer_key, label):
+    """Write a solar or wind power tracker GeoJSON layer to its Excel sheet."""
+    logger.debug("inside %s excel generation", label)
+    try:
+        features = geojson_data["features"]
+        df_data = [feature.get("properties", {}) for feature in features]
+        df = pd.DataFrame(df_data)
+        exclude_cols = [
+            "fid",
+            "Country/Area",
+            "State/Province",
+            "Wiki URL",
+            "Latitude",
+            "Longitude",
+            "Project Name in Local Language / Script",
+            "Operator Name in Local Language / Script",
+            "Owner Name in Local Language / Script",
+        ]
+        df = df.drop(columns=exclude_cols, errors="ignore")
+        df.rename(
+            columns={"uid": "UID"},
+            inplace=True,
+        )
+        if "Date Last Researched" in df.columns:
+            parsed_dates = pd.to_datetime(df["Date Last Researched"], errors="coerce")
+            df["Date Last Researched"] = parsed_dates.dt.strftime("%Y-%m-%d").where(
+                parsed_dates.notna(), df["Date Last Researched"]
+            )
+        if "Start year" in df.columns:
+            numeric_years = pd.to_numeric(df["Start year"], errors="coerce")
+            valid_years = numeric_years.dropna()
+            if (
+                not valid_years.empty
+                and np.isfinite(valid_years).all()
+                and (valid_years % 1 == 0).all()
+                and numeric_years.notna().sum() == df["Start year"].notna().sum()
+            ):
+                df["Start year"] = numeric_years.astype("Int64")
+        priority_cols = ["UID"]
+        priority_cols = [c for c in priority_cols if c in df.columns]
+        other_cols = [c for c in df.columns if c not in priority_cols]
+        new_order = priority_cols + other_cols
+        df = df[new_order]
+        numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
+        df[numeric_cols] = df[numeric_cols].round(2)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY[layer_key], index=False)
+        logger.info("Excel file created for %s", label)
+    except Exception:
+        logger.exception("error while generating excel for %s", label)
+
+
 def create_excel_for_forest_fire(geojson_data, writer):
     logger.debug("inside forest fire excel generation")
     try:
-        features = geojson_data["features"]
+        features = geojson_data.get("features") or []
+        fire_cols = [
+            "fire_count_per_year",
+            "fire_frp_max_in_MW",
+            "fire_frp_mean_in_MW",
+        ]
+        if not features:
+            df = pd.DataFrame(columns=["UID", *fire_cols])
+            df.to_excel(
+                writer, sheet_name=EXCEL_SHEET_BY_KEY["forest_fire"], index=False
+            )
+            logger.info("Excel file created for forest fire (0 features)")
+            return
+
         df_data = [feature.get("properties", {}) for feature in features]
         df = pd.DataFrame(df_data)
         exclude_cols = ["id"]
@@ -519,10 +733,13 @@ def create_excel_for_forest_fire(geojson_data, writer):
         other_cols = [c for c in df.columns if c not in priority_cols]
         new_order = priority_cols + other_cols
         df = df[new_order]
-        df = df.fillna(-9999)
+        for col in fire_cols:
+            if col in df.columns:
+                df[col] = df[col].replace([-9999, -9999.0], 0).fillna(0)
+        df = df.fillna(0)
         numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
         df[numeric_cols] = df[numeric_cols].round(2)
-        df.to_excel(writer, sheet_name="forest_fire", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["forest_fire"], index=False)
         logger.info("Excel file created for forest fire")
     except Exception as e:
         logger.exception("error while generating excel for forest fire")
@@ -556,10 +773,14 @@ def create_excel_for_tree_in_grassland(geojson_data, writer):
         df = df.fillna(-9999)
         numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
         df[numeric_cols] = df[numeric_cols].round(2)
-        df.to_excel(writer, sheet_name="tree_in_grassland", index=False)
+        df.to_excel(
+            writer, sheet_name=EXCEL_SHEET_BY_KEY["tree_in_grassland"], index=False
+        )
         logger.info("Excel file created for tree in grassland")
     except Exception as e:
-        logger.exception(f"Error occurred while generating excel for tree in grassland {e} ")
+        logger.exception(
+            f"Error occurred while generating excel for tree in grassland {e} "
+        )
 
 
 def create_excel_for_forest_fringe(geojson_data, writer):
@@ -611,10 +832,14 @@ def create_excel_for_forest_fringe(geojson_data, writer):
         df = df.fillna(-9999)
         numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
         df[numeric_cols] = df[numeric_cols].round(2)
-        df.to_excel(writer, sheet_name="forest_fringes", index=False)
+        df.to_excel(
+            writer, sheet_name=EXCEL_SHEET_BY_KEY["forest_fringes"], index=False
+        )
         logger.info("Excel file created for forest fringes")
     except Exception as e:
-        logger.exception(f"Error occurred while generating excel for forest fringes {e} ")
+        logger.exception(
+            f"Error occurred while generating excel for forest fringes {e} "
+        )
 
 
 def create_excel_for_ndvi(data, trend_column):
@@ -719,7 +944,7 @@ def create_excel_for_soil_health(data, writer):
         df = df[new_order]
         numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
         df[numeric_cols] = df[numeric_cols].round(2)
-        df.to_excel(writer, sheet_name="soil_health", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["soil_health"], index=False)
         logger.info("Excel file created for soil_health")
     except Exception as e:
         logger.exception("Issue while generating excel for Soil Health")
@@ -764,7 +989,7 @@ def create_excel_for_soil_type(data, writer):
         new_order = priority_cols + other_cols
         df = df[new_order]
 
-        df.to_excel(writer, sheet_name="soil_type", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["soil_type"], index=False)
         logger.info("Excel file created for soil_type")
     except Exception as e:
         logger.exception("issue while generating excel for Soil Type")
@@ -802,7 +1027,7 @@ def create_excel_for_livestock(data, writer):
         }
         df = df.rename(columns=rename_cols)
 
-        df.to_excel(writer, sheet_name="livestock", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["livestock"], index=False)
         logger.info("Excel file created for livestock")
     except Exception as e:
         logger.exception(f"Error in getting livestock data: {e}")
@@ -895,7 +1120,7 @@ def create_excel_for_antyodaya_20(data, writer):
         numeric_cols = df.select_dtypes(include=["number"]).columns
         df[numeric_cols] = df[numeric_cols].round(2)
 
-        df.to_excel(writer, sheet_name="antyodaya", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["antyodaya"], index=False)
         logger.info("Excel file created for antyodaya")
     except Exception as e:
         logger.exception(f"Error in getting antyodaya data: {e}")
@@ -930,14 +1155,13 @@ def create_excel_for_drainage_density(data, writer):
     df = df.sort_values(["UID"])
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
-    df.to_excel(writer, sheet_name="drainage_density", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["drainage_density"], index=False)
     logger.info("Excel file created for Drainage Density")
 
 
 def create_excel_for_lulc_vector(data, writer, start_year, end_year):
     df_data = []
     features = data["features"]
-    years = list(range(start_year, end_year + 1))
 
     columns = [
         "barrenlands_area_",
@@ -952,7 +1176,42 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
         "k_water_area_",
         "kr_water_area_",
         "krz_water_area_",
+        "plantation_area_",
     ]
+
+    # Auto-detect populated years from features so 2025 (2025-2026) is included
+    # when present and trailing all-null years (e.g. an empty 2026) are omitted.
+    detected_years = set()
+    for feature in features:
+        props = feature.get("properties") or {}
+        for k, v in props.items():
+            if v is None:
+                continue
+            for prefix in columns:
+                if k.startswith(prefix):
+                    tail = k[len(prefix):]
+                    if tail.isdigit() and len(tail) == 4:
+                        detected_years.add(int(tail))
+                    break
+
+    if detected_years:
+        min_y = min(detected_years)
+        max_y = max(detected_years)
+        eff_start = min(start_year, min_y) if start_year else min_y
+        eff_end = max_y
+        years = list(range(eff_start, eff_end + 1))
+    else:
+        years = list(range(start_year, end_year + 1))
+
+    # Only include plantation_area_ when present in features (LULC v4 13-class)
+    has_plantation = any(
+        any(
+            (f.get("properties") or {}).get(f"plantation_area_{y}") is not None
+            for y in years
+        )
+        for f in features
+    )
+    active_columns = columns if has_plantation else [c for c in columns if c != "plantation_area_"]
 
     for feature in features:
         properties = feature["properties"]
@@ -962,7 +1221,7 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
             "area_in_ha": properties.get("area_in_ha", ""),
         }
         for year in years:
-            for column in columns:
+            for column in active_columns:
                 row[f"{column}in_ha_{year}"] = properties.get(f"{column}{year}")
 
         df_data.append(row)
@@ -971,7 +1230,7 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
     df = df.sort_values(["UID"])
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
-    df.to_excel(writer, sheet_name="lulc_vector", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["lulc_vector"], index=False)
     logger.info("Excel file created for lulc vector")
 
 
@@ -994,7 +1253,7 @@ def create_excel_for_canal(data, writer):
 
         df = pd.DataFrame(df_data)
         df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="canal", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["canal"], index=False)
         logger.info("Excel file created for canal")
     except Exception as e:
         logger.exception("Canal Layer not found")
@@ -1017,7 +1276,7 @@ def create_excel_for_river(data, writer):
 
         df = pd.DataFrame(df_data)
         df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="river", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["river"], index=False)
         logger.info("Excel file created for river")
     except Exception as e:
         logger.exception("River Layer not found")
@@ -1045,7 +1304,7 @@ def create_excel_for_dem(data, writer):
     df = df.sort_values(["UID"])
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
-    df.to_excel(writer, sheet_name="dem", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["dem"], index=False)
     logger.info("Excel file created for dem")
 
 
@@ -1081,7 +1340,7 @@ def create_excel_for_mws_intersect_swb(swb_geojson, writer):
             )
 
     df = pd.DataFrame(rows)
-    df.to_excel(writer, sheet_name="mws_intersect_swb", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["mws_intersect_swb"], index=False)
     logger.info("Excel sheet 'mws_intersect_swb' created successfully")
 
 
@@ -1228,7 +1487,9 @@ def create_excel_for_facilities(data, writer):
         df = df.rename(columns=rename_cols)
         numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
         df[numeric_cols] = df[numeric_cols].round(2)
-        df.to_excel(writer, sheet_name="facilities_proximity", index=False)
+        df.to_excel(
+            writer, sheet_name=EXCEL_SHEET_BY_KEY["facilities_proximity"], index=False
+        )
 
         logger.info("Excel file created for facilities_proximity")
     except Exception as e:
@@ -1253,7 +1514,7 @@ def create_excel_for_mws(data, writer):
 
     df = pd.DataFrame(df_data)
     df = df.sort_values(["UID"])
-    df.to_excel(writer, sheet_name="mws", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["mws"], index=False)
     logger.info("Excel file created for mws")
 
 
@@ -1287,7 +1548,7 @@ def create_excel_for_mws_connectivity(data, writer):
     df = pd.DataFrame(df_data)
     df.replace("", "unknown", inplace=True)
     df = df.sort_values(["UID"])
-    df.to_excel(writer, sheet_name="mws_connectivity", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["mws_connectivity"], index=False)
     logger.info("Excel file created for mws_connectivity")
 
 
@@ -1316,30 +1577,34 @@ def create_excel_for_stream_order(data, writer):
     df = pd.DataFrame(df_data)
     df.replace("", "unknown", inplace=True)
     df = df.sort_values(["UID"])
-    df.to_excel(writer, sheet_name="stream_order", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["stream_order"], index=False)
     logger.info("Excel file created for stream order")
 
 
 def create_excel_for_mining(data, writer):
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
             row = {
-                "UID": properties["uid"],
-                "division": properties["company_na"],
-                "proposal": properties["proposal"],
-                "sector_moefcc": properties["sector_moe"],
-                "village": properties["village"],
+                "UID": properties.get("uid"),
+                "division": properties.get("company_na"),
+                "proposal": properties.get("proposal"),
+                "sector_moefcc": properties.get("sector_moe"),
+                "village": properties.get("village"),
             }
 
             df_data.append(row)
-        df = pd.DataFrame(df_data)
-        df.replace("", "unknown", inplace=True)
-        df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="mining", index=False)
+        columns = ["UID", "division", "proposal", "sector_moefcc", "village"]
+        if df_data:
+            df = pd.DataFrame(df_data)
+            df.replace("", "unknown", inplace=True)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["mining"], index=False)
         logger.info("Excel file created for mining")
     except Exception as e:
         logger.exception("Mining Layer not found")
@@ -1363,7 +1628,7 @@ def create_excel_for_green_credit(data, writer):
             df_data.append(row)
         df = pd.DataFrame(df_data)
         df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="green_credit", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["green_credit"], index=False)
         logger.info("Excel file created for green_credit")
     except Exception as e:
         logger.exception("green credit Layer not found")
@@ -1386,7 +1651,7 @@ def create_excel_for_factory_csr(data, writer):
             df_data.append(row)
         df = pd.DataFrame(df_data)
         df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="factory_csr", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["factory_csr"], index=False)
         logger.info("Excel file created for factory_csr")
     except Exception as e:
         logger.exception("factory csr Layer not found")
@@ -1412,7 +1677,9 @@ def create_excel_for_agroecological(data, writer):
             df_data.append(row)
         df = pd.DataFrame(df_data)
         df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="agroecological", index=False)
+        df.to_excel(
+            writer, sheet_name=EXCEL_SHEET_BY_KEY["agroecological"], index=False
+        )
         logger.info("Excel file created for agroecological")
     except Exception as e:
         logger.exception("agroecological Layer not found")
@@ -1434,7 +1701,7 @@ def create_excel_for_lcw(data, writer):
             df_data.append(row)
         df = pd.DataFrame(df_data)
         df = df.sort_values(["UID"])
-        df.to_excel(writer, sheet_name="lcw_conflict", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["lcw_conflict"], index=False)
         logger.info("Excel file created for lcw_conflict")
     except Exception as e:
         logger.exception("lcw Layer not found")
@@ -1481,7 +1748,7 @@ def create_excel_for_soge(soge_dfs, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="soge_vector", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["soge_vector"], index=False)
     logger.info(f"Excel file created for soge_vector")
 
 
@@ -1553,7 +1820,7 @@ def create_excel_for_aquifer(data, writer):
     numeric_cols = df.select_dtypes(include=["number"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
     df = df.sort_values(["UID"])
-    df.to_excel(writer, sheet_name="aquifer_vector", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["aquifer_vector"], index=False)
     logger.info("Excel file created for aquifer_vector")
 
 
@@ -1580,7 +1847,9 @@ def create_excel_for_restoration(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="restoration_vector", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["restoration_vector"], index=False
+    )
     logger.info(f"Excel file created for restoration_vector")
 
 
@@ -1669,7 +1938,9 @@ def create_excel_for_overall_tree_change(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="overall_tree_change", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["overall_tree_change"], index=False
+    )
     logger.info(f"Excel file created for overall_tree_change")
 
 
@@ -1704,7 +1975,9 @@ def create_excel_for_ccd(data, xlsx_file, writer, start_year, end_year):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="Canopy_Cover_Density", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["canopy_cover_density"], index=False
+    )
     logger.info(f"Excel file created for Canopy_Cover_Density")
 
 
@@ -1742,7 +2015,7 @@ def create_excel_for_ch(data, xlsx_file, writer, start_year, end_year):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="Canopy_height", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["canopy_height"], index=False)
     logger.info(f"Excel file created for Canopy_height")
 
 
@@ -1760,7 +2033,10 @@ def create_excel_for_drought_causality(data, xlsx_file, writer, start_year, end_
         for year in range(start_year, end_year + 1):
             # Local layers use the long names; layers made by the GEE task, se_mo_ and mild_.
             row["severe_moderate_drought_causality_" + str(year)] = _drought_property(
-                properties, f"severe_moderate_drought_causality_{year}", f"se_mo_{year}", None
+                properties,
+                f"severe_moderate_drought_causality_{year}",
+                f"se_mo_{year}",
+                None,
             )
             row["mild_drought_causality_" + str(year)] = _drought_property(
                 properties, f"mild_drought_causality_{year}", f"mild_{year}", None
@@ -1775,7 +2051,7 @@ def create_excel_for_drought_causality(data, xlsx_file, writer, start_year, end_
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="drought_causality", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["drought_causality"], index=False)
     logger.info(f"Excel file created for drought_causality")
 
 
@@ -1806,7 +2082,11 @@ def create_excel_chan_detection_afforestation(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="change_detection_afforestation", index=False)
+    df.to_excel(
+        writer,
+        sheet_name=EXCEL_SHEET_BY_KEY["change_detection_tree_cover_increase"],
+        index=False,
+    )
     logger.info(f"Excel file created for change_detection_afforestation")
 
 
@@ -1843,7 +2123,11 @@ def create_excel_chan_detection_cropintensity(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="change_detection_cropintensity", index=False)
+    df.to_excel(
+        writer,
+        sheet_name=EXCEL_SHEET_BY_KEY["change_detection_cropintensity"],
+        index=False,
+    )
     logger.info(f"Excel file created for change_detection_cropintensity")
 
 
@@ -1874,7 +2158,11 @@ def create_excel_chan_detection_deforestation(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="change_detection_deforestation", index=False)
+    df.to_excel(
+        writer,
+        sheet_name=EXCEL_SHEET_BY_KEY["change_detection_tree_cover_decrease"],
+        index=False,
+    )
     logger.info(f"Excel file created for change_detection_deforestation")
 
 
@@ -1904,7 +2192,11 @@ def create_excel_chan_detection_degradation(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="change_detection_degradation", index=False)
+    df.to_excel(
+        writer,
+        sheet_name=EXCEL_SHEET_BY_KEY["change_detection_degradation"],
+        index=False,
+    )
     logger.info(f"Excel file created for change_detection_degradation")
 
 
@@ -1934,7 +2226,11 @@ def create_excel_chan_detection_urbanization(data, xlsx_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="change_detection_urbanization", index=False)
+    df.to_excel(
+        writer,
+        sheet_name=EXCEL_SHEET_BY_KEY["change_detection_urbanization"],
+        index=False,
+    )
     logger.info(f"Excel file created for change_detection_urbanization")
 
 
@@ -1966,7 +2262,11 @@ def create_excel_change_detection_ShrubChange(data, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="change_detection_shrubchange", index=False)
+    df.to_excel(
+        writer,
+        sheet_name=EXCEL_SHEET_BY_KEY["change_detection_shrubchange"],
+        index=False,
+    )
     logger.info(f"Excel file created for change_detection_shrubchange")
 
 
@@ -2051,7 +2351,9 @@ def create_excel_mws_inters_villages(
     df = pd.DataFrame(data)
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
-    df.to_excel(writer, sheet_name="mws_intersect_villages", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["mws_intersect_villages"], index=False
+    )
     logger.info("The data has been saved to mws_intersect_villages")
 
 
@@ -2176,7 +2478,7 @@ def create_excel_for_terrain(data, output_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="terrain", index=False)
+    df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["terrain"], index=False)
     logger.info(f"Excel file created for terrain vector")
 
 
@@ -2227,7 +2529,9 @@ def create_excel_for_terrain_lulc_slope(data, output_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="terrain_lulc_slope", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["terrain_lulc_slope"], index=False
+    )
     logger.info("Excel file created for terrain_lulc_slope")
 
 
@@ -2280,7 +2584,9 @@ def create_excel_for_terrain_lulc_plain(data, output_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="terrain_lulc_plain", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["terrain_lulc_plain"], index=False
+    )
     logger.info("Excel file created for terrain_lulc_plain")
 
 
@@ -2387,7 +2693,9 @@ def create_excel_for_swb(data, output_file, writer, start_year, end_year):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="surfaceWaterBodies_annual", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["surfacewaterbodies_annual"], index=False
+    )
     logger.info("Excel file created for surfaceWaterBodies_annual")
 
 
@@ -2488,7 +2796,7 @@ def create_excel_for_nrega_assets(
 
     if df_data:
         df = pd.DataFrame(df_data)
-        df.to_excel(writer, sheet_name="nrega_annual", index=False)
+        df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["nrega_annual"], index=False)
         logger.info("Excel file created for nrega_annual")
         return "successfully created"
     else:
@@ -2558,7 +2866,9 @@ def create_excel_village_nrega_assets(
 
     # Save to Excel
     final_df = final_df.drop_duplicates(subset=["vill_id", "vill_name"])
-    final_df.to_excel(writer, sheet_name="nrega_assets_village", index=False)
+    final_df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["nrega_assets_village"], index=False
+    )
     logger.info("Excel file created successfully with all villages.")
 
 
@@ -2569,7 +2879,9 @@ def fetch_village_asset_count(
     if layer_source is not None:
         village_gdf = layer_source.village_gdf()
     else:
-        village_gdf = gpd.read_file(get_url("panchayat_boundaries", f"{district}_{block}"))
+        village_gdf = gpd.read_file(
+            get_url("panchayat_boundaries", f"{district}_{block}")
+        )
     village_gdf = village_gdf[["vill_ID", "vill_name", "geometry"]].copy()
     logger.info("Village data loaded")
 
@@ -2756,7 +3068,9 @@ def create_excel_crop_inten(data, output_file, writer, start_year, end_year):
     df[numeric_cols] = df[numeric_cols].round(2)
 
     # Write to Excel
-    df.to_excel(writer, sheet_name="croppingIntensity_annual", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["croppingintensity_annual"], index=False
+    )
     logger.info("Excel file created for cropping intensity.")
 
 
@@ -2779,7 +3093,9 @@ def create_excel_crop_drou(data, output_file, writer, start_year, end_year):
             # Local layers use the long names of the GEE yearly asset; layers made by the GEE task
             # have the short names of its merge.
             def value(long_name, short_name, default="0"):
-                return _drought_property(properties, f"{long_name}_{year}", f"{short_name}_{year}", default)
+                return _drought_property(
+                    properties, f"{long_name}_{year}", f"{short_name}_{year}", default
+                )
 
             # Get drought levels (drought_labels) and count occurrences
             drlb_value = value("drought_labels", "drlb", "") or ""
@@ -2792,7 +3108,9 @@ def create_excel_crop_drou(data, output_file, writer, start_year, end_year):
             row[f"drysp_unit_4_weeks_{year}"] = value("dryspell_length", "drysp")
             row[f"kharif_cropped_sqkm_{year}"] = value("kharif_cropped_sqkm", "kh_cr")
             row[f"monsoon_onset_{year}"] = value("monsoon_onset", "m_ons")
-            row[f"kharif_cropped_area_percent_{year}"] = value("percent_of_area_cropped_kharif", "pcr_k")
+            row[f"kharif_cropped_area_percent_{year}"] = value(
+                "percent_of_area_cropped_kharif", "pcr_k"
+            )
             row[f"total_weeks_{year}"] = value("total_weeks", "t_wks")
 
         df_data.append(row)
@@ -2806,7 +3124,9 @@ def create_excel_crop_drou(data, output_file, writer, start_year, end_year):
     df[numeric_cols] = df[numeric_cols].round(2)
 
     # Write to Excel
-    df.to_excel(writer, sheet_name="croppingDrought_kharif", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["croppingdrought_kharif"], index=False
+    )
     logger.info("Excel file created for cropping drought.")
 
 
@@ -2835,7 +3155,7 @@ def parse_geojson_annual_mws(data):
 
 def create_excel_annual_mws(data, output_file, writer):
     df_data = []
-    year_columns = ["ET", "RunOff", "G", "DeltaG", "Precipitation", "WellDepth"]
+    year_columns = ["Precipitation", "ET", "RunOff", "DeltaG", "G"]
 
     for uid, years in data.items():
         row = {"UID": uid}
@@ -2846,12 +3166,12 @@ def create_excel_annual_mws(data, output_file, writer):
             formatted_year = f"{start_year}-{end_year}"
 
             for col in year_columns:
-                if col == "WellDepth":
-                    column_name = f"{col}_in_m_{formatted_year}"
-                    row[column_name] = metrics.get(col, "N/A")
-                else:
-                    column_name = f"{col}_in_mm_{formatted_year}"
-                    row[column_name] = metrics.get(col, "N/A")
+                # if col == "WellDepth":
+                    # column_name = f"{col}_in_m_{formatted_year}"
+                    # row[column_name] = metrics.get(col, "N/A")
+                # else:
+                column_name = f"{col}_in_mm_{formatted_year}"
+                row[column_name] = metrics.get(col, "N/A")
 
         df_data.append(row)
 
@@ -2862,7 +3182,9 @@ def create_excel_annual_mws(data, output_file, writer):
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="hydrological_annual", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["hydrological_annual"], index=False
+    )
     logger.info("Excel file created for hydrological_annual")
 
 
@@ -2958,7 +3280,9 @@ def create_excel_seas_mws(processed_data, output_file, writer, start_year, end_y
     numeric_cols = df.select_dtypes(include=["int64", "float64"]).columns
     df[numeric_cols] = df[numeric_cols].round(2)
 
-    df.to_excel(writer, sheet_name="hydrological_seasonal", index=False)
+    df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["hydrological_seasonal"], index=False
+    )
     logger.info(f"Excel file created hydrological_seasonal")
 
 
@@ -3033,7 +3357,9 @@ def create_excel_for_village_boun(old_geojson, writer):
         )
 
     results_df = pd.DataFrame(results)
-    results_df.to_excel(writer, sheet_name="social_economic_indicator", index=False)
+    results_df.to_excel(
+        writer, sheet_name=EXCEL_SHEET_BY_KEY["social_economic_indicator"], index=False
+    )
 
     logger.info(f"Excel file created for social_economic_indicator")
 
@@ -3043,11 +3369,25 @@ VILLAGE_GP_MAPPING_CSV = os.path.join(
 )
 
 
+def _resolve_village_gp_mapping_csv():
+    from computing.config_loader import DATA_DIR
+
+    candidates = (
+        DATA_DIR / "base_layers" / "village_gp" / "core_stack_gp_village_mapping.csv",
+        DATA_DIR / "village_gp" / "core_stack_gp_village_mapping.csv",
+        Path(VILLAGE_GP_MAPPING_CSV),
+    )
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return VILLAGE_GP_MAPPING_CSV
+
+
 @lru_cache(maxsize=1)
 def _load_village_gp_source():
     """Read the Pan-India village-GP mapping once"""
     source_df = pd.read_csv(
-        VILLAGE_GP_MAPPING_CSV,
+        _resolve_village_gp_mapping_csv(),
         usecols=["village_id", "village_name", "gp_id", "gp_name"],
         dtype=str,
     )
@@ -3150,20 +3490,28 @@ def create_excel_for_village_gp_mapping(geojson_data, writer):
             by=["gp_id", "village_id"], na_position="last"
         ).reset_index(drop=True)
 
-        mapping_df.to_excel(writer, sheet_name="village_GP", index=False)
+        mapping_df.to_excel(
+            writer, sheet_name=EXCEL_SHEET_BY_KEY["village_gp"], index=False
+        )
 
-        logger.info(f"village_gp_mapping summary: original villages={len(indicator_village_ids)}, "
+        logger.info(
+            f"village_gp_mapping summary: original villages={len(indicator_village_ids)}, "
             f"found in source={len(matched_village_ids)}, "
             f"not found in source={len(unmatched_village_ids)}, "
             f"relevant GPs={len(known_gp_ids)}, "
             f"added through GP expansion={expanded_villages_count}, "
-            f"final rows={len(mapping_df)}")
+            f"final rows={len(mapping_df)}"
+        )
         if missing_original_villages:
-            logger.warning("Villages missing from village_gp_mapping: "
-                f"{sorted(missing_original_villages)}")
+            logger.warning(
+                "Villages missing from village_gp_mapping: "
+                f"{sorted(missing_original_villages)}"
+            )
         logger.info("Excel file created for village_gp_mapping")
     except Exception as e:
-        logger.exception(f"Error occurred while generating excel for village_gp_mapping {e}")
+        logger.exception(
+            f"Error occurred while generating excel for village_gp_mapping {e}"
+        )
 
 
 def download_layers_excel_file(state, district, block, compute="gee"):
@@ -3243,6 +3591,7 @@ def generate_local_stats_excel(
     geoserver_fallback=True,
     specific_sheets=None,
     xlsx_file=None,
+    layers=None,
 ):
     """
     Builds the stats excel from locally generated layers (paths from
@@ -3269,6 +3618,7 @@ def generate_local_stats_excel(
         specific_sheets=specific_sheets,
         layer_source=source,
         xlsx_file=xlsx_file,
+        layers=layers,
     )
 
 

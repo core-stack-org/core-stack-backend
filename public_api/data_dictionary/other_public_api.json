@@ -21,8 +21,8 @@
       },
       "avg_double_cropped": {
         "type": "number",
-        "description": "Average annual percentage of total cropped area classified as double-cropped, calculated from the annual double-cropped areas and total cropped area.",
-        "unit": "%"
+        "description": "Average annual percentage of cropped area (land cropped in any year of the period, sum_area_in_ha) classified as double-cropped.",
+        "unit": "% of cropped area"
       },
       "avg_kharif_rainfall": {
         "type": "number",
@@ -31,8 +31,8 @@
       },
       "avg_kharif_surface_water_mws": {
         "type": "number",
-        "description": "Average Kharif surface-water area as a percentage of the total mapped surface-water-body area, averaged across the available years.",
-        "unit": "%"
+        "description": "Average annual Kharif surface-water area as a percentage of that year's total observed surface-water area in the micro-watershed (total_area_in_ha_<year>, not total waterbody capacity), averaged across years with valid data. Returns null when no year has data.",
+        "unit": "% of that year's water area"
       },
       "avg_number_dry_spell": {
         "type": "number",
@@ -46,8 +46,8 @@
       },
       "avg_rabi_surface_water_mws": {
         "type": "number",
-        "description": "Average Rabi surface-water area as a percentage of the total mapped surface-water-body area, averaged across the available years.",
-        "unit": "%"
+        "description": "Average annual Rabi surface-water area as a percentage of that year's total observed surface-water area in the micro-watershed (total_area_in_ha_<year>, not total waterbody capacity), averaged across years with valid data. Returns null when no year has data.",
+        "unit": "% of that year's water area"
       },
       "avg_runoff": {
         "type": "number",
@@ -56,38 +56,38 @@
       },
       "avg_single_cropped": {
         "type": "number",
-        "description": "Average annual percentage of total cropped area classified as single-cropped, calculated from the annual single-cropped areas and total cropped area.",
-        "unit": "%"
+        "description": "Average annual percentage of cropped area (land cropped in any year of the period, sum_area_in_ha) classified as single-cropped.",
+        "unit": "% of cropped area"
       },
       "avg_triple_cropped": {
         "type": "number",
-        "description": "Average annual percentage of total cropped area classified as triple-cropped, calculated from the annual triple-cropped areas and total cropped area.",
+        "description": "Average annual percentage of cropped area (land cropped in any year of the period, sum_area_in_ha) classified as triple-cropped.",
+        "unit": "% of cropped area"
+      },
+      "avg_water_surface_to_cropped_area_kharif": {
+        "type": "number",
+        "description": "Average annual Kharif surface-water area as a percentage of Kharif cropped area (single-kharif + double + triple cropped area), computed per year and averaged across years with positive Kharif cropped area. Returns null when no year has valid data.",
         "unit": "%"
       },
-      "avg_wsr_ratio_kharif": {
+      "avg_water_surface_to_cropped_area_rabi": {
         "type": "number",
-        "description": "Kharif water-surface ratio calculated from summed Kharif surface-water area and summed Kharif cropped area across the available years, multiplied by 100 and divided by the number of Kharif surface-water-area columns.",
+        "description": "Average annual Rabi surface-water area as a percentage of Rabi cropped area (single-non-kharif + double + triple cropped area), computed per year and averaged across years with positive Rabi cropped area. Returns null when no year has valid data.",
         "unit": "%"
       },
-      "avg_wsr_ratio_rabi": {
+      "avg_water_surface_to_cropped_area_zaid": {
         "type": "number",
-        "description": "Rabi water-surface ratio calculated from summed Rabi surface-water area and summed Rabi cropped area across the available years, multiplied by 100 and divided by the number of Rabi surface-water-area columns.",
-        "unit": "%"
-      },
-      "avg_wsr_ratio_zaid": {
-        "type": "number",
-        "description": "Zaid water-surface ratio calculated from summed Zaid surface-water area and summed Zaid cropped area across the available years, multiplied by 100 and divided by the number of Zaid surface-water-area columns.",
+        "description": "Average annual Zaid surface-water area as a percentage of Zaid cropped area (triple-cropped area only, triply_cropped_area_in_ha_<year>), computed per year and averaged across years with positive triple-cropped area. Because triple-cropped area is often small, percentages can be large; returns null when no year has positive triple-cropped area.",
         "unit": "%"
       },
       "avg_zaid_surface_water_mws": {
         "type": "number",
-        "description": "Average Zaid surface-water area as a percentage of the total mapped surface-water-body area, averaged across the available years.",
-        "unit": "%"
+        "description": "Average annual Zaid surface-water area as a percentage of that year's total observed surface-water area in the micro-watershed (total_area_in_ha_<year>, not total waterbody capacity), averaged across years with valid data. Returns null when no year has data.",
+        "unit": "% of that year's water area"
       },
       "canal_available": {
         "type": "boolean",
         "description": "Indicates whether a canal feature is mapped within the micro-watershed: true if present, false otherwise.",
-        "unit": "flag"
+        "unit": "boolean"
       },
       "cropping_area": {
         "type": "number",
@@ -98,6 +98,11 @@
         "type": "number",
         "description": "Mean annual cropping-intensity value across the available years; it represents the intensity of cultivation across crop cycles.",
         "unit": "ratio"
+      },
+      "cropping_intensity_change_area": {
+        "type": "number",
+        "description": "Total area in hectares where cropping intensity changed between the first and last three-year composites (total_change_crop_intensity_area_in_ha). Counts both decreases (double-to-single, triple-to-single, triple-to-double) and increases (single-to-double, single-to-triple, double-to-triple), excluding unchanged cropland.",
+        "unit": "ha"
       },
       "cropping_intensity_trend": {
         "type": "string",
@@ -112,11 +117,6 @@
       "decrease_in_tree_cover": {
         "type": "number",
         "description": "Total area classified as deforestation in the overall land-cover change output.",
-        "unit": "ha"
-      },
-      "degradation_cropping_intensity": {
-        "type": "number",
-        "description": "Area affected by a decline in cropping intensity, including double-to-single, triple-to-double, and triple-to-single cropping transitions.",
         "unit": "ha"
       },
       "degradation_in_forests": {
@@ -247,7 +247,7 @@
       "mws_intersect_swb": {
         "type": "array",
         "description": "List of surface-water bodies intersecting the micro-watershed. Each entry includes the water-body ID, name when available, latitude, and longitude.",
-        "unit": "value",
+        "unit": "list",
         "items": {
           "type": "object",
           "properties": {
@@ -344,12 +344,12 @@
       "river_available": {
         "type": "boolean",
         "description": "Indicates whether a river feature is mapped within the micro-watershed: true if present, false otherwise.",
-        "unit": "flag"
+        "unit": "boolean"
       },
       "shg_penetration": {
         "type": "number",
         "description": "SHG penetration indicator value from the Antyodaya data for villages intersecting the micro-watershed.",
-        "unit": "value"
+        "unit": "score"
       },
       "shrub_trend": {
         "type": "integer",
@@ -364,7 +364,7 @@
       "soil_drainage": {
         "type": "integer",
         "description": "Soil drainage class derived from the mapped soil drainage description: 0 = excessively or somewhat excessively drained, 1 = well or moderately well drained, 2 = poorly or very poorly drained, and 3 = imperfectly drained.",
-        "unit": "value"
+        "unit": "code"
       },
       "soil_ph": {
         "type": "number",
@@ -374,7 +374,7 @@
       "soil_texture": {
         "type": "integer",
         "description": "Soil texture class derived from subsoil texture: 0 = sandy textures, 1 = silt/loam textures, 2 = clay-loam textures, and 3 = clay textures.",
-        "unit": "value"
+        "unit": "code"
       },
       "terraincluster_id": {
         "type": "integer",
@@ -444,8 +444,8 @@
     }
   },
   "get_active_locations_api": {
-    "name": "Get Active Locations",
-    "description": "Returns the states, districts, and blocks or tehsils available for selection, including their identifiers and display labels.",
+    "name": "Get App-Enabled Locations",
+    "description": "Returns the states, districts, and blocks or tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface, including their identifiers and display labels. This is not a dataset coverage list; CoRE Stack has generated datasets across Pan-India tehsils beyond the locations returned here.",
     "type": "object",
     "variables": {
       "data": {
@@ -714,7 +714,7 @@
   },
   "get_mws_report_api": {
     "name": "Get MWS Report",
-    "description": "Returns the URL of the generated report for the requested micro-watershed and administrative location.",
+    "description": "Returns the URL of a formatted HTML/PDF micro-watershed report intended for domain experts and planners. For actual data or programmatic analysis, use the tabular APIs (get_mws_kyl_indicators, get_mws_data, get_tehsil_data, get_state_summary).",
     "type": "object",
     "variables": {
       "data": {
@@ -1089,6 +1089,344 @@
                 }
               }
             }
+          }
+        }
+      },
+      "error_message": {
+        "description": "Error details when the request fails; null when there is no error.",
+        "type": "string",
+        "unit": ""
+      },
+      "status": {
+        "description": "Indicates whether the API request succeeded.",
+        "type": "string",
+        "unit": ""
+      }
+    }
+  },
+  "list_tehsils_api": {
+    "name": "List Tehsils",
+    "description": "Lists every Survey of India (SOI) tehsil in a state (optionally filtered by district) with its tehsil ID, micro-watershed count, servable layer count, app/KYL-enabled flag, and boolean availability flags for every CoRE Stack dataset.",
+    "type": "object",
+    "variables": {
+      "data": {
+        "description": "Tehsil inventory payload.",
+        "type": "object",
+        "variables": {
+          "state": {
+            "description": "Canonical SOI state name.",
+            "type": "string",
+            "unit": ""
+          },
+          "state_id": {
+            "description": "SOI state identifier.",
+            "type": "integer",
+            "unit": ""
+          },
+          "district_filter": {
+            "description": "District name filter applied, or null for whole state.",
+            "type": "string",
+            "unit": ""
+          },
+          "tehsil_count": {
+            "description": "Number of tehsils returned.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "tehsils[]": {
+            "description": "Per-tehsil inventory entries with micro-watershed counts and dataset availability flags.",
+            "type": "object",
+            "variables": {
+              "tehsil_id": {
+                "description": "SOI tehsil identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "tehsil": {
+                "description": "Exact SOI tehsil name to pass to dataset routes.",
+                "type": "string",
+                "unit": ""
+              },
+              "district_id": {
+                "description": "SOI district identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "district": {
+                "description": "Exact SOI district name to pass to dataset routes.",
+                "type": "string",
+                "unit": ""
+              },
+              "app_enabled": {
+                "description": "Whether the tehsil is enabled in the CoRE Stack app / KYL UI (not a dataset coverage flag).",
+                "type": "boolean",
+                "unit": ""
+              },
+              "mws_count": {
+                "description": "Number of overlapping micro-watersheds in the tehsil, or null if not yet generated.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "layer_count": {
+                "description": "Number of servable geospatial layers for this tehsil.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "datasets": {
+                "description": "Map of canonical dataset key to boolean availability flag.",
+                "type": "object",
+                "unit": ""
+              }
+            }
+          }
+        }
+      },
+      "error_message": {
+        "description": "Error details when the request fails; null when there is no error.",
+        "type": "string",
+        "unit": ""
+      },
+      "status": {
+        "description": "Indicates whether the API request succeeded.",
+        "type": "string",
+        "unit": ""
+      }
+    }
+  },
+  "get_dataset_coverage_api": {
+    "name": "Get Dataset Coverage",
+    "description": "Cheaply checks availability of a single CoRE Stack dataset across a state's tehsils (when state is provided) or Pan-India per-state summary (when state is omitted), without downloading dataset payloads.",
+    "type": "object",
+    "variables": {
+      "data": {
+        "description": "Dataset coverage summary payload.",
+        "type": "object",
+        "variables": {
+          "dataset": {
+            "description": "Canonical dataset key checked.",
+            "type": "string",
+            "unit": ""
+          },
+          "state": {
+            "description": "Canonical SOI state name, or null for Pan-India summary.",
+            "type": "string",
+            "unit": ""
+          },
+          "total_tehsils": {
+            "description": "Total SOI tehsils in scope.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "available_tehsils": {
+            "description": "Number of tehsils where the dataset is available.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "missing_tehsils": {
+            "description": "Number of tehsils where the dataset is not available.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "coverage_pct": {
+            "description": "Percentage of tehsils in scope where the dataset is available.",
+            "type": "number",
+            "unit": "%"
+          },
+          "tehsils[]": {
+            "description": "Per-tehsil availability entries (returned when state is specified).",
+            "type": "object",
+            "variables": {
+              "tehsil_id": {
+                "description": "SOI tehsil identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "tehsil": {
+                "description": "Exact SOI tehsil name.",
+                "type": "string",
+                "unit": ""
+              },
+              "district_id": {
+                "description": "SOI district identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "district": {
+                "description": "Exact SOI district name.",
+                "type": "string",
+                "unit": ""
+              },
+              "available": {
+                "description": "Whether the dataset is available for this tehsil.",
+                "type": "boolean",
+                "unit": ""
+              },
+              "mws_count": {
+                "description": "Number of overlapping micro-watersheds in the tehsil.",
+                "type": "integer",
+                "unit": "count"
+              }
+            }
+          },
+          "states[]": {
+            "description": "Per-state coverage summaries (returned when state is omitted).",
+            "type": "object",
+            "variables": {
+              "state_id": {
+                "description": "SOI state identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "state": {
+                "description": "Canonical SOI state name.",
+                "type": "string",
+                "unit": ""
+              },
+              "total_tehsils": {
+                "description": "Total SOI tehsils in the state.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "available_tehsils": {
+                "description": "Tehsils with the dataset available.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "missing_tehsils": {
+                "description": "Tehsils without the dataset.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "coverage_pct": {
+                "description": "Percentage of tehsils in the state with the dataset.",
+                "type": "number",
+                "unit": "%"
+              }
+            }
+          }
+        }
+      },
+      "error_message": {
+        "description": "Error details when the request fails; null when there is no error.",
+        "type": "string",
+        "unit": ""
+      },
+      "status": {
+        "description": "Indicates whether the API request succeeded.",
+        "type": "string",
+        "unit": ""
+      }
+    }
+  },
+  "get_state_summary_api": {
+    "name": "Get State Summary",
+    "description": "Returns one server-side aggregated row per tehsil across an entire state (or district) for one tehsil dataset, using MWS area weights from each tehsil's mws sheet and exposing per-field aggregation_methods, units, hoisted time, and missing_tehsils.",
+    "type": "object",
+    "variables": {
+      "data": {
+        "description": "State-wide per-tehsil aggregated summary payload.",
+        "type": "object",
+        "variables": {
+          "state": {
+            "description": "Canonical SOI state name.",
+            "type": "string",
+            "unit": ""
+          },
+          "state_id": {
+            "description": "SOI state identifier.",
+            "type": "integer",
+            "unit": ""
+          },
+          "district_filter": {
+            "description": "District filter applied, or null for whole state.",
+            "type": "string",
+            "unit": ""
+          },
+          "dataset": {
+            "description": "Canonical dataset key aggregated.",
+            "type": "string",
+            "unit": ""
+          },
+          "tehsil_count": {
+            "description": "Total SOI tehsils in scope.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "tehsils_with_data": {
+            "description": "Number of tehsils with aggregated data returned.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "tehsils_missing_data": {
+            "description": "Number of tehsils missing this dataset.",
+            "type": "integer",
+            "unit": "count"
+          },
+          "time": {
+            "description": "Shared annual time axis when identical across tehsils.",
+            "type": "array<string>",
+            "unit": "agricultural_year"
+          },
+          "units": {
+            "description": "Unit for each aggregated field.",
+            "type": "object",
+            "unit": ""
+          },
+          "aggregation_methods": {
+            "description": "Aggregation rule applied per field (area_weighted_mean, sum, min, max, area_weighted_mode).",
+            "type": "object",
+            "unit": ""
+          },
+          "tehsils[]": {
+            "description": "One aggregated summary object per tehsil with data.",
+            "type": "object",
+            "variables": {
+              "tehsil_id": {
+                "description": "SOI tehsil identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "tehsil": {
+                "description": "Exact SOI tehsil name.",
+                "type": "string",
+                "unit": ""
+              },
+              "district_id": {
+                "description": "SOI district identifier.",
+                "type": "integer",
+                "unit": ""
+              },
+              "district": {
+                "description": "Exact SOI district name.",
+                "type": "string",
+                "unit": ""
+              },
+              "mws_count": {
+                "description": "Number of overlapping micro-watersheds aggregated.",
+                "type": "integer",
+                "unit": "count"
+              },
+              "total_mws_area_ha": {
+                "description": "Sum of overlapping MWS areas in the tehsil.",
+                "type": "number",
+                "unit": "ha"
+              },
+              "annual": {
+                "description": "Aggregated annual series aligned to data.time (for annual datasets).",
+                "type": "object",
+                "unit": ""
+              },
+              "values": {
+                "description": "Aggregated scalar values (for non-annual datasets).",
+                "type": "object",
+                "unit": ""
+              }
+            }
+          },
+          "missing_tehsils[]": {
+            "description": "Tehsils in scope that did not have data for the requested dataset.",
+            "type": "object",
+            "unit": ""
           }
         }
       },

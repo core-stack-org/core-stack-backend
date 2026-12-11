@@ -15,7 +15,7 @@ from computing.local_compute_helper import (
     PRECOMPUTED_TEHSIL_WATERSHED_DIR,
     build_output_vector_path,
     get_watershed_areas_in_hectares,
-    load_precomputed_watersheds,
+    get_roi,
     read_validated_vector_file,
     validate_geometry,
     write_vector_output,
@@ -377,22 +377,27 @@ def compute_watershed_specific_yield(watersheds_gdf, aquifers_projected):
     )
 
 def run_aquifer_vector_local(
-    state,
-    district,
-    block,
+    state=None,
+    district=None,
+    block=None,
     aquifer_vector_path=AQUIFER_VECTOR_PATH,
     precomputed_roi_dir=PRECOMPUTED_TEHSIL_WATERSHED_DIR,
     push_to_geoserver=True,
     sync_layer_metadata=True,
+    asset_suffix=None,
+    roi=None,
 ):
-    state = str(state).strip().lower()
-    district = str(district).strip().lower()
-    block = str(block).strip().lower()
+    if state and district and block:
+        state = str(state).strip().lower()
+        district = str(district).strip().lower()
+        block = str(block).strip().lower()
 
-    watersheds_gdf, watershed_source = load_precomputed_watersheds(
-        state=state,
-        district=district,
-        block=block,
+    asset_suffix, watersheds_gdf = get_roi(
+        asset_suffix,
+        block,
+        district,
+        roi,
+        state,
         precomputed_roi_dir=precomputed_roi_dir,
     )
     aquifers_gdf = read_validated_vector_file(
@@ -405,10 +410,7 @@ def run_aquifer_vector_local(
         aquifers_gdf=aquifers_gdf,
     )
 
-    layer_name = (
-        f"aquifer_vector_{valid_gee_text(district.lower())}_"
-        f"{valid_gee_text(block.lower())}"
-    )
+    layer_name = f"aquifer_vector_{valid_gee_text(asset_suffix).lower()}"
     output_path = build_output_vector_path(
         layer_name=layer_name,
         state=state,
@@ -423,8 +425,8 @@ def run_aquifer_vector_local(
         layer_name=layer_name,
     )
     print(f"Saved local aquifer vector: {asset_id}")
-    print(f"Watershed boundary source: {watershed_source}")
 
+    geoserver_response = None
     if push_to_geoserver:
         geoserver_response = push_shape_to_geoserver(
             os.path.splitext(asset_id)[0],
@@ -438,9 +440,7 @@ def run_aquifer_vector_local(
         ) not in (200, 201):
             return False
 
-    if sync_layer_metadata:
-        from computing.STAC_specs import generate_STAC_layerwise
-
+    if sync_layer_metadata and state and district and block:
         layer_id = save_layer_info_to_db(
             state=state,
             district=district,
@@ -450,27 +450,26 @@ def run_aquifer_vector_local(
             dataset_name="Aquifer",
             misc={"is_generated_locally": True},
         )
-        if layer_id and push_to_geoserver:
+        synced = bool(
+            push_to_geoserver
+            and not (
+                isinstance(geoserver_response, dict)
+                and geoserver_response.get("skipped")
+            )
+        )
+        if layer_id and synced:
             update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
-            layer_stac_generated = generate_STAC_layerwise.generate_vector_stac(
-                state=state,
-                district=district,
-                block=block,
-                layer_name="aquifer_vector",
-            )
-            update_layer_sync_status(
-                layer_id=layer_id,
-                is_stac_specs_generated=layer_stac_generated,
-            )
 
     return True
 
 
 def _generate_aquifer_vector_local_task(
-    state,
-    district,
-    block,
+    state=None,
+    district=None,
+    block=None,
     gee_account_id=None,
+    asset_suffix=None,
+    roi=None,
 ):
     _ = gee_account_id
     return run_aquifer_vector_local(
@@ -479,16 +478,20 @@ def _generate_aquifer_vector_local_task(
         block=block,
         push_to_geoserver=True,
         sync_layer_metadata=True,
+        asset_suffix=asset_suffix,
+        roi=roi,
     )
 
 
 @app.task(bind=True)
 def generate_aquifer_vector(
     self,
-    state,
-    district,
-    block,
+    state=None,
+    district=None,
+    block=None,
     gee_account_id=None,
+    asset_suffix=None,
+    roi=None,
 ):
     _ = self
     return _generate_aquifer_vector_local_task(
@@ -496,4 +499,6 @@ def generate_aquifer_vector(
         district=district,
         block=block,
         gee_account_id=gee_account_id,
+        asset_suffix=asset_suffix,
+        roi=roi,
     )

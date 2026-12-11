@@ -29,6 +29,7 @@ class DataDirAndLocalOutputPathsTests(TestCase):
             (config_loader.LULC_PLAIN_CLUSTER_OUTPUT_DIR, "lulc plain clusters"),
             (config_loader.AQUIFER_VECTOR_OUTPUT_DIR, "aquifer vector"),
             (config_loader.SWB_VECTOR_OUTPUT_DIR, "generate_swb"),
+            (config_loader.ZOI_OUTPUT_DIR, "generate_zoi_data"),
             (config_loader.SOIL_TYPE_OUTPUT_DIR, "soil type"),
             (config_loader.HYDROLOGY_LOCAL_OUTPUT_DIR, "hydrology_fortnightly"),
             (config_loader.LOCAL_DRAINAGE_LINES_OUTPUT, "generate_drainage_layer"),
@@ -39,6 +40,7 @@ class DataDirAndLocalOutputPathsTests(TestCase):
             (config_loader.LOCAL_AGROECOLOGICAL_OUTPUT, "generate_agroecological"),
             (config_loader.LOCAL_LCW_OUTPUT, "generate_lcw"),
             (config_loader.LOCAL_SOGE_OUTPUT, "soge_vector"),
+            (config_loader.LOCAL_STREAM_ORDER_OUTPUT, "stream_order"),
             (config_loader.LOCAL_FACTORY_CSR_OUTPUT, "generate_factory_csr"),
             (config_loader.LOCAL_GREEN_CREDIT_OUTPUT, "generate_green_credit"),
             (config_loader.LOCAL_MINING_OUTPUT, "generate_mining"),
@@ -135,6 +137,11 @@ class DataDirAndLocalOutputPathsTests(TestCase):
                         custom_data_dir / "base_layers/Pan_India_mws_connectivity.geojson",
                     )
                     self.assertEqual(
+                        config_loader.PAN_INDIA_STREAM_ORDER_PATH,
+                        custom_data_dir
+                        / "base_layers/stream_order/Pan_India_stream_order_raster.tif",
+                    )
+                    self.assertEqual(
                         Path(constants.BASE_RESOURCES_DIR),
                         custom_data_dir / "base_resources",
                     )
@@ -196,21 +203,20 @@ class DataDirAndLocalOutputPathsTests(TestCase):
                     os.environ.pop("DATA_DIR", None)
                     importlib.reload(config_loader)
 
-    def test_local_layer_map_uses_lulc_and_lulc_version_v4(self):
+    def test_local_layer_map_uses_lulc(self):
         import json
 
-        from computing import bulk_layer_generation, config_loader
-        from computing.drought.local.config import Paths as DroughtPaths
-        from computing.hydrology_gpu import config as hydro_config
         from computing.layer_dependency.layer_generation_in_order import (
+            EXTERNAL_CONFIG_DIR,
             LOCAL_TASK_REGISTRY,
+            MAP_CONFIG_FILES,
         )
-        from computing.lulc.clip_lulc_local import clip_lulc_local
 
-        map_path = (
-            config_loader.PROJECT_ROOT
-            / "data/layers/layer_dependency/local/local_layer_map.json"
-        )
+        # The map is generated data under DATA_DIR (gitignored), so it only
+        # exists on machines that have built it.
+        map_path = Path(EXTERNAL_CONFIG_DIR, "local", MAP_CONFIG_FILES["local"])
+        if not map_path.is_file():
+            self.skipTest(f"{map_path} not present")
         layer_map = json.loads(map_path.read_text(encoding="utf-8"))
         dynamic_nodes = layer_map["dynamic_layers"]
         dynamic_names = {node["name"] for node in dynamic_nodes}
@@ -226,6 +232,15 @@ class DataDirAndLocalOutputPathsTests(TestCase):
 
         for node in layer_map["static_layers"]:
             self.assertIn(node["name"], LOCAL_TASK_REGISTRY)
+
+    def test_lulc_tasks_and_paths_use_lulc_v4(self):
+        from computing import bulk_layer_generation, config_loader
+        from computing.drought.local.config import Paths as DroughtPaths
+        from computing.hydrology_gpu import config as hydro_config
+        from computing.layer_dependency.layer_generation_in_order import (
+            LOCAL_TASK_REGISTRY,
+        )
+        from computing.lulc.clip_lulc_local import clip_lulc_local
 
         self.assertIs(LOCAL_TASK_REGISTRY["lulc"], clip_lulc_local)
         self.assertIs(LOCAL_TASK_REGISTRY["lulc_v3"], clip_lulc_local)

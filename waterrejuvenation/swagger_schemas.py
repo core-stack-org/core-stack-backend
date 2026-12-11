@@ -53,13 +53,49 @@ regenerate_param = openapi.Parameter(
     required=False,
 )
 
-# MWS Parameters
-uuid_id_param = openapi.Parameter(
+# MWS / Waterbody Parameters
+optional_uid_list_param = openapi.Parameter(
     "uid",
     openapi.IN_QUERY,
-    description="Unique waterbodies identifier (e.g. '12_100174_104')",
+    description=(
+        "Optional waterbody UID filter: pass a single numeric waterbody UID "
+        "(e.g. '1306013'), comma-separated UIDs (e.g. '1306013,1306007'), or "
+        "repeated 'uid' params ('uids' is also accepted). Values match "
+        "'metadata.UID' / 'wb_id' in this response (or 'swb_uid' in "
+        "mws_intersect_swb), not micro-watershed IDs like '12_91477'. "
+        "Omit to return all waterbodies in the tehsil."
+    ),
     type=openapi.TYPE_STRING,
-    required=True,
+    required=False,
+)
+
+optional_uid_param = openapi.Parameter(
+    "uid",
+    openapi.IN_QUERY,
+    description=(
+        "Optional unique waterbody identifier to filter to one feature "
+        "(numeric waterbody UID, e.g. '1306013'; matches 'UID' / 'wb_id' in "
+        "get_waterbodies_data_by_admin and 'swb_uid' in mws_intersect_swb)."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+waterbody_layer_param = openapi.Parameter(
+    "layer",
+    openapi.IN_QUERY,
+    description="Geometry layer to return: 'waterbody' (default, waterbody polygons) or 'zoi' (zone-of-influence buffer rings)",
+    type=openapi.TYPE_STRING,
+    enum=["waterbody", "zoi"],
+    required=False,
+)
+
+nearest_waterbodies_limit_param = openapi.Parameter(
+    "limit",
+    openapi.IN_QUERY,
+    description="Optional number of closest waterbodies to return (default: 5, max: 50).",
+    type=openapi.TYPE_INTEGER,
+    required=False,
 )
 
 # File Type Parameters
@@ -100,39 +136,27 @@ waterbodies_success_example = {
     "location": {
         "state": "RAJASTHAN",
         "district": "bhilwara",
-        "block": "mandalgarh",
+        "tehsil": "mandalgarh",
     },
     "data": [
         {
-            "UID": "12_100174_104",
-            "MWS_UID": "12_100174",
-            "waterbody_name": "Talab",
-            "water": 1,
-            "sum": 2.56,
-            "zoi": 3,
-            "zoi_area": 10.13,
-            "zoi_properties": {
-                "cropping_intensity_2017": 1.23,
-                "total_cropable_area_ever_hydroyear_2017_2024": 50.02,
+            "metadata": {
+                "UID": "1306013",
+                "wb_id": 1306013,
+                "mws_uid_list": "12_91477",
+                "water_body_name": "NA",
+                "area_ored": 0.37,
+                "zoi_radius": 377.06,
+                "zoi_area": 44.67,
+                "total_cropable_area_ever_hydroyear": 31.67,
+            },
+            "annual": {
+                "time": ["2017", "2018", "2019"],
+                "area": [0.18, 0.24, 0.3],
+                "cropping_intensity": [1.38, 1.52, 1.63],
             },
         }
     ],
-}
-
-waterbodies_success_uid_example = {
-    "status": "success",
-    "error_message": None,
-    "uid": "12_100174_104",
-    "location": {
-        "state": "RAJASTHAN",
-        "district": "bhilwara",
-        "block": "mandalgarh",
-    },
-    "data": {
-        "UID": "12_100174_104",
-        "MWS_UID": "12_100174",
-        "water": 1,
-    },
 }
 
 waterbodies_error_example = {
@@ -149,24 +173,34 @@ waterbodies_by_admin_schema = {
     "operation_id": "get_waterbodies_by_admin_and_uid",
     "operation_summary": "List remotely sensed waterbodies",
     "operation_description": """
-    Lists every surface waterbody in a tehsil.
+    Lists remotely sensed surface waterbodies in a tehsil.
 
-    Waterbodies are detected by a remote-sensing method developed by IIT
-    Delhi students and implemented by the Core Stack team.
+    Omit ``uid`` to return every waterbody in the tehsil, or pass one or more
+    waterbody IDs (comma-separated or repeated ``uid``) to return only those
+    waterbodies.
+
+    **Boundary MWS overlap**
+    Because a tehsil includes all overlapping micro-watersheds (``mws_uid_list``),
+    waterbodies in boundary MWSes can appear in adjacent tehsils as well.
+    De-duplicate by ``UID`` when analyzing across multiple tehsils.
 
     **Returns**
-    The full inventory. Each record includes ``UID``, ``MWS_UID``,
-    ``waterbody_name``, detected-water flag, area (``sum``), zone of
-    influence (``zoi``, ``zoi_area``), and ``zoi_properties`` such as
-    cropping intensity and cropable area.
+    A list of matching waterbody records (plus ``missing_uids`` if a subset of
+    requested UIDs is not found, or ``404`` if none match). Each record
+    includes ``UID`` (numeric waterbody ID, e.g. ``1306013``; matches ``wb_id``
+    and ``swb_uid`` in ``mws_intersect_swb``), ``mws_uid_list``,
+    ``water_body_name``, surface area (``area_ored`` in hectares), zone of
+    influence (``zoi_radius`` in meters, ``zoi_area`` in hectares), and
+    annual water availability and ZOI cropping metrics.
 
     **Related**
-    Retrieve a waterbody
+    Get waterbody and ZOI geometries · List tehsil datasets
     """,
     "manual_parameters": [
         state_param,
         district_param,
         tehsil_param,
+        optional_uid_list_param,
         regenerate_param,
     ],
     "responses": {
@@ -186,12 +220,12 @@ waterbodies_by_admin_schema = {
         ),
         401: unauthorized_response,
         404: openapi.Response(
-            description="Not Found - UID does not exist in requested admin area.",
+            description="Not Found - Waterbody layer not generated or none of the requested UID(s) exist in the requested admin area.",
             examples={
                 "application/json": {
                     "status": "error",
-                    "error_message": "UID '12_100174_999' not found for state=RAJASTHAN, district=bhilwara, block=mandalgarh.",
-                    "error": "UID '12_100174_999' not found for state=RAJASTHAN, district=bhilwara, block=mandalgarh.",
+                    "error_message": "UID '9999999' not found for state=RAJASTHAN, district=bhilwara, tehsil=mandalgarh.",
+                    "error": "UID '9999999' not found for state=RAJASTHAN, district=bhilwara, tehsil=mandalgarh.",
                 }
             },
         ),
@@ -203,73 +237,6 @@ waterbodies_by_admin_schema = {
                     "error_message": "Failed to generate merged dataset.",
                     "error": "Failed to generate merged dataset.",
                     "details": "Upstream source timeout",
-                }
-            },
-        ),
-        502: openapi.Response(
-            description="Bad Gateway - merged dataset unavailable",
-            examples={"application/json": waterbodies_error_example},
-        ),
-    },
-    "tags": ["Waterbody APIs v1"],
-}
-
-waterbodies_by_uuid = {
-    "method": "get",
-    "operation_id": "get_waterbodies_by_uid",
-    "operation_summary": "Retrieve a waterbody",
-    "operation_description": """
-    Retrieves one remotely sensed waterbody by ``uid``.
-
-    Requires ``state``, ``district``, ``tehsil`` (or ``block``), and ``uid``.
-
-    **Returns**
-    The raw record for that UID. A missing UID returns 404.
-
-    **Related**
-    List remotely sensed waterbodies
-    """,
-    "manual_parameters": [
-        state_param,
-        district_param,
-        tehsil_param,
-        uuid_id_param,
-        regenerate_param,
-    ],
-    "responses": {
-        200: openapi.Response(
-            description="Success - Waterbody-by-UID response.",
-            examples={"application/json": waterbodies_success_uid_example},
-        ),
-        400: openapi.Response(
-            description="Bad Request - Missing required parameters.",
-            examples={
-                "application/json": {
-                    "status": "error",
-                    "error_message": "'state', 'district' and 'tehsil' (or 'block') parameters are required.",
-                    "error": "'state', 'district' and 'tehsil' (or 'block') parameters are required.",
-                }
-            },
-        ),
-        401: unauthorized_response,
-        404: openapi.Response(
-            description="Not Found - UID does not exist in requested admin area.",
-            examples={
-                "application/json": {
-                    "status": "error",
-                    "error_message": "UID '12_100174_999' not found for state=RAJASTHAN, district=bhilwara, block=mandalgarh.",
-                    "error": "UID '12_100174_999' not found for state=RAJASTHAN, district=bhilwara, block=mandalgarh.",
-                }
-            },
-        ),
-        500: openapi.Response(
-            description="Internal Server Error",
-            examples={
-                "application/json": {
-                    "status": "error",
-                    "error_message": "Internal server error while retrieving waterbody data.",
-                    "error": "Internal server error while retrieving waterbody data.",
-                    "details": "Unexpected exception",
                 }
             },
         ),
@@ -298,32 +265,208 @@ waterbodies_by_admin_schema_v2["operation_summary"] = (
     "List remotely sensed waterbodies"
 )
 waterbodies_by_admin_schema_v2["operation_description"] = """
-Lists every surface waterbody in a tehsil.
+Lists remotely sensed surface waterbodies in a tehsil.
 
-Waterbodies are detected by a remote-sensing method developed by IIT
-Delhi students and implemented by the Core Stack team.
+Omit ``uid`` to return every waterbody in the tehsil, or pass one or more
+numeric waterbody UIDs (comma-separated ``uid=1306013,1306007`` or repeated
+``uid=`` params; ``uids=`` is also accepted) to return only those waterbodies.
+Waterbody UIDs match ``metadata.UID`` / ``wb_id`` in this response (and
+``swb_uid`` in ``mws_intersect_swb``), distinct from micro-watershed IDs
+(``mws_uid_list``, e.g. ``12_91477``).
+
+**Boundary MWS overlap**
+Because a tehsil includes all overlapping micro-watersheds (``mws_uid_list``),
+waterbodies in boundary MWSes can appear in adjacent tehsils as well.
+De-duplicate by ``UID`` when analyzing across multiple tehsils.
 
 **Returns**
-``{status, error_message, data}``. ``data`` is the full inventory with
-field units. Each record includes ``UID``, ``MWS_UID``,
-``waterbody_name``, area, ``zoi``, and ``zoi_properties``.
+``{status, error_message, request, data, location}`` where ``data`` is a list
+of matching waterbody records with field units (plus ``missing_uids`` when a
+subset of requested UIDs is not found; returns ``404`` if none match). Each
+record includes ``UID``, ``mws_uid_list``, ``water_body_name``, ``area_ored``
+(ha), ``zoi_radius`` (m), ``zoi_area`` (ha), and annual water and cropping
+metrics.
 
 **Related**
-Retrieve a waterbody
+Get waterbody and ZOI geometries · List tehsil datasets
 """
-waterbodies_by_uuid_schema_v2 = v2_waterbodies_schema_from(
-    waterbodies_by_uuid,
-    "get_waterbodies_by_uid_v2",
-    "get_waterbody_data/",
+
+waterbody_geometries_example = {
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "properties": {
+                "UID": "1306013",
+                "mws_uid_list": "12_91477",
+                "area_ored": 0.02,
+            },
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[75.1, 25.2], [75.11, 25.2], [75.11, 25.21], [75.1, 25.2]]],
+            },
+        }
+    ],
+}
+
+waterbody_geometries_schema = {
+    "method": "get",
+    "operation_id": "get_waterbody_geometries",
+    "operation_summary": "Get waterbody and ZOI geometries",
+    "operation_description": """
+    Returns GeoJSON polygon geometries for surface waterbodies (``layer=waterbody``,
+    default) and their Zone of Influence buffer rings (``layer=zoi``) in a tehsil.
+    Optionally pass ``uid`` to return a single feature.
+
+    **Boundary MWS overlap**
+    Because a tehsil includes overlapping boundary micro-watersheds
+    (``MWS_UID``), waterbodies on tehsil boundaries can appear in adjacent
+    tehsils as well; de-duplicate by ``UID`` when analyzing beyond a single
+    tehsil.
+
+    **When to use:** Only call this when polygon coordinates are strictly needed
+    (e.g. map plotting or QGIS). Do not fetch waterbody geometries to inspect
+    waterbody attributes, seasonal water availability, ZOI cropping intensity,
+    or MWS links — use ``get_waterbodies_data_by_admin`` (with optional ``uid``)
+    or ``get_tehsil_data`` with ``data=mws_intersect_swb`` instead.
+    """,
+    "manual_parameters": [
+        state_param,
+        district_param,
+        tehsil_param,
+        optional_uid_param,
+        waterbody_layer_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - GeoJSON FeatureCollection of waterbody and ZOI geometries.",
+            examples={"application/json": waterbody_geometries_example},
+        ),
+        400: bad_request_response,
+        401: unauthorized_response,
+        404: not_found_response,
+        500: internal_error_response,
+        502: openapi.Response(description="Bad Gateway - Upstream GeoServer/local layer error"),
+    },
+    "tags": ["Waterbody APIs v1"],
+}
+
+waterbody_geometries_schema_v2 = v2_waterbodies_schema_from(
+    waterbody_geometries_schema,
+    "get_waterbody_geometries_v2",
+    "get_waterbody_geometries/",
 )
-waterbodies_by_uuid_schema_v2["operation_summary"] = "Retrieve a waterbody"
-waterbodies_by_uuid_schema_v2["operation_description"] = """
-Retrieves one remotely sensed waterbody by ``uid``.
+waterbody_geometries_schema_v2["responses"] = {
+    **waterbody_geometries_schema["responses"],
+    200: openapi.Response(
+        description="Success - GeoJSON FeatureCollection wrapped in v2 envelope.",
+        examples={
+            "application/json": {
+                "status": "success",
+                "error_message": None,
+                "data": waterbody_geometries_example,
+            }
+        },
+    ),
+}
+
+nearest_waterbodies_example = {
+    "status": "success",
+    "error_message": None,
+    "data": {
+        "location": {
+            "State": "RAJASTHAN",
+            "District": "BHILWARA",
+            "Tehsil": "MANDALGARH",
+        },
+        "query_point": {
+            "latitude": 25.2,
+            "longitude": 75.1,
+        },
+        "waterbodies": [
+            {
+                "UID": "1306013",
+                "MWS_UID": "12_91477",
+                "waterbody_name": "Talab",
+                "area": 2.56,
+                "distance_m": 142.35,
+                "distance_km": 0.14,
+                "latitude": 25.201245,
+                "longitude": 75.100812,
+            }
+        ],
+        "waterbody_units": {
+            "UID": "id",
+            "MWS_UID": "id",
+            "waterbody_name": "name",
+            "area": "ha",
+            "distance_m": "m",
+            "distance_km": "km",
+            "latitude": "degrees",
+            "longitude": "degrees",
+        },
+    },
+}
+
+waterbodies_by_latlon_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_waterbodies_by_latlon_v2",
+    "operation_summary": "Retrieve nearest waterbodies",
+    "operation_description": """
+Returns the closest remotely sensed surface waterbodies (default: 5) and their
+distances for a given latitude and longitude.
+
+Resolves the containing tehsil from ``latitude`` and ``longitude``, then ranks
+waterbodies by geodesic distance from the query point to the nearest edge of
+each waterbody polygon (``0`` if the point lies inside a waterbody).
+
+Pass the returned ``UID`` value(s) to ``get_waterbodies_data_by_admin``
+(``uid=...``) if you need full ZOI and annual cropping metrics.
 
 **Returns**
-``{status, error_message, data}`` for that UID. A missing UID sets
-``error_message`` and 404.
+``{status, error_message, request, data}`` with ``location``, ``query_point``,
+``waterbodies`` (ordered nearest-first with ``distance_m`` and ``distance_km``),
+and ``waterbody_units``.
 
 **Related**
-List remotely sensed waterbodies
-"""
+List remotely sensed waterbodies · Get waterbody and ZOI geometries · Retrieve admin details
+""",
+    "manual_parameters": [
+        latitude_param,
+        longitude_param,
+        nearest_waterbodies_limit_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - Nearest waterbodies and distances in v2 envelope.",
+            examples={"application/json": nearest_waterbodies_example},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing or invalid latitude, longitude, or limit.",
+            examples={
+                "application/json": {
+                    "status": "error",
+                    "error_message": "Both 'latitude' and 'longitude' parameters are required.",
+                    "error": "Both 'latitude' and 'longitude' parameters are required.",
+                }
+            },
+        ),
+        401: unauthorized_response,
+        404: openapi.Response(
+            description="Not Found - Coordinates outside SOI boundary or waterbody layer not generated.",
+            examples={
+                "application/json": {
+                    "status": "error",
+                    "error_message": "Latitude and longitude is not in SOI boundary.",
+                    "error": "Latitude and longitude is not in SOI boundary.",
+                }
+            },
+        ),
+        500: internal_error_response,
+        502: openapi.Response(
+            description="Bad Gateway - Upstream GeoServer/local layer error"
+        ),
+    },
+    "tags": ["Waterbody APIs v2"],
+}

@@ -23,7 +23,7 @@ base_layers:
           aliases:
               - swb
               - pan india waterbodies
-          local_path: "{DATA_DIR}/base_layers/pan_india_waterbodies.fgb"
+          local_path: "{DATA_DIR}/base_layers/surface_waterbodies/pan_india_waterbodies_with_mws.fgb"
           source: ""
           type: file
 
@@ -118,11 +118,17 @@ base_layers:
         - name: admin boundaries
           local_path: "{DATA_DIR}/base_layers/admin-boundary/input/soi_tehsil.geojson"
           source: ""
-          # Ships inside the full admin-boundary archive (gdrive_id, 7z), extracted to
+          # Ships inside the full admin-boundary zip archive (gdrive_id), extracted to
           # {DATA_DIR}/base_layers/admin-boundary. ensure_soi_tehsil() fetches just this
           # file from GeoServer when it is missing.
-          gdrive_id: 1VqIhB6HrKFDkDnlk1vedcEHhh5fk4f1d
+          gdrive_id: 1nwImymR86Zl7gFauD_EtqTiD9txSQxLo
           type: file
+
+        - name: tehsil_mws
+          local_path: "{DATA_DIR}/base_layers/tehsil_mws/"
+          source: ""
+          gdrive_folder_id: 1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I
+          type: directory
 
         - name: MWS Boundaries
           aliases:
@@ -137,7 +143,7 @@ base_layers:
           type: file
 
         - name: stream order
-          local_path: "{DATA_DIR}/base_layers/stream_order/stream_order.tif"
+          local_path: "{DATA_DIR}/base_layers/stream_order/Pan_India_stream_order_raster.tif"
           source: ""
           type: file
 
@@ -228,7 +234,7 @@ base_layers:
           local_path: "{DATA_DIR}/base_layers/lulc/{filename}"
           periodicity: annual
           start_year: 2017
-          end_year: 2024
+          end_year: 2025
           source: s3://corestack-datasets/base_layers/periodic_layers/lulc/lulc_v4/{filename}
           type: file
 
@@ -419,6 +425,30 @@ base_layers:
 
             - name: forest fire
               local_path: "{DATA_DIR}/base_layers/on_demand/forest_fire/"
+              source: ""
+              type: file
+
+            # AEZ GeoTIFFs exported from the GEE hazard Rt/Re assets (bands
+            # resistance_class_<year>, resilience_class_<year>). Used by
+            # computing/hazards/hazard_rt_re_vector_local.py. Files keep the GEE
+            # asset name, e.g. fire_metrics_harmonized_kNDVI_AEZ_<aez>.tif.
+            - name: forest fire resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/fire_rt_re/"
+              source: ""
+              type: file
+
+            - name: drought resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/drought_rt_re/"
+              source: ""
+              type: file
+
+            - name: rainfall resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/rainfall_rt_re/"
+              source: ""
+              type: file
+
+            - name: high wind resistance resilience rasters
+              local_path: "{DATA_DIR}/base_layers/on_demand/hazards/high_wind_rt_re/"
               source: ""
               type: file
 
@@ -657,8 +687,16 @@ derived_layers:
       geoserver_layer: "overall_change_vector_{district}_{block}"
       layer_type: vector
 
-    # Not generated locally (GEE only).
+    - name: stream_order_raster
+      filename: "stream_order_{district}_{block}_raster.tif"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/stream_order/{filename}"
+      geoserver_workspace: stream_order
+      geoserver_layer: "stream_order_{district}_{block}_raster"
+      layer_type: raster
+
     - name: stream_order
+      filename: "stream_order_{district}_{block}_vector.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/stream_order/{filename}"
       geoserver_workspace: stream_order
       geoserver_layer: "stream_order_{district}_{block}_vector"
       layer_type: vector
@@ -689,7 +727,7 @@ derived_layers:
     - name: generate_drainage_layer
       filename: "{district}_{block}.gpkg"
       local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/drainage_lines/{filename}"
-      geoserver_workspace: drainage_lines
+      geoserver_workspace: drainage
       layer_type: vector
 
     - name: restoration_opportunity
@@ -839,6 +877,11 @@ derived_layers:
     - name: grassland health
 
     - name: generate_zoi_data
+      filename: "waterbodies_zoi_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/zoi/{filename}"
+      geoserver_workspace: swb
+      geoserver_layer: "waterbodies_zoi_{district}_{block}"
+      layer_type: vector
 
     - name: generate_antyodaya
       filename: "antyodaya20_{district}_{block}.gpkg"
@@ -869,4 +912,34 @@ derived_layers:
       local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/forest_fire/{filename}"
       geoserver_workspace: forest_fire
       geoserver_layer: "{district}_{block}_forest_fire"
+      layer_type: vector
+
+    # Per-MWS yearly class areas (ha) for hazard resistance / resilience,
+    # written by computing/hazards/hazard_rt_re_vector_local.py.
+    - name: forest fire resistance resilience
+      filename: "{district}_{block}_forest_fire_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/forest_fire_rt_re/{filename}"
+      geoserver_workspace: forest_fire_rt_re
+      geoserver_layer: "{district}_{block}_forest_fire_rt_re"
+      layer_type: vector
+
+    - name: drought resistance resilience
+      filename: "{district}_{block}_drought_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/drought_rt_re/{filename}"
+      geoserver_workspace: drought_rt_re
+      geoserver_layer: "{district}_{block}_drought_rt_re"
+      layer_type: vector
+
+    - name: rainfall resistance resilience
+      filename: "{district}_{block}_rainfall_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/rainfall_rt_re/{filename}"
+      geoserver_workspace: rainfall_rt_re
+      geoserver_layer: "{district}_{block}_rainfall_rt_re"
+      layer_type: vector
+
+    - name: high wind resistance resilience
+      filename: "{district}_{block}_high_wind_rt_re.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/high_wind_rt_re/{filename}"
+      geoserver_workspace: high_wind_rt_re
+      geoserver_layer: "{district}_{block}_high_wind_rt_re"
       layer_type: vector

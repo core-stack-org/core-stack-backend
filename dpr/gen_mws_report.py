@@ -1840,11 +1840,17 @@ def get_land_conflict_industrial_data(state, district, block, uid):
             "lcw_conflict",
         )
 
-        filtered_title = df.loc[df["UID"] == uid, "title_of_conflict"]
-        filtered_link = df.loc[df["UID"] == uid, "link_to_conflict"]
+        filtered_df = df[df["UID"] == uid]
+        filtered_df = filtered_df[
+            filtered_df["title_of_conflict"].notna()
+            & (filtered_df["title_of_conflict"].astype(str).str.strip() != "")
+        ]
 
-        titles = filtered_title.tolist()
-        links = filtered_link.tolist()
+        titles = filtered_df["title_of_conflict"].astype(str).str.strip().tolist()
+        links = [
+            "" if pd.isna(link) else str(link).strip()
+            for link in filtered_df["link_to_conflict"].tolist()
+        ]
 
         conflicts = [
             {"title": title, "link": link} for title, link in zip(titles, links)
@@ -1876,12 +1882,19 @@ def get_factory_data(state, district, block, uid):
             "factory_csr",
         )
 
-        # Filter by UID
+        # Filter by UID and drop placeholder rows where Company_Name is NaN/blank
         filtered_df = df[df["UID"] == uid]
+        filtered_df = filtered_df[
+            filtered_df["Company_Name"].notna()
+            & (filtered_df["Company_Name"].astype(str).str.strip() != "")
+        ]
 
-        names = filtered_df["Company_Name"].tolist()
+        names = filtered_df["Company_Name"].astype(str).str.strip().tolist()
         addresses = filtered_df["ADDRESS"].tolist()
-        types = filtered_df["LOCATION T"].tolist()
+        types = [
+            "" if pd.isna(t) else str(t).strip()
+            for t in filtered_df["LOCATION T"].tolist()
+        ]
 
         def clean_address(address):
             if pd.isna(address):
@@ -1927,19 +1940,27 @@ def get_mining_data(state, district, block, uid):
             "mining",
         )
 
-        # Filter by UID first
+        # Filter by UID and drop placeholder rows where division is NaN/blank/"unknown"
         filtered_df = df[df["UID"] == uid]
-
-        # Remove rows where division is "unknown"
-        filtered_df = filtered_df[filtered_df["division"].str.lower() != "unknown"]
+        filtered_df = filtered_df[
+            filtered_df["division"].notna()
+            & (filtered_df["division"].astype(str).str.strip() != "")
+            & (filtered_df["division"].astype(str).str.strip().str.lower() != "unknown")
+        ]
 
         # Remove duplicate entries based on "division" column
         filtered_df = filtered_df.drop_duplicates(subset=["division"])
 
         # Extract the data
-        names = filtered_df["division"].tolist()
-        sectors = filtered_df["sector_moefcc"].tolist()
-        villages = filtered_df["village"].tolist()
+        names = filtered_df["division"].astype(str).str.strip().tolist()
+        sectors = [
+            "" if pd.isna(s) else str(s).strip()
+            for s in filtered_df["sector_moefcc"].tolist()
+        ]
+        villages = [
+            "" if pd.isna(v) else str(v).strip()
+            for v in filtered_df["village"].tolist()
+        ]
 
         mining_sites = [
             {"division": division, "sector": sector, "village": village}
@@ -2378,7 +2399,7 @@ def get_waterbody_stats(state, district, block, uid):
         url = (
             f"https://geoserver.core-stack.org:8443/geoserver/swb/ows?service=WFS&version=1.0.0"
             f"&request=GetFeature&typeName=swb:surface_waterbodies_{district.lower()}_{block.lower()}"
-            f"&outputFormat=application/json&CQL_FILTER=MWS_UID='{uid}'"
+            f"&outputFormat=application/json&CQL_FILTER=mws_uid_list='{uid}'"
         )
         res = requests.get(url, verify=False, timeout=30)
         if res.status_code == 200:
@@ -3639,14 +3660,23 @@ def get_terrain_and_lulc_data(state, district, block, uid):
 
 def get_latest_col_val(df, prefix, uid):
     cols = [c for c in df.columns if c.startswith(prefix)]
-    if cols:
-        cols.sort(reverse=True)
-        col = cols[0]
-        row = df.loc[df["UID"] == uid]
-        if not row.empty:
-            v = row[col].values[0]
-            return float(v) if not pd.isna(v) else 0.0
-    return 0.0
+    if not cols:
+        return 0.0
+    cols.sort(reverse=True)
+    row = df.loc[df["UID"] == uid]
+    if row.empty:
+        return 0.0
+    # Skip unpopulated trailing year columns (all-zero/NaN across the entire sheet,
+    # e.g. empty 2025-2026 seasonal hydrology columns) while preserving genuine 0.0
+    # values for an individual MWS in a populated year.
+    selected_col = cols[0]
+    for c in cols:
+        series = pd.to_numeric(df[c], errors="coerce")
+        if series.notna().any() and (series.fillna(0) != 0).any():
+            selected_col = c
+            break
+    v = row[selected_col].values[0]
+    return float(v) if not pd.isna(v) else 0.0
 
 
 def get_cropping_water_hydro_data(state, district, block, uid):

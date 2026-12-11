@@ -127,6 +127,7 @@ from computing.misc.slope_percentage_local_compute import (
     generate_slope_percentage_data_local,
 )
 from computing.misc.soge_vector_local_compute import generate_soge_vector_local
+from computing.misc.stream_order_local_compute import generate_stream_order_local
 from computing.mws.mws_centroid_local_compute import generate_mws_centroid_data_local
 from computing.mws.mws_connectivity_local_compute import mws_connectivity_vector
 from computing.surface_water_bodies.swb_local import (
@@ -159,14 +160,13 @@ from computing.models import Layer
 from django.conf import settings
 import json
 from contextvars import ContextVar
+from computing.config_loader import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
 VALID_COMPUTE_TYPES = {"gee", "local"}
 
-EXTERNAL_CONFIG_DIR = os.path.join(
-    settings.BASE_DIR, "data", "layers", "layer_dependency"
-)
+EXTERNAL_CONFIG_DIR = os.path.join(str(DATA_DIR), "layer_dependency")
 
 MAP_CONFIG_FILES = {
     "gee": "layer_map.json",
@@ -326,6 +326,8 @@ LOCAL_TASK_REGISTRY = {
     "terrain_lulc_slope_cluster": lulc_on_slope_cluster_local,
     "generate_soge_vector": generate_soge_vector_local,
     "soge_vector": generate_soge_vector_local,
+    "generate_stream_order": generate_stream_order_local,
+    "stream_order": generate_stream_order_local,
     "clip_drainage_lines": clip_drainage_lines_local,
     "generate_drainage_layer": clip_drainage_lines_local,
     "generate_natural_depression_data": generate_natural_depression_data_local,
@@ -386,8 +388,6 @@ LOCAL_TASK_REGISTRY = {
     # (nodes need "pass_gee_account_id": true).
     "ndvi_timeseries": ndvi_timeseries,
     "generate_ndvi_timeseries": ndvi_timeseries,
-    "generate_stream_order": generate_stream_order,
-    "stream_order": generate_stream_order,
     "generate_clart_layer": generate_clart_layer,
     "generate_clart": generate_clart_layer,
 }
@@ -712,15 +712,21 @@ _SKIP_EXISTING = ContextVar("layer_map_skip_existing", default=False)
 def _layer_already_generated(node_func_obj, state, district, block):
     from computing.bulk_layer_generation import (
         LOCAL_TASK_DATASETS,
+        LOCAL_TASK_LAYER_PREFIXES,
         datasets_exist_locally,
     )
 
-    dataset_names = LOCAL_TASK_DATASETS.get(getattr(node_func_obj, "name", None))
+    task_name = getattr(node_func_obj, "name", None)
+    dataset_names = LOCAL_TASK_DATASETS.get(task_name)
     if not dataset_names:
         return False
-    return datasets_exist_locally(
-        dataset_names, {"state": state, "district": district, "block": block}
-    )
+    layer_name_prefix = LOCAL_TASK_LAYER_PREFIXES.get(task_name)
+    location = {"state": state, "district": district, "block": block}
+    if layer_name_prefix:
+        return datasets_exist_locally(
+            dataset_names, location, layer_name_prefix=layer_name_prefix
+        )
+    return datasets_exist_locally(dataset_names, location)
 
 
 def run_node_tree(
