@@ -3820,6 +3820,7 @@ def forest_fringe_degradation(request):
 
 @api_view(["POST"])
 @schema(None)
+@require_local_tehsil_boundaries()
 @sync_layer_generation_if_enabled
 def generate_forest_fire(request):
     logger.info("Inside generate_forest_fire API.")
