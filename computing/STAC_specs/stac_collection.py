@@ -57,7 +57,16 @@ def _clean_style_url(v):
     return url if url.lower().startswith(("http://", "https://")) else ""
 
 
-_STAC_DATA = os.path.join(BASE_DIR, "data", "STAC_specs")
+def _default_stac_data_dir():
+    try:
+        from computing import config_loader
+
+        return os.path.join(str(config_loader.DATA_DIR), "STAC_specs")
+    except Exception:  # noqa: BLE001
+        return os.path.join(BASE_DIR, "data", "STAC_specs")
+
+
+_STAC_DATA = _default_stac_data_dir()
 _FILE_LOCK_STATE = threading.local()
 
 
@@ -169,24 +178,90 @@ _THUMBNAIL_LONG_SIDE = 512
 class STACConfig:
     geoserver_base_url: str = field(default_factory=_default_geoserver_base_url)
     thumbnail_data_url: str = constants.S3_STAC_BUCKET_URL
-    local_data_dir: str = _STAC_DATA
-    stac_files_dir: str = os.path.join(
-        _STAC_DATA, "CorestackCatalogs_merged_collection"
+    local_data_dir: str = field(default_factory=_default_stac_data_dir)
+    stac_files_dir: str = field(
+        default_factory=lambda: os.path.join(
+            _default_stac_data_dir(), "CorestackCatalogs_merged_collection"
+        )
     )
-    thumbnail_dir: str = os.path.join(_STAC_DATA, "STAC_output_merged_collection")
-    style_file_dir: str = os.path.join(_STAC_DATA, "input", "style_files")
+    thumbnail_dir: str = field(
+        default_factory=lambda: os.path.join(
+            _default_stac_data_dir(), "STAC_output_merged_collection"
+        )
+    )
+    style_file_dir: str = field(
+        default_factory=lambda: os.path.join(
+            _default_stac_data_dir(), "input", "style_files"
+        )
+    )
     tehsil_dirname: str = "tehsil_wise"
     s3_bucket_name: str = constants.S3_STAC_BUCKET_NAME
     s3_uri: str = constants.S3_STAC_URI
-    layer_map_csv: str = os.path.join(
-        _STAC_DATA, "input", "metadata", "layer_mapping.csv"
+    s3_catalog_prefix: str = ""
+    s3_thumbnail_prefix: str = ""
+    layer_map_csv: str = field(
+        default_factory=lambda: os.path.join(
+            _default_stac_data_dir(), "input", "metadata", "layer_mapping.csv"
+        )
     )
-    layer_desc_csv: str = os.path.join(
-        _STAC_DATA, "input", "metadata", "layer_descriptions.csv"
+    layer_desc_csv: str = field(
+        default_factory=lambda: os.path.join(
+            _default_stac_data_dir(), "input", "metadata", "layer_descriptions.csv"
+        )
     )
-    column_desc_csv: str = os.path.join(
-        _STAC_DATA, "input", "metadata", "vector_column_descriptions.csv"
+    column_desc_csv: str = field(
+        default_factory=lambda: os.path.join(
+            _default_stac_data_dir(), "input", "metadata", "vector_column_descriptions.csv"
+        )
     )
+
+    @classmethod
+    def for_local_pan_india(cls, output_dir=None):
+        """Clean local directory layout under ``<DATA_DIR>/STAC_specs/pan_india/``.
+
+        Local files are written to ``<output_dir>/catalog/`` and
+        ``<output_dir>/thumbnails/`` while preserving the production S3 bucket
+        prefixes (``CorestackCatalogs_merged_collection`` and
+        ``STAC_output_merged_collection``) for uploads and public thumbnail URLs.
+        """
+        stac_root = _default_stac_data_dir()
+        if not output_dir:
+            try:
+                from django.conf import settings as django_settings
+
+                output_dir = getattr(django_settings, "STAC_LOCAL_OUTPUT_DIR", "")
+            except Exception:  # noqa: BLE001
+                output_dir = ""
+            output_dir = (output_dir or os.environ.get("STAC_LOCAL_OUTPUT_DIR", "")).strip()
+        base = os.path.abspath(output_dir) if output_dir else os.path.join(stac_root, "pan_india")
+        return cls(
+            local_data_dir=base,
+            stac_files_dir=os.path.join(base, "catalog"),
+            thumbnail_dir=os.path.join(base, "thumbnails"),
+            style_file_dir=os.path.join(stac_root, "input", "style_files"),
+            layer_map_csv=os.path.join(stac_root, "input", "metadata", "layer_mapping.csv"),
+            layer_desc_csv=os.path.join(stac_root, "input", "metadata", "layer_descriptions.csv"),
+            column_desc_csv=os.path.join(
+                stac_root, "input", "metadata", "vector_column_descriptions.csv"
+            ),
+            s3_catalog_prefix="CorestackCatalogs_merged_collection",
+            s3_thumbnail_prefix="STAC_output_merged_collection",
+        )
+
+
+def _is_valid_bbox(bbox):
+    """Return True only for a finite, non-degenerate WGS84 bounding box."""
+    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        return False
+    try:
+        minx, miny, maxx, maxy = (float(x) for x in bbox)
+    except (TypeError, ValueError):
+        return False
+    import math
+
+    if not all(math.isfinite(x) for x in (minx, miny, maxx, maxy)):
+        return False
+    return -180.0 <= minx < maxx <= 180.0 and -90.0 <= miny < maxy <= 90.0
 
 
 class LocalFileMetadataReader:
@@ -278,6 +353,9 @@ class LocalFileMetadataReader:
                     bbox = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
                 except Exception as exc:  # noqa: BLE001
                     log.warning("CRS transform EPSG:%s failed for %s: %s", srs_id, file_path, exc)
+            if not _is_valid_bbox(bbox):
+                log.warning("Skipping empty/invalid bbox %s for %s", bbox, file_path)
+                return None
 
             safe_table = str(table_name).replace('"', '""')
             col_rows = cur.execute(f'PRAGMA table_info("{safe_table}")').fetchall()
@@ -686,6 +764,14 @@ class GeoServerClient:
         ft = response.json()["featureType"]
         ll = ft["latLonBoundingBox"]
         bbox = [ll["minx"], ll["miny"], ll["maxx"], ll["maxy"]]
+        if not _is_valid_bbox(bbox):
+            log.warning(
+                "Skipping empty/invalid GeoServer vector bbox %s for %s:%s",
+                bbox,
+                workspace,
+                layer_name,
+            )
+            return None
         footprint = Polygon(
             [
                 [bbox[0], bbox[1]],
@@ -789,14 +875,26 @@ class GeoServerClient:
 class MetadataProvider:
     def __init__(self, config):
         self.config = config
+        self._csv_cache = {}
 
-    @staticmethod
-    def _read_or_fetch_csv(path, url, overwrite_metadata=False):
+    def _read_or_fetch_csv(self, path, url, overwrite_metadata=False):
+        if not overwrite_metadata and path in self._csv_cache:
+            cached_mtime, cached_df = self._csv_cache[path]
+            try:
+                if os.path.getmtime(path) == cached_mtime:
+                    return cached_df
+            except OSError:
+                pass
         with _file_lock(path + ".lock"):
             if os.path.exists(path) and not overwrite_metadata:
-                return pd.read_csv(path)
-            df = pd.read_csv(url)
-            _write_csv_atomic(df, path)
+                df = pd.read_csv(path)
+            else:
+                df = pd.read_csv(url)
+                _write_csv_atomic(df, path)
+            try:
+                self._csv_cache[path] = (os.path.getmtime(path), df)
+            except OSError:
+                pass
             return df
 
     def get_layer_description(self, layer_name, overwrite_metadata=False):
@@ -887,6 +985,7 @@ class MetadataProvider:
 class StyleParser:
     def __init__(self, style_file_dir):
         self.style_file_dir = style_file_dir
+        self._raster_style_cache = {}
 
     def _ensure_local(self, url):
         local_path = os.path.join(self.style_file_dir, os.path.basename(url))
@@ -897,6 +996,13 @@ class StyleParser:
 
     def parse_raster_style(self, url):
         local = self._ensure_local(url)
+        try:
+            mtime = os.path.getmtime(local)
+        except OSError:
+            mtime = None
+        cached = self._raster_style_cache.get(local)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
         root = ET.parse(local).getroot()
         classes = []
         for tag in ("paletteEntry", "item"):
@@ -913,6 +1019,7 @@ class StyleParser:
                 classes.append(info)
             if classes:
                 break
+        self._raster_style_cache[local] = (mtime, classes)
         return classes
 
 
@@ -927,8 +1034,12 @@ class CatalogManager:
 
     @staticmethod
     def _merge_bboxes(a, b):
-        if not a or a == [0, 0, 0, 0]:
-            return b
+        valid_a = _is_valid_bbox(a)
+        valid_b = _is_valid_bbox(b)
+        if not valid_a:
+            return list(b) if valid_b else [0, 0, 0, 0]
+        if not valid_b:
+            return list(a)
         return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
 
     def _default_extent(self, bbox):
@@ -1626,15 +1737,28 @@ class CatalogManager:
 
 
 class S3Syncer:
-    def __init__(self, access_key, secret_key, local_data_dir):
+    def __init__(self, access_key, secret_key, local_data_dir, path_prefix_map=None):
         self.access_key = access_key
         self.secret_key = secret_key
         self.local_data_dir = local_data_dir
+        self.path_prefix_map = [
+            (os.path.abspath(local_root), prefix.strip("/"))
+            for local_root, prefix in (path_prefix_map or [])
+            if local_root and prefix
+        ]
+
+    def _s3_relpath(self, path):
+        abs_path = os.path.abspath(path)
+        for local_root, prefix in self.path_prefix_map:
+            if abs_path == local_root:
+                return prefix
+            if abs_path.startswith(local_root + os.sep):
+                rel = os.path.relpath(abs_path, local_root).replace(os.sep, "/")
+                return f"{prefix}/{rel}"
+        return os.path.relpath(path, self.local_data_dir).replace(os.sep, "/")
 
     def sync(self, folder_path, s3_uri):
-        destination = (
-            s3_uri + os.path.relpath(folder_path, self.local_data_dir) + "/"
-        )
+        destination = s3_uri + self._s3_relpath(folder_path) + "/"
         env = {
             **os.environ,
             "AWS_ACCESS_KEY_ID": self.access_key,
@@ -1677,7 +1801,7 @@ class S3Syncer:
             if not os.path.exists(path):
                 log.warning("S3 upload skipped (does not exist): %s", path)
                 continue
-            rel = os.path.relpath(path, self.local_data_dir)
+            rel = self._s3_relpath(path)
             if os.path.isdir(path):
                 dest = s3_uri + rel + "/"
                 cmd = ["aws", "s3", "sync", path, dest]
@@ -1870,13 +1994,19 @@ class BaseSTACItemBuilder(ABC):
         return item
 
     def _add_thumbnail_asset(self, item, thumbnail_path):
+        if self.config.s3_thumbnail_prefix:
+            rel = os.path.relpath(
+                thumbnail_path, start=self.config.thumbnail_dir
+            ).replace(os.sep, "/")
+            s3_rel = f"{self.config.s3_thumbnail_prefix.strip('/')}/{rel}"
+        else:
+            s3_rel = os.path.relpath(
+                thumbnail_path, start=self.config.local_data_dir
+            ).replace(os.sep, "/")
         item.add_asset(
             "thumbnail",
             pystac.Asset(
-                href=os.path.join(
-                    self.config.thumbnail_data_url,
-                    os.path.relpath(thumbnail_path, start=self.config.local_data_dir),
-                ),
+                href=os.path.join(self.config.thumbnail_data_url, s3_rel),
                 media_type=pystac.MediaType.PNG,
                 roles=["thumbnail"],
                 title="Thumbnail",
@@ -2123,8 +2253,20 @@ class STACCollectionGenerator:
         self.metadata = MetadataProvider(self.config)
         self.style_parser = StyleParser(self.config.style_file_dir)
         self.catalog_mgr = CatalogManager(self.config)
+        path_prefix_map = []
+        if self.config.s3_catalog_prefix:
+            path_prefix_map.append(
+                (self.config.stac_files_dir, self.config.s3_catalog_prefix)
+            )
+        if self.config.s3_thumbnail_prefix:
+            path_prefix_map.append(
+                (self.config.thumbnail_dir, self.config.s3_thumbnail_prefix)
+            )
         self.s3_syncer = S3Syncer(
-            S3_ACCESS_KEY, S3_SECRET_KEY, self.config.local_data_dir
+            S3_ACCESS_KEY,
+            S3_SECRET_KEY,
+            self.config.local_data_dir,
+            path_prefix_map=path_prefix_map,
         )
 
     def _builder_args(self):

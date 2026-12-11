@@ -9,13 +9,12 @@ import cupy as cp
 import numpy as np
 from ..downloads import rainfall
 from .. import config as cfg
+from ..rainfall_archive import ANTECEDENT_DAYS
 from ..lulc_mapping import (
     lulc_cache_key_for_timestamp,
     map_lulc_to_dynamic_world,
     nodata_lulc_value_for_source,
 )
-
-ANTECEDENT_DAYS = 5
 
 class Runoff(GenericAlgorithm):
     """
@@ -23,6 +22,17 @@ class Runoff(GenericAlgorithm):
     """
     def load_inputs(self):
         self.rainfall_iter = rainfall.Load_from_database()
+        # The rain of the days before the run (cfg.LEAD_IN_RAINFALL), for its first 5 days.
+        lead_in = getattr(cfg, "LEAD_IN_RAINFALL", None)
+        self.lead_in_iter = (
+            rainfall.Load_from_database(
+                zarr_path=lead_in["zarr_path"],
+                dates=lead_in["dates"],
+                lut_from=self.rainfall_iter,
+            )
+            if lead_in
+            else None
+        )
 
     def load_sr_inputs(self):
         soil = cp.asarray(self.tif_handler.load_with_padding(cfg.SOIL_PATH))
@@ -33,7 +43,13 @@ class Runoff(GenericAlgorithm):
                 fill_value=nodata_lulc_value_for_source(source),
             )
         )
-        slope = cp.asarray(self.tif_handler.load_with_padding(cfg.DEMFILE_PATH))
+        # Slope gradient (m/m) from its own raster onto the reference grid; the
+        # reference grid (DEMFILE_PATH) is the terrain raster, not a slope.
+        # Pixels without a slope value (NaN, or outside the raster) count as flat.
+        slope = cp.asarray(
+            self.tif_handler.load_with_padding(cfg.SLOPE_PATH, fill_value=0.0)
+        )
+        slope = cp.nan_to_num(slope.astype(cp.float32), nan=0.0, posinf=0.0, neginf=0.0)
         return soil, raw_lulc, slope
 
     def sr_cache_key(self, timestamp):
@@ -53,6 +69,17 @@ class Runoff(GenericAlgorithm):
             if mapped_lulc is not raw_lulc:
                 del mapped_lulc
 
+    def sr_for(self, sr_state, soil, raw_lulc, slope, timestamp):
+        """(sr1, sr2, sr3) for the LULC of timestamp, kept in sr_state and made again only when
+        the LULC key changes (the previous ones are freed first)."""
+        sr_key = self.sr_cache_key(timestamp)
+        if sr_state.get("key") != sr_key:
+            sr_state.pop("sr", None)
+            sr_state["sr"] = self.compute_sr_for_timestamp(soil, raw_lulc, slope, timestamp)
+            sr_state["key"] = sr_key
+            self.logger.info("Loaded SR for LULC key %s", sr_key)
+        return sr_state["sr"]
+
     def main(self):
         # pathlib.Path(cfg.RUNOFFS_FOLDER).mkdir(parents=True, exist_ok=True)
 
@@ -60,8 +87,16 @@ class Runoff(GenericAlgorithm):
         P5_sum = None
         previous_Runoff = None
         soil, raw_lulc, slope = self.load_sr_inputs()
-        current_sr_key = None
-        sr1 = sr2 = sr3 = None
+        sr_state = {}
+
+        # The days before the run: the antecedent rain of its first ANTECEDENT_DAYS days.
+        lead_in_images = None
+        if getattr(self, "lead_in_iter", None) is not None:
+            lead_in_images = []
+            for file in self.lead_in_iter.main():
+                image = self.tif_handler.load_with_padding_inner(file['crs'], file['data'], file['bounds'])
+                np.nan_to_num(image, copy=False)
+                lead_in_images.append(image)
 
         for index, file in enumerate(self.rainfall_iter.main()):
             # self.logger.info(f"Processing file {index}")
@@ -72,6 +107,7 @@ class Runoff(GenericAlgorithm):
             if len(antecedent_images) == ANTECEDENT_DAYS:
                 if P5_sum is None:
                     P5_sum = cp.sum(cp.stack([cp.asarray(i) for i in antecedent_images]), axis=0)
+                    lead_in_images = None
                     # self.logger.info("4. Initial antecedent sum creation")
 
                 # if previous_Runoff is not None:
@@ -80,33 +116,17 @@ class Runoff(GenericAlgorithm):
                     # self.logger.info("6. Add previous runoff")
 
                 P_sum = cp.asarray(img)
-                sr_key = self.sr_cache_key(file['timestamp'])
-                if sr_key != current_sr_key:
-                    if sr1 is not None:
-                        del sr1, sr2, sr3
-                    sr1, sr2, sr3 = self.compute_sr_for_timestamp(
-                        soil,
-                        raw_lulc,
-                        slope,
-                        file['timestamp'],
-                    )
-                    current_sr_key = sr_key
-                    self.logger.info("Loaded SR for LULC key %s", sr_key)
 
                 # check_numerical_stability(P_sum, "P_sum")
                 # check_numerical_stability(P5_sum, "P5_sum")
                 # assert check_physical_range(P_sum, "P_sum", min_val=0.0)
                 # assert check_physical_range(P5_sum, "P5_sum", min_val=0.0)
 
-                m1_cp = LegacyCodes.compute_M(sr1, P5_sum)
-                m2_cp = LegacyCodes.compute_M(sr2, P5_sum)
-                m3_cp = LegacyCodes.compute_M(sr3, P5_sum)
-                # self.logger.info("7. Compute M1,M2,M3")
-
                 # cp.cuda.set_allocator(cp.cuda.MemoryPool().malloc)
                 # with cp.cuda.memory_hooks.DebugPrintHook():
-                R = LegacyCodes.calculate_runoff_cupy(P_sum, P5_sum, m1_cp, m2_cp, m3_cp, sr1, sr2, sr3)
-                del m1_cp, m2_cp, m3_cp
+                R = LegacyCodes.calculate_runoff_cupy(
+                    P_sum, P5_sum, *self.sr_for(sr_state, soil, raw_lulc, slope, file['timestamp'])
+                )
                 # self.logger.info("8. Calculate runoff")
 
                 # previous_Runoff = LegacyCodes.transfer_flow(destination_index, R)
@@ -136,11 +156,23 @@ class Runoff(GenericAlgorithm):
                 yield (img, R, file['timestamp'])
 
             else:
+                # The first days: their antecedent rain is partly before the run. With the
+                # lead-in, add up the 5 days before the day afresh (as P5_sum is first made);
+                # without it, these days have no runoff.
+                R = None
+                if lead_in_images is not None:
+                    window = lead_in_images[len(antecedent_images):] + antecedent_images
+                    P5_first = cp.sum(cp.stack([cp.asarray(i) for i in window]), axis=0)
+                    P_first = cp.asarray(img)
+                    R = LegacyCodes.calculate_runoff_cupy(
+                        P_first, P5_first, *self.sr_for(sr_state, soil, raw_lulc, slope, file['timestamp'])
+                    )
+                    self.tif_handler.save_geozarr_time(R.get(), file['timestamp'], cfg.RUNOFFS_FOLDER, "runoff")
+                    del P_first, P5_first, window
                 antecedent_images.append(img)
-                yield (img, None, file['timestamp'])
+                yield (img, R, file['timestamp'])
 
-        if sr1 is not None:
-            del sr1, sr2, sr3
+        sr_state.clear()
         del soil, raw_lulc, slope, antecedent_images, P5_sum
         self.logger.info("Done runoff sim")
         # return runoff_rasters
@@ -210,7 +242,8 @@ class LegacyCodes:
         Compute CN2 values from soil and lulc matrices using CuPy.
 
         Parameters:
-            soil (cp.ndarray): Soil type matrix (values 0–4).
+            soil (cp.ndarray): HYSOGs250m hydrologic soil group: 1-4 = A-D,
+                11-14 = A/D, B/D, C/D, D/D, 0 = no soil group.
             lulc (cp.ndarray): LULC class matrix (values 0–7).
 
         Returns:
@@ -218,15 +251,20 @@ class LegacyCodes:
         """
         # Define lookup table [soil_type][lulc_class]
         LUT = cp.array([
-            [ 0,  0,  0,  0,  0,  0,  0,  0],  # soil 0 → CN2 = 0 (as fallback)
+            [ 0,  0,  0,  0,  0,  0,  0,  0],  # soil 0: not used, see below
             [ 0, 30, 39,  0, 64, 39, 82, 49],  # soil 1
             [ 0, 55, 61,  0, 75, 61, 88, 69],  # soil 2
             [ 0, 70, 74,  0, 82, 74, 91, 79],  # soil 3
             [ 0, 77, 80,  0, 85, 80, 93, 84],  # soil 4
         ], dtype=cp.int32)
 
-        # Ensure valid bounds before indexing
-        soil = cp.clip(soil.astype(cp.int32), 0, 4)
+        soil = soil.astype(cp.int32)
+        # No soil group (0; mostly rock, ice and water in the far north): group D,
+        # the highest runoff potential. Water pixels keep CN2 0 whatever the soil.
+        soil = cp.where(soil == 0, 4, soil)
+        # Dual groups 11-14 (water table within 60 cm) become D, as Ross et al.
+        # (2018, Sci. Data 5:180091, HYSOGs250m) allow for users not using them.
+        soil = cp.clip(soil, 1, 4)
         lulc = cp.clip(lulc.astype(cp.int32), 0, 7)
 
         # Apply lookup
@@ -343,41 +381,6 @@ class LegacyCodes:
 
 
 
-    def compute_M(sr, p):
-        """
-        Compute M2 using CuPy, ensuring that if either sr or p is NaN, the result is NaN.
-        """
-        nan_mask = cp.isnan(sr) | cp.isnan(p)
-        sqrt_term = cp.sqrt(cp.maximum(sr**2 + 4 * p * sr, 0.0))
-        M2 = 0.5 * (-sr + sqrt_term)
-        M2[nan_mask] = cp.nan  # Preserve NaN values
-        return M2
-
-    def compute_M_alt(sr, p):
-        # Ensure float type, potentially float64 for precision
-        sr = sr.astype(cp.float64)
-        p = p.astype(cp.float64)
-
-        # Preserve input NaNs
-        nan_mask_input = cp.isnan(sr) | cp.isnan(p)
-
-        # Calculate term inside sqrt
-        term = sr**2 + 4 * p * sr
-
-        # Allow sqrt to produce NaN for negative inputs (and suppress warning)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning) # Ignore sqrt domain error warning
-            sqrt_term = cp.sqrt(term) # This will be NaN where term < 0
-
-        M_result = 0.5 * (-sr + sqrt_term)
-
-        # Ensure input NaNs propagate, and sqrt NaNs are kept
-        M_result[nan_mask_input | cp.isnan(sqrt_term)] = cp.nan
-
-        del sr, p, nan_mask_input, term, sqrt_term
-
-        return M_result
-
     def sum_tif_images(images, start, end):
         """
         Sum multiple TIFF images using CuPy on the GPU.
@@ -393,39 +396,23 @@ class LegacyCodes:
         mid_sum = cp.sum(images[-2:], axis=0) if len(images) >= 2 else total_sum
         return total_sum, mid_sum
 
-    def calculate_runoff(P, P5, M1, M2, M3, sr1, sr2, sr3):
-        """
-        Compute runoff using CuPy.
-        """
-        nan_mask = cp.isnan(P) | cp.isnan(P5) | cp.isnan(M1) | cp.isnan(M2) | cp.isnan(M3) | cp.isnan(sr1) | cp.isnan(sr2) | cp.isnan(sr3)
-        runoff = cp.zeros_like(sr1)
-        mask1 = (~nan_mask) & (P >= 0.2 * sr1) & (P5 >= 0) & (P5 <= 35)
-        mask2 = (~nan_mask) & (P >= 0.2 * sr2) & (P5 > 35) & (P5 <= 52.5)
-        mask3 = (~nan_mask) & (P >= 0.2 * sr3) & (P5 > 52.5)
-
-        runoff[mask1] = ((P[mask1] - 0.2 * sr1[mask1]) * (P[mask1] - 0.2 * sr1[mask1] + M1[mask1])) / (P[mask1] + 0.2 * sr1[mask1] + sr1[mask1] + M1[mask1])
-        runoff[mask2] = ((P[mask2] - 0.2 * sr2[mask2]) * (P[mask2] - 0.2 * sr2[mask2] + M2[mask2])) / (P[mask2] + 0.2 * sr2[mask2] + sr2[mask2] + M2[mask2])
-        runoff[mask3] = ((P[mask3] - 0.2 * sr3[mask3]) * (P[mask3] - 0.2 * sr3[mask3] + M3[mask3])) / (P[mask3] + 0.2 * sr3[mask3] + sr3[mask3] + M3[mask3])
-
-        runoff[nan_mask] = cp.nan  # Restore NaNs
-        return runoff
-
     @staticmethod
-    def calculate_runoff_cupy(P, P5, m1, m2, m3, sr1, sr2, sr3):
+    def calculate_runoff_cupy(P, P5, sr1, sr2, sr3):
         """
-        Calculates runoff using a CuPy implementation mirroring a GEE expression.
+        Daily runoff by the standard SCS-CN method (NEH-4; Model 2 in Mishra et al. 2005, Hydrol.
+        Process. 19:2701, Table I):
 
-        Follows the logic:
-        Q = f(P, P5, sr, m) based on AMC I, II, III where P5 determines AMC.
-        Uses derived m1, m2, m3 and potential max retention sr1, sr2, sr3.
+            Q = (P - Ia)^2 / (P - Ia + S),  Ia = 0.2 S,  Q = 0 when P < Ia,
+
+        with antecedent moisture handled only by switching S between AMC I, II and III by the
+        previous 5-day rain P5 (<= 35 mm, 35-52.5 mm, > 52.5 mm). The Mishra-Singh M term is not
+        used: it is another way of accounting for the same antecedent rain, and our CNs come from
+        the NEH-4 tables, which belong to this method.
         Ensures runoff >= 0 and handles NaN inputs (NaN in any input -> NaN output).
 
         Args:
             P (cp.ndarray): Precipitation matrix.
             P5 (cp.ndarray): 5-day antecedent precipitation matrix.
-            m1 (cp.ndarray): Derived moisture parameter for AMC I.
-            m2 (cp.ndarray): Derived moisture parameter for AMC II.
-            m3 (cp.ndarray): Derived moisture parameter for AMC III.
             sr1 (cp.ndarray): Potential maximum retention for AMC I (S derived from CN1).
             sr2 (cp.ndarray): Potential maximum retention for AMC II (S derived from CN2).
             sr3 (cp.ndarray): Potential maximum retention for AMC III (S derived from CN3).
@@ -437,8 +424,7 @@ class LegacyCodes:
         # P = cp.asarray(P) # etc. for all inputs
 
         # --- 0. Input Validation (Optional but Recommended) ---
-        if not P.shape == P5.shape == m1.shape == m2.shape == m3.shape == \
-                sr1.shape == sr2.shape == sr3.shape:
+        if not P.shape == P5.shape == sr1.shape == sr2.shape == sr3.shape:
             raise ValueError("All input CuPy arrays must have the same shape.")
 
         # --- 1. Handle NaN Inputs: Create combined mask ---
@@ -454,17 +440,20 @@ class LegacyCodes:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
 
-            # # Calculate Denominators for the runoff formula
-            den = P + Ia1 + sr1 + m1
-            num = (P - Ia1) * (P - Ia1 + m1)
+            # Standard SCS-CN: Q = (P - Ia)^2 / (P - Ia + S).
+            # (Until local-runoff-3.0 this was the Mishra-Singh form (P - Ia)(P - Ia + M) /
+            # (P - Ia + M + S), with M added on top of the AMC switching; the GEE code and the
+            # older local code also had P + Ia in the denominator.)
+            den = P - Ia1 + sr1
+            num = (P - Ia1) ** 2
             Q1 = cp.where(den != 0, num / den, 0.0).astype(cp.float64)
 
-            den = P + Ia2 + sr2 + m2
-            num = (P - Ia2) * (P - Ia2 + m2)
+            den = P - Ia2 + sr2
+            num = (P - Ia2) ** 2
             Q2 = cp.where(den != 0, num / den, 0.0).astype(cp.float64)
 
-            den = P + Ia3 + sr3 + m3
-            num = (P - Ia3) * (P - Ia3 + m3)
+            den = P - Ia3 + sr3
+            num = (P - Ia3) ** 2
             Q3 = cp.where(den != 0, num / den, 0.0).astype(cp.float64)
 
             del den, num
@@ -510,8 +499,7 @@ class LegacyCodes:
         # Note: cp.where might already propagate NaNs correctly in many cases,
         # but applying the mask explicitly guarantees it.
 
-        nan_mask = cp.isnan(P) | cp.isnan(P5) | cp.isnan(m1) | cp.isnan(m2) | cp.isnan(m3) | \
-                cp.isnan(sr1) | cp.isnan(sr2) | cp.isnan(sr3)
+        nan_mask = cp.isnan(P) | cp.isnan(P5) | cp.isnan(sr1) | cp.isnan(sr2) | cp.isnan(sr3)
 
         final_runoff[nan_mask] = cp.nan
 

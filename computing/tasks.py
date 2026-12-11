@@ -279,14 +279,31 @@ def swap_tehsil_stac_to_geoserver_task(
     ``publish_gee_layer`` tasks for an activated tehsil so the swap runs once
     layers are published, with zero GeoServer requests.
     """
+    import os
     from django.conf import settings
 
-    from computing.STAC_specs.stac_collection import STACCollectionGenerator
+    from computing.STAC_specs.stac_collection import (
+        STACCollectionGenerator,
+        STACConfig,
+        sanitize_text,
+    )
 
     if upload_to_s3 is None:
         upload_to_s3 = bool(getattr(settings, "STAC_UPLOAD_TO_S3", False))
 
-    generator = STACCollectionGenerator()
+    pan_india_cfg = STACConfig.for_local_pan_india()
+    state_s, district_s, block_s = (
+        sanitize_text(x.lower()) for x in (state, district, block)
+    )
+    pan_india_block_dir = os.path.join(
+        pan_india_cfg.stac_files_dir,
+        pan_india_cfg.tehsil_dirname,
+        state_s,
+        district_s,
+        block_s,
+    )
+    cfg = pan_india_cfg if os.path.isdir(pan_india_block_dir) else STACConfig()
+    generator = STACCollectionGenerator(config=cfg)
     result = generator.swap_tehsil_urls_to_geoserver(
         state,
         district,

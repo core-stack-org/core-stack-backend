@@ -261,11 +261,20 @@ def _verify_exp(exp_raw, *, now=None):
     return True, None
 
 
-def build_local_layer_download_url(layer, *, now=None):
+def build_local_path_download_url(
+    raw_path,
+    *,
+    state="",
+    district="",
+    block="",
+    workspace="",
+    layer_type="",
+    now=None,
+):
     """
-    Build a signed download URL for a locally generated ``Layer`` instance,
-    or return ``None`` if local layer serving is not configured or the layer
-    does not have a valid local path.
+    Build a signed download URL directly from a local file path under
+    ``{DATA_DIR}/layers/`` or allowed ``base_layers/`` subtrees (no DB ``Layer``
+    row required).
 
     Set ``LOCAL_LAYER_URL_TTL_SECONDS=0`` (or negative) to generate permanent,
     non-expiring signed URLs (``exp=0``).
@@ -275,7 +284,7 @@ def build_local_layer_download_url(layer, *, now=None):
     if not base_url or not secret:
         return None
 
-    rel_path = extract_relative_layer_path(getattr(layer, "gee_asset_path", None))
+    rel_path = extract_relative_layer_path(raw_path)
     if not rel_path:
         return None
 
@@ -291,24 +300,43 @@ def build_local_layer_download_url(layer, *, now=None):
     ttl = 0 if raw_ttl is None or raw_ttl == "" else int(raw_ttl)
     exp = _compute_exp(ttl, now=now)
 
-    dataset = getattr(layer, "dataset", None)
-    state = getattr(layer, "state", None)
-    district = getattr(layer, "district", None)
-    block = getattr(layer, "block", None)
-
     params = {
         "path": rel_path,
-        "state": getattr(state, "state_name", "") or "",
-        "district": getattr(district, "district_name", "") or "",
-        "block": getattr(block, "tehsil_name", "") or "",
-        "workspace": getattr(dataset, "workspace", "") or "",
-        "layer_type": getattr(dataset, "layer_type", "") or "",
+        "state": str(state or ""),
+        "district": str(district or ""),
+        "block": str(block or ""),
+        "workspace": str(workspace or ""),
+        "layer_type": str(layer_type or ""),
         "exp": exp,
     }
     params["sig"] = compute_signature(params, secret)
 
     query = urlencode(params)
     return f"{base_url}/api/v1/download_local_layer/?{query}"
+
+
+def build_local_layer_download_url(layer, *, now=None):
+    """
+    Build a signed download URL for a locally generated ``Layer`` instance,
+    or return ``None`` if local layer serving is not configured or the layer
+    does not have a valid local path.
+
+    Set ``LOCAL_LAYER_URL_TTL_SECONDS=0`` (or negative) to generate permanent,
+    non-expiring signed URLs (``exp=0``).
+    """
+    dataset = getattr(layer, "dataset", None)
+    state = getattr(layer, "state", None)
+    district = getattr(layer, "district", None)
+    block = getattr(layer, "block", None)
+    return build_local_path_download_url(
+        getattr(layer, "gee_asset_path", None),
+        state=getattr(state, "state_name", "") or "",
+        district=getattr(district, "district_name", "") or "",
+        block=getattr(block, "tehsil_name", "") or "",
+        workspace=getattr(dataset, "workspace", "") or "",
+        layer_type=getattr(dataset, "layer_type", "") or "",
+        now=now,
+    )
 
 
 def verify_local_layer_signature(query_params, secret, *, now=None):

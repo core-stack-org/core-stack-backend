@@ -1,6 +1,8 @@
 import datetime as dt
 import json
 import logging
+import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
@@ -15,22 +17,93 @@ import rasterio
 from rasterio.fill import fillnodata
 
 
-GESDISC_OTF_URL = "https://hydro1.gesdisc.eosdis.nasa.gov/daac-bin/OTF/HTTP_services.cgi"
+# FLDAS comes from NASA's Earthdata Cloud through OPeNDAP, which returns only Evap_tavg over the
+# box, one file per day or month. Until September 2026 this module used the GES DISC subsetter
+# (L34RS, hydro1.gesdisc.eosdis.nasa.gov/daac-bin/OTF/HTTP_services.cgi); NASA retired it and the
+# on-premises servers when GES DISC moved to the cloud. The cloud files are pixel-identical to the
+# ones it gave (checked on 15 daily and monthly files from 2017 to 2025).
+OPENDAP_CLOUD_URL = "https://opendap.earthdata.nasa.gov/collections"
 EVAP_VARIABLE = "Evap_tavg"
-FLDAS_FORMAT = "Y29nLw"
+ET_NODATA = -9999.0
 
 FLDAS_CA_DAILY_SOURCE = "fldas_ca_daily"
 FLDAS_CA_DAILY_PATCH_FILLED_SOURCE = "fldas_ca_daily_patch_filled"
 FLDAS_CA_DAILY_SHORTNAME = "FLDAS_NOAHMP001_G_CA_D"
 FLDAS_CA_DAILY_PRODUCT = "FLDAS_NOAHMP001_G_CA_D.001"
+FLDAS_CA_DAILY_COLLECTION = "C2773858780-GES_DISC"
 FLDAS_CA_DAILY_BBOX = "21,65.566,37.932,99.844"
 
 FLDAS_GLOBAL_MONTHLY_SOURCE = "fldas_global_monthly"
 FLDAS_GLOBAL_MONTHLY_PATCH_FILLED_SOURCE = "fldas_global_monthly_patch_filled"
 FLDAS_GLOBAL_MONTHLY_SHORTNAME = "FLDAS_NOAH01_C_GL_M"
 FLDAS_GLOBAL_MONTHLY_PRODUCT = "FLDAS_NOAH01_C_GL_M.001"
+FLDAS_GLOBAL_MONTHLY_COLLECTION = "C1563089663-GES_DISC"
 PAN_INDIA_BBOX = "6,68,38,98"
 DEFAULT_MAX_WORKERS = 3
+
+# HTTP answers that another attempt will not change (missing file, no access, retired service).
+PERMANENT_HTTP_ERRORS = {400, 401, 403, 404, 410}
+NASA_ALERTS_URL = "https://disc.gsfc.nasa.gov/information/alerts"
+
+# The netCDF library is not thread-safe; the download threads convert one file at a time.
+_NETCDF_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class FldasProduct:
+    """An FLDAS collection in the Earthdata Cloud and the names of its coordinate variables."""
+
+    source: str
+    shortname: str
+    product: str
+    collection: str
+    lat_name: str
+    lon_name: str
+
+    def granule_url(self, stamp: str) -> str:
+        return (
+            f"{OPENDAP_CLOUD_URL}/{self.collection}/granules/"
+            f"{self.product}:{self.shortname}.A{stamp}.001.nc"
+        )
+
+
+FLDAS_CA_DAILY = FldasProduct(
+    source=FLDAS_CA_DAILY_SOURCE,
+    shortname=FLDAS_CA_DAILY_SHORTNAME,
+    product=FLDAS_CA_DAILY_PRODUCT,
+    collection=FLDAS_CA_DAILY_COLLECTION,
+    lat_name="lat",
+    lon_name="lon",
+)
+FLDAS_GLOBAL_MONTHLY = FldasProduct(
+    source=FLDAS_GLOBAL_MONTHLY_SOURCE,
+    shortname=FLDAS_GLOBAL_MONTHLY_SHORTNAME,
+    product=FLDAS_GLOBAL_MONTHLY_PRODUCT,
+    collection=FLDAS_GLOBAL_MONTHLY_COLLECTION,
+    lat_name="Y",
+    lon_name="X",
+)
+
+
+@dataclass(frozen=True)
+class GridSubset:
+    """The index ranges of a bbox in a product's grid, and the GeoTIFF they give."""
+
+    row_start: int
+    row_end: int
+    col_start: int
+    col_end: int
+    west: float
+    north: float
+    resolution: float
+
+    @property
+    def shape(self):
+        return (self.row_end - self.row_start + 1, self.col_end - self.col_start + 1)
+
+
+class PermanentDownloadError(RuntimeError):
+    """A download that another attempt will not fix."""
 
 
 @dataclass(frozen=True)
@@ -52,6 +125,7 @@ class SourceManifest:
     patch_fill_skipped_count: int = 0
     patch_fill_failed_count: int = 0
     patch_fill_invalid_pixels: int = 0
+    collection: str | None = None
 
 
 def _coerce_date(value, field_name):
@@ -82,46 +156,93 @@ def _iter_month_starts(start_date: dt.date, end_date: dt.date) -> Iterable[dt.da
             current = current.replace(month=current.month + 1)
 
 
-def _download_url(params):
-    return f"{GESDISC_OTF_URL}?{urlencode(params)}"
+def _parse_bbox(bbox: str):
+    """bbox is "south,west,north,east" in degrees, as the old service took it."""
+    south, west, north, east = (float(value) for value in str(bbox).split(","))
+    if south >= north or west >= east:
+        raise ValueError(f"bbox must be south,west,north,east, got {bbox!r}")
+    return south, west, north, east
 
 
-def _daily_ca_params(day: dt.date, bbox: str):
-    stamp = day.strftime("%Y%m%d")
-    return {
-        "FILENAME": (
-            f"/data/FLDAS/{FLDAS_CA_DAILY_PRODUCT}/"
-            f"{day.year}/{day.month:02d}/"
-            f"{FLDAS_CA_DAILY_SHORTNAME}.A{stamp}.001.nc"
-        ),
-        "SERVICE": "L34RS_LDAS",
-        "BBOX": bbox,
-        "FORMAT": FLDAS_FORMAT,
-        "VERSION": "1.02",
-        "SHORTNAME": FLDAS_CA_DAILY_SHORTNAME,
-        "LABEL": f"{FLDAS_CA_DAILY_SHORTNAME}.A{stamp}.001.nc.SUB.tif",
-        "DATASET_VERSION": "001",
-        "VARIABLES": EVAP_VARIABLE,
-    }
+def _index_range(centres: np.ndarray, low: float, high: float, name: str):
+    """First and last index of the cell centres inside [low, high]."""
+    inside = np.flatnonzero((centres >= low) & (centres <= high))
+    if inside.size == 0:
+        raise ValueError(f"no {name} cell centre lies in [{low}, {high}]")
+    return int(inside.min()), int(inside.max())
 
 
-def _monthly_global_params(month_start: dt.date, bbox: str):
-    stamp = month_start.strftime("%Y%m")
-    return {
-        "FILENAME": (
-            f"/data/FLDAS/{FLDAS_GLOBAL_MONTHLY_PRODUCT}/"
-            f"{month_start.year}/"
-            f"{FLDAS_GLOBAL_MONTHLY_SHORTNAME}.A{stamp}.001.nc"
-        ),
-        "VARIABLES": EVAP_VARIABLE,
-        "FORMAT": FLDAS_FORMAT,
-        "LABEL": f"{FLDAS_GLOBAL_MONTHLY_SHORTNAME}.A{stamp}.001.nc.SUB.tif",
-        "SERVICE": "L34RS_LDAS",
-        "DATASET_VERSION": "001",
-        "VERSION": "1.02",
-        "SHORTNAME": FLDAS_GLOBAL_MONTHLY_SHORTNAME,
-        "BBOX": bbox,
-    }
+def grid_subset(lat: np.ndarray, lon: np.ndarray, bbox: str) -> GridSubset:
+    """The cells whose centres lie inside the bbox: the cells the old service returned."""
+    lat = np.asarray(lat, dtype="float64").ravel()
+    lon = np.asarray(lon, dtype="float64").ravel()
+    south, west, north, east = _parse_bbox(bbox)
+    row_start, row_end = _index_range(lat, south, north, "latitude")
+    col_start, col_end = _index_range(lon, west, east, "longitude")
+    resolution = float(np.median(np.abs(np.diff(lon))))
+    rows = lat[row_start:row_end + 1]
+    return GridSubset(
+        row_start=row_start,
+        row_end=row_end,
+        col_start=col_start,
+        col_end=col_end,
+        west=float(lon[col_start:col_end + 1].min()) - resolution / 2,
+        north=float(rows.max()) + resolution / 2,
+        resolution=resolution,
+    )
+
+
+def _constraint(product: FldasProduct, subset: GridSubset) -> str:
+    rows = f"[{subset.row_start}:{subset.row_end}]"
+    cols = f"[{subset.col_start}:{subset.col_end}]"
+    # The coordinates come along so that GDAL places the rows north-up.
+    return (
+        f"/{EVAP_VARIABLE}[0]{rows}{cols};"
+        f"/{product.lat_name}{rows};/{product.lon_name}{cols}"
+    )
+
+
+def _subset_url(product: FldasProduct, stamp: str, subset: GridSubset) -> str:
+    return (
+        f"{product.granule_url(stamp)}.dap.nc4?"
+        f"{urlencode({'dap4.ce': _constraint(product, subset)})}"
+    )
+
+
+def _read_netcdf_variable(path: Path, variable: str) -> np.ndarray:
+    from osgeo import gdal
+
+    with _NETCDF_LOCK:
+        dataset = gdal.Open(f'NETCDF:"{path}":{variable}')
+        if dataset is None:
+            raise RuntimeError(f"cannot read {variable} from {path}")
+        values = dataset.ReadAsArray()
+        dataset = None
+    return np.asarray(values)
+
+
+def _fetch_grid(session, product: FldasProduct, stamp: str, bbox: str) -> GridSubset:
+    """Read the product's coordinates once (every granule has the same grid) and find the bbox.
+
+    This is also the first request of a run: when NASA's service is down or has moved again,
+    the run stops here with the reason instead of retrying every file.
+    """
+    url = (
+        f"{product.granule_url(stamp)}.dap.nc4?"
+        f"{urlencode({'dap4.ce': f'/{product.lat_name};/{product.lon_name}'})}"
+    )
+    with tempfile.TemporaryDirectory(prefix="fldas_grid_") as folder:
+        path = Path(folder) / "coordinates.nc"
+        try:
+            _fetch_to_file(session, url, path)
+            lat = _read_netcdf_variable(path, product.lat_name)
+            lon = _read_netcdf_variable(path, product.lon_name)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Cannot read the {product.shortname} grid from NASA Earthdata Cloud OPeNDAP "
+                f"({exc}). If the service has moved or changed, see {NASA_ALERTS_URL}."
+            ) from exc
+    return grid_subset(lat, lon, bbox)
 
 
 def _gesdisc_auth():
@@ -163,49 +284,105 @@ def _raise_if_html_response(response, first_chunk: bytes, url: str):
         return
 
     snippet = first_chunk[:500].decode("utf-8", errors="replace")
-    raise RuntimeError(
-        "GES DISC returned an HTML response instead of a raster. "
+    raise PermanentDownloadError(
+        "NASA returned an HTML page instead of data. "
         f"Check Earthdata credentials and data access approval. URL={url}. "
         f"Response starts with: {snippet}"
     )
 
 
-def _download_file(session, url: str, output_path: Path, overwrite: bool, logger):
+def _fetch_to_file(session, url: str, path: Path):
+    with session.get(url, stream=True, timeout=(30, 300)) as response:
+        if response.status_code != 200:
+            body = response.content[:500].decode("utf-8", errors="replace")
+            error = (
+                PermanentDownloadError
+                if response.status_code in PERMANENT_HTTP_ERRORS
+                else RuntimeError
+            )
+            raise error(
+                f"NASA download failed with HTTP {response.status_code}. "
+                f"URL={url}. Response starts with: {body}"
+            )
+
+        wrote_any = False
+        with path.open("wb") as handle:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if not chunk:
+                    continue
+                if not wrote_any:
+                    _raise_if_html_response(response, chunk, url)
+                    wrote_any = True
+                handle.write(chunk)
+
+        if not wrote_any or path.stat().st_size == 0:
+            raise RuntimeError(f"NASA returned an empty file for URL={url}")
+
+
+def _check_geotiff(path: Path, subset: GridSubset):
+    """The GeoTIFF must be north-up on the expected grid, as the old service's files were."""
+    tolerance = subset.resolution * 1e-3
+    with rasterio.open(path) as raster:
+        transform = raster.transform
+        problems = []
+        if (raster.height, raster.width) != subset.shape:
+            problems.append(f"shape {(raster.height, raster.width)} != {subset.shape}")
+        if raster.crs is None or raster.crs.to_epsg() != 4326:
+            problems.append(f"crs {raster.crs}")
+        if abs(transform.a - subset.resolution) > tolerance or abs(transform.e + subset.resolution) > tolerance:
+            problems.append(f"pixel size {transform.a}, {transform.e}")
+        if abs(transform.c - subset.west) > tolerance or abs(transform.f - subset.north) > tolerance:
+            problems.append(
+                f"origin {transform.c}, {transform.f} != {subset.west}, {subset.north}"
+            )
+        if raster.nodata != ET_NODATA:
+            problems.append(f"nodata {raster.nodata}")
+    if problems:
+        raise PermanentDownloadError(f"unexpected ET raster {path}: {'; '.join(problems)}")
+
+
+def _write_geotiff(nc_path: Path, tif_path: Path, subset: GridSubset):
+    from osgeo import gdal
+
+    with _NETCDF_LOCK:
+        source = gdal.Open(f'NETCDF:"{nc_path}":{EVAP_VARIABLE}')
+        if source is None:
+            raise RuntimeError(f"cannot read {EVAP_VARIABLE} from {nc_path}")
+        result = gdal.Translate(
+            str(tif_path),
+            source,
+            format="GTiff",
+            outputSRS="EPSG:4326",
+            noData=ET_NODATA,
+            creationOptions=["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", "COMPRESS=DEFLATE"],
+        )
+        if result is None:
+            raise RuntimeError(f"cannot write {tif_path}")
+        result = None
+        source = None
+    _check_geotiff(tif_path, subset)
+
+
+def _download_file(session, url: str, output_path: Path, overwrite: bool, logger, subset: GridSubset):
     if output_path.exists() and output_path.stat().st_size > 0 and not overwrite:
         logger.info("Skipping existing ET raster: %s", output_path)
         return "skipped"
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_path.with_suffix(f"{output_path.suffix}.tmp")
+    tmp_netcdf = output_path.with_suffix(".nc.tmp")
     logger.info("Downloading ET raster: %s", output_path)
 
     try:
-        with session.get(url, stream=True, timeout=(30, 300)) as response:
-            if response.status_code != 200:
-                body = response.content[:500].decode("utf-8", errors="replace")
-                raise RuntimeError(
-                    f"GES DISC download failed with HTTP {response.status_code}. "
-                    f"URL={url}. Response starts with: {body}"
-                )
-
-            wrote_any = False
-            with tmp_path.open("wb") as handle:
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    if not chunk:
-                        continue
-                    if not wrote_any:
-                        _raise_if_html_response(response, chunk, url)
-                        wrote_any = True
-                    handle.write(chunk)
-
-            if not wrote_any or tmp_path.stat().st_size == 0:
-                raise RuntimeError(f"GES DISC returned an empty raster for URL={url}")
-
+        _fetch_to_file(session, url, tmp_netcdf)
+        _write_geotiff(tmp_netcdf, tmp_path, subset)
         tmp_path.replace(output_path)
         return "downloaded"
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
+    finally:
+        tmp_netcdf.unlink(missing_ok=True)
 
 
 def _write_json(path: Path, payload):
@@ -214,7 +391,7 @@ def _write_json(path: Path, payload):
         json.dump(payload, handle, indent=2, sort_keys=True)
 
 
-def _download_record(record, auth, overwrite, logger, max_attempts, retry_delay_seconds):
+def _download_record(record, auth, overwrite, logger, max_attempts, retry_delay_seconds, subset):
     session = _EarthdataSession()
     session.auth = auth
     try:
@@ -227,6 +404,7 @@ def _download_record(record, auth, overwrite, logger, max_attempts, retry_delay_
                     output_path=Path(record["path"]),
                     overwrite=overwrite,
                     logger=logger,
+                    subset=subset,
                 )
                 record["status"] = status
                 record.pop("error", None)
@@ -240,13 +418,15 @@ def _download_record(record, auth, overwrite, logger, max_attempts, retry_delay_
                     max_attempts,
                     exc,
                 )
+                if isinstance(exc, PermanentDownloadError):
+                    break
                 if attempt < max_attempts:
                     time.sleep(retry_delay_seconds * attempt)
 
         record["status"] = "failed"
         logger.error(
             "Skipping ET raster after %s failed attempts: %s",
-            max_attempts,
+            record["attempts"],
             record["path"],
         )
         return "failed"
@@ -254,7 +434,7 @@ def _download_record(record, auth, overwrite, logger, max_attempts, retry_delay_
         session.close()
 
 
-def _download_records(auth, records, overwrite, logger, max_attempts, retry_delay_seconds, max_workers):
+def _download_records(auth, records, overwrite, logger, max_attempts, retry_delay_seconds, max_workers, subset):
     downloaded_count = 0
     skipped_count = 0
     failed_count = 0
@@ -273,6 +453,7 @@ def _download_records(auth, records, overwrite, logger, max_attempts, retry_dela
                 logger,
                 max_attempts,
                 retry_delay_seconds,
+                subset,
             )
             for record in records
         ]
@@ -528,29 +709,38 @@ def download_pan_india_et_assets(
     daily_patch_filled_root = et_root / FLDAS_CA_DAILY_PATCH_FILLED_SOURCE
     monthly_patch_filled_root = et_root / FLDAS_GLOBAL_MONTHLY_PATCH_FILLED_SOURCE
 
-    daily_records = []
-    for day in _iter_days(start_date, end_date):
-        params = _daily_ca_params(day, fldas_ca_daily_bbox)
-        daily_records.append(
-            {
-                "date": day.isoformat(),
-                "path": str(daily_root / f"{day:%Y%m%d}.tif"),
-                "url": _download_url(params),
-            }
-        )
-
-    monthly_records = []
-    for month_start in _iter_month_starts(start_date, end_date):
-        params = _monthly_global_params(month_start, fldas_global_monthly_bbox)
-        monthly_records.append(
-            {
-                "month": month_start.strftime("%Y-%m"),
-                "path": str(monthly_root / f"{month_start:%Y%m}.tif"),
-                "url": _download_url(params),
-            }
-        )
+    days = list(_iter_days(start_date, end_date))
+    month_starts = list(_iter_month_starts(start_date, end_date))
 
     auth = _gesdisc_auth()
+    grid_session = _EarthdataSession()
+    grid_session.auth = auth
+    try:
+        daily_subset = _fetch_grid(
+            grid_session, FLDAS_CA_DAILY, f"{days[0]:%Y%m%d}", fldas_ca_daily_bbox
+        )
+        monthly_subset = _fetch_grid(
+            grid_session, FLDAS_GLOBAL_MONTHLY, f"{month_starts[0]:%Y%m}", fldas_global_monthly_bbox
+        )
+    finally:
+        grid_session.close()
+
+    daily_records = [
+        {
+            "date": day.isoformat(),
+            "path": str(daily_root / f"{day:%Y%m%d}.tif"),
+            "url": _subset_url(FLDAS_CA_DAILY, f"{day:%Y%m%d}", daily_subset),
+        }
+        for day in days
+    ]
+    monthly_records = [
+        {
+            "month": month_start.strftime("%Y-%m"),
+            "path": str(monthly_root / f"{month_start:%Y%m}.tif"),
+            "url": _subset_url(FLDAS_GLOBAL_MONTHLY, f"{month_start:%Y%m}", monthly_subset),
+        }
+        for month_start in month_starts
+    ]
 
     logger.info(
         "Downloading local ET assets for [%s, %s): %s daily CA rasters, %s global monthly rasters",
@@ -567,6 +757,7 @@ def download_pan_india_et_assets(
         max_attempts,
         retry_delay_seconds,
         max_workers,
+        daily_subset,
     )
     monthly_downloaded, monthly_skipped, monthly_failed = _download_records(
         auth,
@@ -576,6 +767,7 @@ def download_pan_india_et_assets(
         max_attempts,
         retry_delay_seconds,
         max_workers,
+        monthly_subset,
     )
 
     daily_patch_records = []
@@ -640,6 +832,7 @@ def download_pan_india_et_assets(
             patch_fill_skipped_count=daily_patch_skipped,
             patch_fill_failed_count=daily_patch_failed,
             patch_fill_invalid_pixels=daily_patch_invalid_pixels,
+            collection=FLDAS_CA_DAILY_COLLECTION,
         ),
         SourceManifest(
             source=FLDAS_GLOBAL_MONTHLY_SOURCE,
@@ -663,6 +856,7 @@ def download_pan_india_et_assets(
             patch_fill_skipped_count=monthly_patch_skipped,
             patch_fill_failed_count=monthly_patch_failed,
             patch_fill_invalid_pixels=monthly_patch_invalid_pixels,
+            collection=FLDAS_GLOBAL_MONTHLY_COLLECTION,
         ),
     ]
 
@@ -679,6 +873,10 @@ def download_pan_india_et_assets(
             "Local source rasters for replacing GEE evapotranspiration inputs in "
             "computing/mws/generate_hydrology.py."
         ),
+        "access": {
+            "service": "NASA Earthdata Cloud OPeNDAP",
+            "url": OPENDAP_CLOUD_URL,
+        },
         "retry_policy": {
             "max_attempts": max_attempts,
             "retry_delay_seconds": retry_delay_seconds,

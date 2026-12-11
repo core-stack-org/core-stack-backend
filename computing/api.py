@@ -210,9 +210,13 @@ from .mws.generate_hydrology_local import (
     generate_hydrology_base_layer as generate_hydrology_base_layer_task,
     generate_hydrology as generate_hydrology_local_task,
     missing_hydrology_base_layers,
+    base_layer_already_done,
+    tehsil_layer_already_done,
 )
 from .mws.et_download import et_download as et_download_task
 from .mws.runoff_gpu import generate_runoff_gpu as generate_runoff_gpu_task
+from .mws.runoff_gpu import runoff_already_done
+from .mws import hydrology_records
 from .mws.mws import mws_layer
 from .mws.mws_centroid import generate_mws_centroid_data
 from .mws.mws_centroid_local_compute import (
@@ -657,6 +661,20 @@ def _generate_tehsil_hydrology(request, is_annual):
                 "Local hydrology clipping must start from start_year=2017 because "
                 "the fortnightly cadence and cumulative G are anchored at 2017-07-01"
             )
+        overwrite = parse_bool(request.data.get("overwrite", False))
+        # A tehsil layer already cut from the current base layers is not queued again
+        # unless overwrite is asked.
+        if not overwrite:
+            done = tehsil_layer_already_done(
+                state=state, district=district, block=block, start_year=start_year,
+                end_year=end_year, is_annual=is_annual,
+            )
+            if done:
+                hydrology_records.log_already_done(
+                    what="hydrology_tehsil", key=done["layer_name"], record_path=done["record"],
+                    created=done["created"], source="api",
+                )
+                return Response(done, status=status.HTTP_200_OK)
         _ensure_local_hydrology_base_layers(start_year, end_year, is_annual)
         task = generate_hydrology_local_task.apply_async(
             kwargs={
@@ -667,7 +685,7 @@ def _generate_tehsil_hydrology(request, is_annual):
                 "end_year": end_year,
                 "is_annual": is_annual,
                 "pan_india": False,
-                "overwrite": parse_bool(request.data.get("overwrite", False)),
+                "overwrite": overwrite,
             },
             queue="nrm",
         )
@@ -704,10 +722,12 @@ def _ensure_local_hydrology_base_layers(start_year, end_year, is_annual):
         if is_annual
         else "/api/v1/pan-india/hydrology_fortnightly/"
     )
-    missing_summary = ", ".join(layer["year_key"] for layer in missing_layers)
+    missing_summary = ", ".join(
+        f"{layer['year_key']} ({layer.get('reason', 'missing')})" for layer in missing_layers
+    )
     raise ValueError(
-        f"Missing Pan-India hydrology {period} base layer(s) for requested "
-        f"year(s): {missing_summary}. Generate the missing base layer(s) first "
+        f"Missing or out-of-date Pan-India hydrology {period} base layer(s) for "
+        f"requested year(s): {missing_summary}. Generate them first "
         f"using {endpoint}; Celery task was not queued."
     )
 
@@ -742,12 +762,26 @@ def _generate_pan_india_hydrology_base_layer(request, is_annual):
             "Hydrology base-layer generation supports one hydrological year "
             "at a time; use end_year=start_year+1"
         )
+    overwrite = parse_bool(request.data.get("overwrite", False))
+    # A base layer already built from the current runoff is not queued again unless
+    # overwrite is asked.
+    if not overwrite:
+        done = base_layer_already_done(
+            start_year=start_year, end_year=end_year, is_annual=is_annual
+        )
+        if done:
+            hydrology_records.log_already_done(
+                what=f"hydrology_base_layer_{'annual' if is_annual else 'fortnightly'}",
+                key=done["year_key"], record_path=done["record"],
+                created=done["created"], source="api",
+            )
+            return Response(done, status=status.HTTP_200_OK)
     task = generate_hydrology_base_layer_task.apply_async(
         kwargs={
             "start_year": start_year,
             "end_year": end_year,
             "is_annual": is_annual,
-            "overwrite": parse_bool(request.data.get("overwrite", False)),
+            "overwrite": overwrite,
         },
         queue=_heavy_queue(),
     )
@@ -832,17 +866,29 @@ def generate_runoff_gpu(request):
 
         tehsil = request.data.get("tehsil") or request.data.get("block")
         pan_india = _get_pan_india_flag(request)
+        overwrite = parse_bool(request.data.get("overwrite", False))
+        request_kwargs = {
+            "state": request.data.get("state"),
+            "district": request.data.get("district"),
+            "tehsil": tehsil,
+            "pan_india": pan_india,
+            "start_date": request.data.get("start_date"),
+            "end_date": request.data.get("end_date"),
+            "start_year": request.data.get("start_year"),
+            "end_year": request.data.get("end_year"),
+        }
+        # Runoff already made by the current method from the current inputs is not queued
+        # again unless overwrite is asked.
+        if not overwrite:
+            done = runoff_already_done(**request_kwargs)
+            if done:
+                hydrology_records.log_already_done(
+                    what="runoff_gpu", key=done["annual_key"], record_path=done["record"],
+                    created=done["created"], source="api",
+                )
+                return Response(done, status=status.HTTP_200_OK)
         task = generate_runoff_gpu_task.apply_async(
-            kwargs={
-                "state": request.data.get("state"),
-                "district": request.data.get("district"),
-                "tehsil": tehsil,
-                "pan_india": pan_india,
-                "start_date": request.data.get("start_date"),
-                "end_date": request.data.get("end_date"),
-                "start_year": request.data.get("start_year"),
-                "end_year": request.data.get("end_year"),
-            },
+            kwargs={**request_kwargs, "overwrite": overwrite},
             queue=_heavy_queue(),
         )
         return Response(
@@ -3134,12 +3180,7 @@ def generate_stac_collection(request):
 # STAC catalog read helpers
 # ---------------------------------------------------------------------------
 
-_STAC_ROOT = os.path.join(
-    BASE_DIR,
-    "data",
-    "STAC_specs",
-    "CorestackCatalogs_merged_collection",
-)
+_STAC_ROOT = STACConfig().stac_files_dir
 _TEHSIL = "tehsil_wise"
 
 

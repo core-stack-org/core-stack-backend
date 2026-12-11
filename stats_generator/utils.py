@@ -9,6 +9,7 @@ import geopandas as gpd
 from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
+from computing.config_loader import resolve_stats_excel_base_dir
 from nrm_app.settings import GEOSERVER_URL, EXCEL_PATH, BASE_DIR
 import numpy as np
 from shapely.geometry import Point, shape
@@ -177,7 +178,7 @@ def get_vector_layer_geoserver(
         "local" if local_mode else "geoserver",
     )
     if xlsx_file is None:
-        base_path = os.path.join(EXCEL_PATH, "data/stats_excel_files")
+        base_path = str(resolve_stats_excel_base_dir(EXCEL_PATH))
         district_path = os.path.join(
             base_path,
             state.replace(" ", "_").upper(),
@@ -3520,7 +3521,7 @@ def download_layers_excel_file(state, district, block, compute="gee"):
     compute="local" generates it from locally generated layers
     (see generate_local_stats_excel) instead of GeoServer.
     """
-    base_path = os.path.join(EXCEL_PATH, "data/stats_excel_files")
+    base_path = str(resolve_stats_excel_base_dir(EXCEL_PATH))
     state_path = os.path.join(base_path, state.upper())
     district_path = os.path.join(state_path, district.upper())
     filename = f"{district}_{block}.xlsx"
@@ -3630,7 +3631,7 @@ def generate_stats_excel_file(state, district, block, compute="gee"):
     compute="local" builds the layer sheets from locally generated layers
     (see generate_local_stats_excel) instead of GeoServer.
     """
-    base_path = os.path.join(EXCEL_PATH, "data/stats_excel_files")
+    base_path = str(resolve_stats_excel_base_dir(EXCEL_PATH))
     state_path = os.path.join(base_path, state.upper())
     district_path = os.path.join(state_path, district.upper())
     filename = f"{district}_{block}.xlsx"
