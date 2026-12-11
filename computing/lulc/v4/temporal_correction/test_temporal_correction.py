@@ -27,7 +27,7 @@ from computing.lulc.v4.temporal_correction import rules, runner
 
 FIXTURE_DIR = DATA_DIR / "base_layers/periodic/lulc_v4_temporal_correction_fixture"
 
-BUILT_UP, WATER, CROP, CROP_DOUBLE, PLANTATION = 1, 2, 8, 9, 13
+BUILT_UP, WATER, BARREN, CROP, CROP_DOUBLE, PLANTATION = 1, 2, 7, 8, 9, 13
 
 
 def px(*values):
@@ -73,6 +73,15 @@ class RuleTests(TestCase):
         (prev, cur, nxt), cluster = px(CROP, PLANTATION, CROP), px(CROP_DOUBLE)[0]
         final, flipped = rules.correct_block_incremental(prev, cur, cluster, nxt)
         self.assertEqual(int(final[0, 0]), CROP_DOUBLE)
+        self.assertTrue(flipped[0, 0])
+
+    def test_corrected_to_crop_without_cluster_is_single_crop(self):
+        # no cropping-frequency class that year (predicted_cluster 0): single crop, not no-data
+        out = rules.correct_block_6yr(px(CROP, CROP, BARREN, CROP, CROP, CROP), px(CROP, CROP, 0, CROP, CROP, CROP))
+        self.assertEqual([int(a[0, 0]) for a in out], [CROP] * 6)
+        (prev, cur, nxt), cluster = px(CROP, BARREN, CROP), px(0)[0]
+        final, flipped = rules.correct_block_incremental(prev, cur, cluster, nxt)
+        self.assertEqual(int(final[0, 0]), CROP)
         self.assertTrue(flipped[0, 0])
 
 

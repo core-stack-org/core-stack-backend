@@ -90,6 +90,16 @@ base_layers:
           source: ""
           type: file
 
+        # Slope gradient (m/m, the tangent of the slope angle) at 30 m, made from
+        # SRTM 1 arc-second; the slope input of the local runoff (SCS-CN slope
+        # adjustment). NaN where SRTM has no value.
+        - name: runoff slope
+          aliases:
+              - slope gradient
+          local_path: "{DATA_DIR}/base_layers/slope/slope_india_30m_merged.tif"
+          source: ""
+          type: file
+
         - name: ceew climate data
           local_path: "{DATA_DIR}/base_layers/ceew_climate_data/ceew_climate_data.tif"
           source: ""

@@ -1,4 +1,5 @@
 from datetime import datetime
+from types import SimpleNamespace
 
 import cupy as cp
 
@@ -7,7 +8,19 @@ from utilities.constants import LulcClass
 
 LULC_SOURCE_DYNAMICWORLD = "dynamicworld"
 LULC_SOURCE_INDIASATV3 = "indiasatv3"
-LULC_SOURCES = (LULC_SOURCE_DYNAMICWORLD, LULC_SOURCE_INDIASATV3)
+# v4 = the v3 classes plus 13 plantation.
+LULC_SOURCE_INDIASATV4 = "indiasatv4"
+LULC_SOURCES = (LULC_SOURCE_DYNAMICWORLD, LULC_SOURCE_INDIASATV3, LULC_SOURCE_INDIASATV4)
+INDIASAT_SOURCES = (LULC_SOURCE_INDIASATV3, LULC_SOURCE_INDIASATV4)
+
+# The LulcClass values as plain ints: CuPy (13.x) cannot compare an array with an IntEnum
+# member ("operand type(s) all returned NotImplemented"), so `raw == LulcClass.X` fails.
+_C = SimpleNamespace(**{member.name: int(member) for member in LulcClass})
+
+
+def lulc_source_for_version(lulc_version: str) -> str:
+    """The IndiaSAT source of an LULC_VERSION such as "v4"."""
+    return normalize_lulc_source(f"indiasat{str(lulc_version).strip().lower()}")
 
 SEASON_KHARIF = "kharif"
 SEASON_RABI = "rabi"
@@ -69,7 +82,7 @@ def nodata_lulc_value_for_source(source: str) -> int:
     source = normalize_lulc_source(source)
     if source == LULC_SOURCE_DYNAMICWORLD:
         return DW_SHRUB_AND_SCRUB
-    return LulcClass.BACKGROUND
+    return int(LulcClass.BACKGROUND)
 
 
 def map_lulc_to_dynamic_world(raw_lulc: cp.ndarray, source: str, timestamp) -> cp.ndarray:
@@ -82,36 +95,43 @@ def map_lulc_to_dynamic_world(raw_lulc: cp.ndarray, source: str, timestamp) -> c
 
 
 def map_indiasatv3_to_dynamic_world(raw_lulc: cp.ndarray, season: str) -> cp.ndarray:
+    """IndiaSAT v3/v4 classes to the Dynamic World classes of the curve-number table.
+
+    Used for both versions: v3 has no class 13, so the plantation rule only acts on v4.
+    """
     # Background/unknown classes stay shrub/scrub instead of becoming water.
     mapped = cp.full(raw_lulc.shape, DW_SHRUB_AND_SCRUB, dtype=cp.uint8)
 
-    mapped = cp.where(raw_lulc == LulcClass.BUILT_UP, DW_BUILT, mapped)
-    mapped = cp.where(raw_lulc == LulcClass.TREES, DW_TREES, mapped)
-    mapped = cp.where(raw_lulc == LulcClass.BARREN_LAND, DW_BARE, mapped)
-    mapped = cp.where(raw_lulc == LulcClass.SHRUBS_SCRUBS, DW_SHRUB_AND_SCRUB, mapped)
+    mapped = cp.where(raw_lulc == _C.BUILT_UP, DW_BUILT, mapped)
+    mapped = cp.where(raw_lulc == _C.TREES, DW_TREES, mapped)
+    # v4 plantation (tea, coffee, rubber, orchards): trees. Its SCS "woods, good"
+    # curve numbers are the nearest row to SCS "orchard or tree farm".
+    mapped = cp.where(raw_lulc == _C.PLANTATION, DW_TREES, mapped)
+    mapped = cp.where(raw_lulc == _C.BARREN_LAND, DW_BARE, mapped)
+    mapped = cp.where(raw_lulc == _C.SHRUBS_SCRUBS, DW_SHRUB_AND_SCRUB, mapped)
 
     water = (
-        (raw_lulc == LulcClass.KHARIF_WATER)
-        | (raw_lulc == LulcClass.KHARIF_RABI_WATER)
-        | (raw_lulc == LulcClass.KHARIF_RABI_ZAID_WATER)
+        (raw_lulc == _C.KHARIF_WATER)
+        | (raw_lulc == _C.KHARIF_RABI_WATER)
+        | (raw_lulc == _C.KHARIF_RABI_ZAID_WATER)
     )
     mapped = cp.where(water, DW_WATER, mapped)
 
     mapped = cp.where(
-        raw_lulc == LulcClass.SINGLE_KHARIF,
+        raw_lulc == _C.SINGLE_KHARIF,
         DW_CROPS if season == SEASON_KHARIF else DW_SHRUB_AND_SCRUB,
         mapped,
     )
     mapped = cp.where(
-        raw_lulc == LulcClass.SINGLE_NON_KHARIF,
+        raw_lulc == _C.SINGLE_NON_KHARIF,
         DW_CROPS if season == SEASON_RABI else DW_SHRUB_AND_SCRUB,
         mapped,
     )
     mapped = cp.where(
-        raw_lulc == LulcClass.DOUBLE_CROPPING,
+        raw_lulc == _C.DOUBLE_CROPPING,
         DW_CROPS if season in (SEASON_KHARIF, SEASON_RABI) else DW_SHRUB_AND_SCRUB,
         mapped,
     )
-    mapped = cp.where(raw_lulc == LulcClass.TRIPLE_ANNUAL_PERENNIAL, DW_CROPS, mapped)
+    mapped = cp.where(raw_lulc == _C.TRIPLE_ANNUAL_PERENNIAL, DW_CROPS, mapped)
 
     return mapped.astype(cp.uint8, copy=False)
