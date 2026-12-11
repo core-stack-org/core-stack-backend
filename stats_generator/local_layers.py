@@ -34,7 +34,11 @@ import pandas as pd
 import requests
 from django.conf import settings
 
-from computing.config_loader import DATA_DIR, derived_layers
+from computing.config_loader import (
+    DATA_DIR,
+    derived_layers,
+    resolve_stats_excel_base_dir,
+)
 from nrm_app.settings import EXCEL_PATH, GEOSERVER_URL
 from utilities.gee_utils import valid_gee_text
 
@@ -47,7 +51,7 @@ ORIGIN_MISSING = "missing"
 GEOSERVER_TIMEOUT_SECONDS = 300
 _GEOJSON_CRS = {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::4326"}}
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_+]*)\}")
-STATS_EXCEL_BASE_DIR = Path(EXCEL_PATH) / "data" / "stats_excel_files"
+STATS_EXCEL_BASE_DIR = resolve_stats_excel_base_dir(EXCEL_PATH)
 SHEET_TEMPLATES_PATH = STATS_EXCEL_BASE_DIR / "_meta" / "sheet_templates.json"
 
 

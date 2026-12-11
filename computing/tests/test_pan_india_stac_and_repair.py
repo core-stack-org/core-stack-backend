@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import rasterio
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from rasterio.transform import from_bounds
 
 from computing.STAC_specs.s3_catalog_repair import (
@@ -528,5 +528,178 @@ class LocalThumbnailAndBatchWriterTests(SimpleTestCase):
             with open(item_json) as fh:
                 item_dict = json.load(fh)
             self.assertIn("thumbnail", item_dict["assets"])
+
+    def test_for_local_pan_india_uses_clean_data_dir_paths_and_maps_s3_prefixes(self):
+        from computing import config_loader
+        from computing.STAC_specs.stac_collection import S3Syncer
+
+        cfg = STACConfig.for_local_pan_india()
+        expected_base = os.path.join(str(config_loader.DATA_DIR), "STAC_specs", "pan_india")
+        self.assertEqual(cfg.local_data_dir, expected_base)
+        self.assertEqual(cfg.stac_files_dir, os.path.join(expected_base, "catalog"))
+        self.assertEqual(cfg.thumbnail_dir, os.path.join(expected_base, "thumbnails"))
+        self.assertNotIn("merged_collection", cfg.stac_files_dir)
+        self.assertNotIn("merged_collection", cfg.thumbnail_dir)
+
+        # S3Syncer maps clean local dirs back to prod S3 prefixes
+        syncer = S3Syncer(
+            "k",
+            "s",
+            cfg.local_data_dir,
+            path_prefix_map=[
+                (cfg.stac_files_dir, cfg.s3_catalog_prefix),
+                (cfg.thumbnail_dir, cfg.s3_thumbnail_prefix),
+            ],
+        )
+        self.assertEqual(
+            syncer._s3_relpath(os.path.join(cfg.stac_files_dir, "tehsil_wise", "catalog.json")),
+            "CorestackCatalogs_merged_collection/tehsil_wise/catalog.json",
+        )
+        self.assertEqual(
+            syncer._s3_relpath(os.path.join(cfg.thumbnail_dir, "bihar_banka_banka_terrain.png")),
+            "STAC_output_merged_collection/bihar_banka_banka_terrain.png",
+        )
+
+        # Custom output_dir override also works
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_cfg = STACConfig.for_local_pan_india(output_dir=os.path.join(tmp, "custom_stac"))
+            self.assertEqual(custom_cfg.stac_files_dir, os.path.join(tmp, "custom_stac", "catalog"))
+            self.assertEqual(custom_cfg.thumbnail_dir, os.path.join(tmp, "custom_stac", "thumbnails"))
+
+
+class PanIndiaDiskDiscoveryTests(SimpleTestCase):
+    def _touch(self, root: str, rel: str) -> str:
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"x")
+        return path
+
+    def test_plan_from_disk_discovers_all_patterns_and_signs_inactive_urls(self):
+        from urllib.parse import parse_qs, urlparse
+        from computing.pan_india_stac import plan_pan_india_stac_from_disk
+        from public_api.local_layer_serving import verify_local_layer_signature
+        from utilities.geoserver_sync_gate import _key as _tehsil_key
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Tehsil 1: active (bihar/banka/banka)
+            b_rel = "layers/bihar/banka/banka"
+            self._touch(tmp, f"{b_rel}/lulc/lulc_v4_local/banka_banka_2017-07-01_2018-06-30_LULCmap_10m.tif")
+            self._touch(tmp, f"{b_rel}/lulc/lulc_v4_local/banka_banka_2025-07-01_2026-06-30_LULCmap_10m.tif")
+            self._touch(tmp, f"{b_rel}/soil_health/banka_banka_soil_health_raster_OC.tif")
+            self._touch(tmp, f"{b_rel}/soil_health/banka_banka_soil_health_raster_OC_OLM.tif")
+            self._touch(tmp, f"{b_rel}/soil_health/banka_banka_soil_health_vector.gpkg")
+            self._touch(tmp, f"{b_rel}/SOGE_vector/soge_vector_banka_banka_2017.gpkg")
+            self._touch(tmp, f"{b_rel}/SOGE_vector/soge_vector_banka_banka_2025.gpkg")
+            self._touch(tmp, f"{b_rel}/cropping_intensity/banka_banka_intensity.gpkg")
+            self._touch(tmp, f"{b_rel}/cropping_intensity/banka_banka_intensity_ZOI.gpkg")
+            self._touch(tmp, f"{b_rel}/facilities/facilities_banka_banka.gpkg")
+            self._touch(tmp, f"{b_rel}/facilities/facilities_banka_banka.facility_points.gpkg")
+            self._touch(tmp, f"{b_rel}/tree_health/ccd_raster_banka_banka_2017.tif")
+            self._touch(tmp, f"{b_rel}/tree_health/ccd_raster_banka_banka_2023.tif")
+            self._touch(tmp, "base_layers/admin-boundary/output/bihar/banka/banka/banka_banka.geojson")
+
+            # Tehsil 2: inactive (rajasthan/bhilwara/mandalgarh)
+            r_rel = "layers/rajasthan/bhilwara/mandalgarh"
+            self._touch(tmp, f"{r_rel}/terrain/fabdem_local/bhilwara_mandalgarh_terrain_raster.tif")
+            self._touch(tmp, f"{r_rel}/nrega_assets/bhilwara_mandalgarh.gpkg")
+            self._touch(tmp, f"{r_rel}/nrega_assets/nrega_bhilwara_mandalgarh.gpkg")
+            self._touch(
+                tmp,
+                "base_layers/admin-boundary/output/rajasthan/bhilwara/mandalgarh/bhilwara_mandalgarh.geojson",
+            )
+
+            active_keys = frozenset({_tehsil_key("Bihar", "Banka", "Banka")})
+            with override_settings(
+                LOCAL_LAYER_DOWNLOAD_BASE_URL="https://local.example",
+                LOCAL_LAYER_SIGNING_SECRET="test-secret-123",
+                LOCAL_LAYER_URL_TTL_SECONDS=3600,
+            ):
+                plan = plan_pan_india_stac_from_disk(
+                    mode="auto",
+                    active_keys=active_keys,
+                    local_thumbnails=True,
+                    data_dir=tmp,
+                )
+
+            self.assertEqual(plan["source"], "disk")
+            self.assertEqual(plan["tehsils_found"], 2)
+            self.assertEqual(plan["skipped"], [])
+            by_block = {tp["block"]: tp for tp in plan["tehsil_plans"]}
+
+            # Active tehsil: GeoServer asset source, local_only=True, no local_download_url
+            banka = by_block["banka"]
+            self.assertEqual(banka["asset_source"], "geoserver")
+            names_years = [(t["layer_name"], t["start_year"]) for t in banka["targets"]]
+            self.assertIn(("land_use_land_cover_raster", "2017"), names_years)
+            self.assertIn(("land_use_land_cover_raster", "2025"), names_years)
+            self.assertIn(("tree_canopy_cover_density_raster", "2017"), names_years)
+            self.assertIn(("tree_canopy_cover_density_raster", "2023"), names_years)
+            self.assertIn(("soil_health_raster_OC", ""), names_years)
+            self.assertIn(("soil_health_raster_OC_OLM", ""), names_years)
+            self.assertIn(("soil_health_vector", ""), names_years)
+            self.assertIn(("admin_boundaries_vector", ""), names_years)
+
+            by_name = {t["layer_name"]: t for t in banka["targets"] if not t["start_year"]}
+            # Latest SOGE year picked
+            self.assertTrue(by_name["stage_of_groundwater_extraction_vector"]["local_path"].endswith("_2025.gpkg"))
+            # ZOI excluded from cropping_intensity; facility_points excluded from facilities
+            self.assertTrue(by_name["cropping_intensity_vector"]["local_path"].endswith("_intensity.gpkg"))
+            self.assertTrue(by_name["facilities_proximity_vector"]["local_path"].endswith("facilities_banka_banka.gpkg"))
+            for t in banka["targets"]:
+                self.assertIsNone(t["local_download_url"])
+                self.assertTrue(t["local_only"])
+                self.assertTrue(t["local_thumbnail"])
+                self.assertTrue(t["skip_thumbnail"])
+
+            # Inactive tehsil: signed permanent (exp=0) local URLs, including admin_boundaries_vector
+            mandal = by_block["mandalgarh"]
+            self.assertEqual(mandal["asset_source"], "local")
+            mandal_by_name = {t["layer_name"]: t for t in mandal["targets"]}
+            self.assertTrue(mandal_by_name["nrega_vector"]["local_path"].endswith("nrega_bhilwara_mandalgarh.gpkg"))
+            for layer_name in ("terrain_raster", "nrega_vector", "admin_boundaries_vector"):
+                url = mandal_by_name[layer_name]["local_download_url"]
+                self.assertIsNotNone(url)
+                qs = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+                self.assertEqual(qs["exp"], "0")
+                ok, err = verify_local_layer_signature(qs, "test-secret-123")
+                self.assertTrue(ok, f"{layer_name} signature invalid: {err}")
+
+            # --layer-type filtering by group or exact STAC layer name
+            with override_settings(
+                LOCAL_LAYER_DOWNLOAD_BASE_URL="https://local.example",
+                LOCAL_LAYER_SIGNING_SECRET="test-secret-123",
+            ):
+                soil_plan = plan_pan_india_stac_from_disk(
+                    mode="auto",
+                    layer_type="soil_health",
+                    active_keys=active_keys,
+                    data_dir=tmp,
+                )
+            self.assertEqual(soil_plan["tehsils_found"], 1)
+            soil_names = {t["layer_name"] for t in soil_plan["tehsil_plans"][0]["targets"]}
+            self.assertEqual(
+                soil_names,
+                {"soil_health_vector", "soil_health_raster_OC", "soil_health_raster_OC_OLM"},
+            )
+
+    def test_metadata_provider_caches_csv_in_memory(self):
+        import pandas as pd
+        from computing.STAC_specs.stac_collection import MetadataProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = os.path.join(tmp, "layer_mapping.csv")
+            pd.DataFrame([{"layer_name": "terrain_raster"}]).to_csv(csv_path, index=False)
+            cfg = STACConfig.for_local_pan_india(output_dir=tmp)
+            provider = MetadataProvider(cfg)
+
+            with patch("computing.STAC_specs.stac_collection.pd.read_csv", wraps=pd.read_csv) as spy:
+                df1 = provider._read_or_fetch_csv(csv_path, "https://unused.example/x.csv")
+                df2 = provider._read_or_fetch_csv(csv_path, "https://unused.example/x.csv")
+            self.assertEqual(len(df1), 1)
+            self.assertIs(df1, df2)
+            self.assertEqual(spy.call_count, 1)
+
+
 
 
