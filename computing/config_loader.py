@@ -196,6 +196,13 @@ SOIL_RASTER_PATH: Path = _base_layer_path(
     allowed_suffixes=(".tif", ".tiff"),
 )
 
+# Slope gradient (m/m) read by the local runoff; the terrain raster above stays
+# the runoff's reference grid.
+RUNOFF_SLOPE_RASTER_PATH: Path = _base_layer_path(
+    "runoff slope",
+    allowed_suffixes=(".tif", ".tiff"),
+)
+
 AEZ_VECTOR_PATH: Path = _base_layer_path("aez")
 
 PRECOMPUTED_TEHSIL_WATERSHED_DIR: Path = DATA_DIR / "base_layers/tehsil_mws"

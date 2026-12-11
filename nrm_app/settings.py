@@ -319,6 +319,15 @@ CELERY_TASK_EAGER_PROPAGATES = env.bool(
 )
 CELERY_TIMEZONE = "Asia/Kolkata"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# Redis puts a delivered task back in its queue when it is not acknowledged within the
+# visibility timeout (1 hour by default). The solo-pool heavy worker acknowledges a task only
+# after it ends, so every task longer than the timeout (a runoff year takes ~7 hours) ran
+# again straight after finishing. Any worker restores any task, so every worker needs the
+# same value; it must exceed the longest task. A task of a worker that crashed is retried
+# after this long.
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "visibility_timeout": env.int("CELERY_VISIBILITY_TIMEOUT_SECONDS", default=48 * 3600),
+}
 # Long-running tasks (runoff_gpu, et_download, Pan-India hydrology) are queued
 # on the "heavy" queue, served by a single serialized worker that only runs on
 # deployments started with compose.sh --gpu.
