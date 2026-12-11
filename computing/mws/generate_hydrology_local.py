@@ -40,8 +40,8 @@ from computing.local_compute_helper import (
     write_vector_output,
 )
 from computing.misc.aquifer_vector_local import (
-    _compute_aquifer_properties_for_watersheds,
     _prepare_aquifers_for_intersection,
+    compute_watershed_specific_yield,
 )
 from computing.mws.runoff_gpu import (
     HYDROLOGY_OUTPUT_ROOT,
@@ -51,6 +51,7 @@ from computing.mws.runoff_gpu import (
     ensure_runoff_tehsil_watersheds,
 )
 from computing.mws.et_download import PAN_INDIA_ET_OUTPUT_ROOT
+from computing.mws import hydrology_records
 from computing.utils import (
     save_layer_info_to_db,
     update_layer_sync_status,
@@ -60,12 +61,19 @@ from utilities.gee_utils import valid_gee_text
 
 GEOSERVER_WORKSPACE = "mws_layers"
 LOCAL_ALGORITHM = "local_hydrology"
-LOCAL_ALGORITHM_VERSION = "local-1.0"
+# local-2.0 (Nov 2026): built from local-runoff-3.0 runoff (see hydrology_records), with records
+# that tie each base layer to its runoff and each tehsil layer to its base layers.
+LOCAL_ALGORITHM_VERSION = "local-2.0"
 SECONDS_PER_DAY = 86400.0
 CACHE_UID_COLUMN = "uid"
 CACHE_ET_SOURCE_COLUMN = "et_source"
 CACHE_ET_SOURCE_SIGNATURE_COLUMN = "et_source_signature"
 CACHE_ET_ERROR_COLUMN = "et_error"
+# A cache without yield_known_share was made by the old whole-watershed average; it is rebuilt.
+AQUIFER_CACHE_COLUMNS = ["weighted_avg_yeild", "yield_known_share"]
+# Well depth is left empty unless at least this share of the watershed has a yield in the
+# aquifer map; below it the yield would rest on a sliver of the watershed.
+MIN_KNOWN_YIELD_SHARE = 0.5
 SOURCE_YEARS_COLUMN = "source_years"
 FORTNIGHT_ANCHOR_DATE = dt.date(2017, 7, 1)
 HYDROLOGY_BASE_LAYER_ROOT = DATA_DIR / "base_layers" / "hydrology"
@@ -165,15 +173,21 @@ def missing_hydrology_base_layers(
     if end_year < start_year:
         raise ValueError("end_year must be greater than or equal to start_year")
 
+    # A base layer without a current record (e.g. one built from the v3-era runoff) counts as
+    # missing: it has to be generated again before tehsils are cut from it.
     missing_layers = []
     for year in range(start_year, end_year + 1):
         path = _base_layer_path(base_layer_root, year, is_annual)
-        if not path.is_file():
+        problem = hydrology_records.base_layer_problem(
+            path, algorithm_version=LOCAL_ALGORITHM_VERSION
+        )
+        if problem:
             missing_layers.append(
                 {
                     "year": year,
                     "year_key": _year_key(year),
                     "path": str(path),
+                    "reason": problem,
                 }
             )
     return missing_layers
@@ -293,6 +307,9 @@ def _resolve_year_inputs(
             f"{PAN_INDIA_RUNOFF_OUTPUT_ROOT / year_key / PAN_INDIA_RUNOFF_TIMESERIES_DIR_NAME / 'pan_india_timeseries_tile_series'}. "
             f"Available Pan-India runoff years: {available_years or 'none'}."
         )
+    # Refuse runoff made before runoff records existed (the v3-era runoff), by an unfinished run,
+    # or from other inputs than the current ones (raises StaleInputError).
+    hydrology_records.check_runoff_record(_runoff_year_dir(timeseries_dir), year)
     if et_root is None:
         available_et_years = sorted(
             path.name
@@ -306,6 +323,11 @@ def _resolve_year_inputs(
             "Run et_download for this hydrological year first."
         )
     return timeseries_dir, et_root
+
+
+def _runoff_year_dir(timeseries_dir):
+    """<runoff root>/<Y>_<Y+1> from <...>/<Y>_<Y+1>/runoff_timeseries/pan_india_timeseries_tile_series."""
+    return Path(timeseries_dir).parent.parent
 
 
 def _resolve_source_year_inputs(
@@ -682,11 +704,10 @@ def _ensure_pan_india_aquifer_cache(
     area_limit=None,
 ):
     cache_path = _aquifer_cache_path(output_base_dir)
-    value_column = "weighted_avg_yeild"
     cached = _read_complete_uid_cache(
         cache_path,
         required_uids,
-        [value_column],
+        AQUIFER_CACHE_COLUMNS,
     )
     if cached is not None:
         print(f"Using Pan-India aquifer cache: {cache_path}")
@@ -704,18 +725,12 @@ def _ensure_pan_india_aquifer_cache(
         allowed_uids=set(required_uids),
         area_limit=area_limit,
     ):
-        result = _compute_aquifer_properties_for_watersheds(
+        result = compute_watershed_specific_yield(
             watersheds_gdf=watersheds_gdf[[CACHE_UID_COLUMN, "geometry"]].copy(),
             aquifers_projected=aquifers_projected,
         )
-        records.append(
-            pd.DataFrame(
-                {
-                    CACHE_UID_COLUMN: result[CACHE_UID_COLUMN].astype(str),
-                    value_column: result["total_weighted_yield"].astype(float),
-                }
-            )
-        )
+        result[CACHE_UID_COLUMN] = result[CACHE_UID_COLUMN].astype(str)
+        records.append(result[[CACHE_UID_COLUMN, *AQUIFER_CACHE_COLUMNS]])
         processed += len(result)
         print(
             f"Cached aquifer yield for {processed} watersheds "
@@ -1455,16 +1470,14 @@ def _add_annual_well_depth(
     aquifers_gdf=None,
     aquifer_cache=None,
 ):
+    uid_values = result_gdf[CACHE_UID_COLUMN].astype(str)
     if aquifer_cache is not None:
-        uid_values = result_gdf[CACHE_UID_COLUMN].astype(str)
         missing_uids = set(uid_values) - set(aquifer_cache.index)
         if missing_uids:
             raise ValueError(
                 "Aquifer cache is missing " f"{len(missing_uids)} watershed UIDs"
             )
-        result_gdf["weighted_avg_yeild"] = aquifer_cache.reindex(uid_values)[
-            "weighted_avg_yeild"
-        ].to_numpy(dtype=float)
+        yields = aquifer_cache.reindex(uid_values)
     else:
         if aquifers_gdf is None:
             aquifers_gdf = read_validated_vector_file(
@@ -1472,13 +1485,23 @@ def _add_annual_well_depth(
                 f"Aquifer source file has no valid geometries: "
                 f"{aquifer_vector_path}",
             )
-        aquifer_result = _compute_aquifer_properties_for_watersheds(
-            watersheds_gdf=result_gdf[["uid", "geometry"]].copy(),
-            aquifers_gdf=aquifers_gdf,
+        yields = compute_watershed_specific_yield(
+            watersheds_gdf=result_gdf[[CACHE_UID_COLUMN, "geometry"]].copy(),
+            aquifers_projected=_prepare_aquifers_for_intersection(aquifers_gdf),
         )
-        result_gdf["weighted_avg_yeild"] = aquifer_result[
-            "total_weighted_yield"
-        ].to_numpy()
+        yields[CACHE_UID_COLUMN] = yields[CACHE_UID_COLUMN].astype(str)
+        # A watershed dropped for an empty geometry gets no yield (NaN).
+        yields = (
+            yields.drop_duplicates(CACHE_UID_COLUMN, keep="last")
+            .set_index(CACHE_UID_COLUMN)
+            .reindex(uid_values)
+        )
+    known_share = yields["yield_known_share"].to_numpy(dtype=float)
+    result_gdf["weighted_avg_yeild"] = np.where(
+        known_share >= MIN_KNOWN_YIELD_SHARE,
+        yields["weighted_avg_yeild"].to_numpy(dtype=float),
+        np.nan,
+    )
 
     for index, row in result_gdf.iterrows():
         weighted_yield = row["weighted_avg_yeild"]
@@ -2052,6 +2075,64 @@ def _run_generate_hydrology_pan_india_local(
     }
 
 
+def _base_layer_done_result(output_path, year, is_annual):
+    record_path = hydrology_records.record_path_for(output_path)
+    manifest_path = output_path.with_name(f"{output_path.stem}_manifest.csv")
+    period = _base_layer_period_name(is_annual)
+    return {
+        "scope": "pan_india_base_layer",
+        "status": hydrology_records.ALREADY_DONE,
+        "message": (
+            f"Pan-India {period} hydrology {_year_key(year)} is already done; not run again. "
+            "Pass overwrite=true to make it again."
+        ),
+        "output": str(output_path),
+        "manifest": str(manifest_path) if manifest_path.exists() else None,
+        "record": str(record_path),
+        "created": (hydrology_records.read_record(record_path) or {}).get("created"),
+        "layer_name": _base_layer_name(year, is_annual),
+        "start_year": year,
+        "end_year": year + 1,
+        "year_key": _year_key(year),
+        "is_annual": bool(is_annual),
+    }
+
+
+def base_layer_already_done(
+    *,
+    year=None,
+    start_year=None,
+    end_year=None,
+    is_annual,
+    hydrology_output_root=HYDROLOGY_OUTPUT_ROOT,
+    output_base_dir=HYDROLOGY_BASE_LAYER_ROOT,
+):
+    """The result to return when this pan-India base layer is already built, by this version,
+    from the current runoff of every year it needs; None when it has to be built (also when its
+    runoff is missing or out of date: building it then says why)."""
+    year, _ = _resolve_base_layer_year_bounds(year=year, start_year=start_year, end_year=end_year)
+    output_path = _base_layer_path(output_base_dir, year, is_annual)
+    if not output_path.is_file():
+        return None
+    try:
+        source_inputs = _resolve_source_year_inputs(
+            output_year=year,
+            periods=_build_periods(year, is_annual),
+            hydrology_output_root=hydrology_output_root,
+        )
+        runoff_records = [
+            hydrology_records.check_runoff_record(_runoff_year_dir(source_inputs[y][0]), y)
+            for y in sorted(source_inputs)
+        ]
+    except (FileNotFoundError, hydrology_records.StaleInputError):
+        return None
+    if hydrology_records.base_layer_problem(
+        output_path, algorithm_version=LOCAL_ALGORITHM_VERSION, runoff_records=runoff_records
+    ):
+        return None
+    return _base_layer_done_result(output_path, year, is_annual)
+
+
 def _run_generate_hydrology_base_layer_local(
     *,
     year=None,
@@ -2075,19 +2156,9 @@ def _run_generate_hydrology_base_layer_local(
     layer_name = _base_layer_name(year, is_annual)
     output_path = _base_layer_path(output_base_dir, year, is_annual)
     manifest_path = output_path.with_name(f"{output_path.stem}_manifest.csv")
-    if output_path.exists() and not overwrite:
-        return {
-            "scope": "pan_india_base_layer",
-            "status": "skipped_existing",
-            "output": str(output_path),
-            "manifest": str(manifest_path) if manifest_path.exists() else None,
-            "layer_name": layer_name,
-            "start_year": year,
-            "end_year": hydrology_end_year,
-            "year_key": _year_key(year),
-            "is_annual": bool(is_annual),
-        }
+    record_path = hydrology_records.record_path_for(output_path)
 
+    # Checks every source year's runoff record (StaleInputError if the runoff is old).
     periods = _build_periods(year, is_annual)
     source_inputs = _resolve_source_year_inputs(
         output_year=year,
@@ -2095,6 +2166,27 @@ def _run_generate_hydrology_base_layer_local(
         hydrology_output_root=hydrology_output_root,
     )
     source_years = sorted(source_inputs)
+    runoff_records = [
+        hydrology_records.check_runoff_record(
+            _runoff_year_dir(source_inputs[source_year][0]), source_year
+        )
+        for source_year in source_years
+    ]
+
+    # Skip only a base layer that was built, by this version, from exactly this runoff; one
+    # without a record (e.g. from the v3-era runoff) or from older runoff is rebuilt.
+    rebuild_reason = "overwrite requested" if overwrite else (
+        hydrology_records.base_layer_problem(
+            output_path,
+            algorithm_version=LOCAL_ALGORITHM_VERSION,
+            runoff_records=runoff_records,
+        )
+    )
+    if rebuild_reason is None:
+        return _base_layer_done_result(output_path, year, is_annual)
+    print(f"Building hydrology base layer {output_path}: {rebuild_reason}")
+    hydrology_records.remove_record(record_path)
+
     series_dirs = [source_inputs[source_year][0] for source_year in source_years]
     et_roots_by_year = {
         source_year: source_inputs[source_year][1]
@@ -2223,11 +2315,20 @@ def _run_generate_hydrology_base_layer_local(
     )
     print(f"Saved local hydrology base layer: {asset_id}")
 
+    # Last: what this base layer was built from (checked before reuse and by the tehsil API).
+    base_record = hydrology_records.base_layer_record(
+        algorithm_version=LOCAL_ALGORITHM_VERSION,
+        runoff_records=runoff_records,
+    )
+    base_record["failed_partitions"] = failed_count
+    hydrology_records.write_record(record_path, base_record)
+
     return {
         "scope": "pan_india_base_layer",
         "status": "written_with_failures" if failed_count else "written",
         "output": asset_id,
         "manifest": str(manifest_path),
+        "record": str(record_path),
         "layer_name": layer_name,
         "start_year": year,
         "end_year": hydrology_end_year,
@@ -2244,6 +2345,90 @@ def _run_generate_hydrology_base_layer_local(
     }
 
 
+def _current_base_layer_paths(start_year, end_year, is_annual, base_layer_root):
+    """The base layers for start_year..end_year; raises when one is missing or out of date."""
+    base_paths = []
+    for year in range(start_year, end_year + 1):
+        base_path = _base_layer_path(base_layer_root, year, is_annual)
+        problem = hydrology_records.base_layer_problem(
+            base_path, algorithm_version=LOCAL_ALGORITHM_VERSION
+        )
+        if problem == "missing":
+            raise FileNotFoundError(
+                f"Hydrology base layer not found: {base_path}. "
+                "Generate it first using the /api/v1/pan-india/ hydrology API."
+            )
+        if problem:
+            raise hydrology_records.StaleInputError(
+                f"Hydrology base layer {base_path} was {problem}. Generate it again using "
+                "the /api/v1/pan-india/ hydrology API."
+            )
+        base_paths.append(base_path)
+    return base_paths
+
+
+def _tehsil_output(state, district, block, is_annual, output_base_dir):
+    layer_name = _layer_name(district, block, is_annual)
+    output_path = build_output_vector_path(
+        layer_name=layer_name,
+        state=state,
+        district=district,
+        block=block,
+        output_base_dir=output_base_dir,
+        block_fallback="unknown_block",
+    )
+    return layer_name, output_path
+
+
+def _tehsil_done_result(output_path, layer_name, start_year, end_year, is_annual):
+    record_path = hydrology_records.record_path_for(output_path)
+    return {
+        "output": str(output_path),
+        "layer_name": layer_name,
+        "is_annual": bool(is_annual),
+        "start_year": start_year,
+        "end_year": end_year,
+        "source": "base_layer_clip",
+        "status": hydrology_records.ALREADY_DONE,
+        "message": (
+            f"Hydrology layer {layer_name} ({start_year}-{end_year}) is already done; not run "
+            "again. Pass overwrite=true to make it again (and push it to GeoServer again)."
+        ),
+        "record": str(record_path),
+        "created": (hydrology_records.read_record(record_path) or {}).get("created"),
+    }
+
+
+def tehsil_layer_already_done(
+    *,
+    state,
+    district,
+    block,
+    start_year,
+    end_year,
+    is_annual,
+    output_base_dir=HYDROLOGY_LOCAL_OUTPUT_DIR,
+    base_layer_root=HYDROLOGY_BASE_LAYER_ROOT,
+):
+    """The result to return when this tehsil layer is already cut, by this version, from the
+    current base layers; None when it has to be made (also when a base layer is missing or out of
+    date: making it then says why)."""
+    state = _normalize_location(state, "state")
+    district = _normalize_location(district, "district")
+    block = _normalize_location(block, "block")
+    start_year, end_year = int(start_year), int(end_year)
+    try:
+        base_paths = _current_base_layer_paths(start_year, end_year, is_annual, base_layer_root)
+    except (FileNotFoundError, hydrology_records.StaleInputError):
+        return None
+    layer_name, output_path = _tehsil_output(state, district, block, is_annual, output_base_dir)
+    if not hydrology_records.tehsil_layer_is_current(
+        output_path, algorithm_version=LOCAL_ALGORITHM_VERSION, base_layer_paths=base_paths
+    ):
+        return None
+    return _tehsil_done_result(output_path, layer_name, start_year, end_year, is_annual)
+
+
 def _run_clip_hydrology_area_from_base_layers(
     *,
     state,
@@ -2256,12 +2441,14 @@ def _run_clip_hydrology_area_from_base_layers(
     base_layer_root=HYDROLOGY_BASE_LAYER_ROOT,
     push_to_geoserver=True,
     sync_layer_metadata=True,
+    overwrite=False,
 ):
     state = _normalize_location(state, "state")
     district = _normalize_location(district, "district")
     block = _normalize_location(block, "block")
     start_year = int(start_year)
     end_year = int(end_year)
+    overwrite = _parse_bool(overwrite)
     if start_year != FORTNIGHT_ANCHOR_DATE.year:
         raise ValueError(
             "Local hydrology clipping requires start_year=2017 because the "
@@ -2269,6 +2456,20 @@ def _run_clip_hydrology_area_from_base_layers(
         )
     if end_year < start_year:
         raise ValueError("end_year must be greater than or equal to start_year")
+
+    # Cut only from base layers with a current record (not e.g. ones from the v3-era runoff).
+    base_paths = _current_base_layer_paths(start_year, end_year, is_annual, base_layer_root)
+    layer_name, output_path = _tehsil_output(state, district, block, is_annual, output_base_dir)
+    record_path = hydrology_records.record_path_for(output_path)
+    # An existing layer cut by this version from these same base layers is kept (and not pushed
+    # to GeoServer again) unless overwrite is asked.
+    if not overwrite and hydrology_records.tehsil_layer_is_current(
+        output_path,
+        algorithm_version=LOCAL_ALGORITHM_VERSION,
+        base_layer_paths=base_paths,
+    ):
+        return _tehsil_done_result(output_path, layer_name, start_year, end_year, is_annual)
+    hydrology_records.remove_record(record_path)
 
     watersheds_gdf, watershed_source = load_precomputed_watersheds(
         state=state,
@@ -2287,14 +2488,7 @@ def _run_clip_hydrology_area_from_base_layers(
     period_columns = []
     input_paths = []
 
-    for year in range(start_year, end_year + 1):
-        base_path = _base_layer_path(base_layer_root, year, is_annual)
-        if not base_path.exists():
-            raise FileNotFoundError(
-                f"Hydrology base layer not found: {base_path}. "
-                "Generate it first using the /api/v1/pan-india/ hydrology API."
-            )
-
+    for year, base_path in zip(range(start_year, end_year + 1), base_paths):
         periods = _build_periods(year, is_annual)
         year_columns = [key for _, _, key in periods]
         base_frame = gpd.read_file(base_path, ignore_geometry=True)
@@ -2342,19 +2536,6 @@ def _run_clip_hydrology_area_from_base_layers(
     if is_annual:
         result_gdf = _add_annual_net_columns(result_gdf, period_columns)
 
-    layer_name = _layer_name(
-        district,
-        block,
-        is_annual,
-    )
-    output_path = build_output_vector_path(
-        layer_name=layer_name,
-        state=state,
-        district=district,
-        block=block,
-        output_base_dir=output_base_dir,
-        block_fallback="unknown_block",
-    )
     if output_path.exists():
         output_path.unlink()
     asset_id = write_vector_output(
@@ -2409,6 +2590,17 @@ def _run_clip_hydrology_area_from_base_layers(
                 sync_to_geoserver=True,
             )
 
+    # Last, and only when the GeoServer push (if asked) went through, so a failed push is
+    # retried by the next call instead of being skipped as up to date.
+    if geoserver_synced or not push_to_geoserver:
+        hydrology_records.write_record(
+            record_path,
+            hydrology_records.tehsil_record(
+                algorithm_version=LOCAL_ALGORITHM_VERSION,
+                base_layer_paths=base_paths,
+            ),
+        )
+
     return {
         "output": asset_id,
         "layer_name": layer_name,
@@ -2418,6 +2610,7 @@ def _run_clip_hydrology_area_from_base_layers(
         "period_count": len(period_columns),
         "watershed_count": len(result_gdf),
         "source": "base_layer_clip",
+        "status": "written",
         "geoserver_synced": geoserver_synced,
         "layer_id": layer_id,
     }
@@ -2463,6 +2656,7 @@ def run_generate_hydrology_local(
         output_base_dir=output_base_dir,
         push_to_geoserver=push_to_geoserver,
         sync_layer_metadata=sync_layer_metadata,
+        overwrite=overwrite,
     )
 
 
@@ -2479,7 +2673,19 @@ def generate_hydrology(
     gee_account_id=None,
     overwrite=False,
 ):
-    _ = self
+    # Work already done stops here, with a line in logs/already_done.log.
+    if not _parse_bool(overwrite) and not _parse_bool(pan_india):
+        done = tehsil_layer_already_done(
+            state=state, district=district, block=block, start_year=start_year,
+            end_year=end_year, is_annual=is_annual,
+        )
+        if done:
+            hydrology_records.log_already_done(
+                what="hydrology_tehsil", key=done["layer_name"], record_path=done["record"],
+                created=done["created"], source="celery", task_id=self.request.id,
+                redelivered=(self.request.delivery_info or {}).get("redelivered"),
+            )
+            return done
     return run_generate_hydrology_local(
         state=state,
         district=district,
@@ -2504,7 +2710,19 @@ def generate_hydrology_base_layer(
     is_annual=False,
     overwrite=False,
 ):
-    _ = self
+    # Work already done stops here, with a line in logs/already_done.log.
+    if not _parse_bool(overwrite):
+        done = base_layer_already_done(
+            year=year, start_year=start_year, end_year=end_year, is_annual=is_annual
+        )
+        if done:
+            hydrology_records.log_already_done(
+                what=f"hydrology_base_layer_{_base_layer_period_name(is_annual)}",
+                key=done["year_key"], record_path=done["record"], created=done["created"],
+                source="celery", task_id=self.request.id,
+                redelivered=(self.request.delivery_info or {}).get("redelivered"),
+            )
+            return done
     return _run_generate_hydrology_base_layer_local(
         year=year,
         start_year=start_year,

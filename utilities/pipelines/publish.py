@@ -35,9 +35,22 @@ class GeoServerPublishResult:
 
 
 def _geoserver_settings() -> tuple[str, str, str]:
-    from nrm_app.settings import GEOSERVER_PASSWORD, GEOSERVER_URL, GEOSERVER_USERNAME
+    from django.conf import settings
 
-    return GEOSERVER_URL.rstrip("/"), GEOSERVER_USERNAME, GEOSERVER_PASSWORD
+    # Match computing.local_compute_helper._geoserver_targets(): publish to
+    # PROD_GEOSERVER_* whenever configured, falling back to GEOSERVER_*.
+    prod_url = str(getattr(settings, "PROD_GEOSERVER_URL", "") or "").strip()
+    if prod_url:
+        return (
+            prod_url.rstrip("/"),
+            str(getattr(settings, "PROD_GEOSERVER_USERNAME", "") or ""),
+            str(getattr(settings, "PROD_GEOSERVER_PASSWORD", "") or ""),
+        )
+    return (
+        str(getattr(settings, "GEOSERVER_URL", "") or "").rstrip("/"),
+        str(getattr(settings, "GEOSERVER_USERNAME", "") or ""),
+        str(getattr(settings, "GEOSERVER_PASSWORD", "") or ""),
+    )
 
 
 def _auth() -> tuple[str, str]:

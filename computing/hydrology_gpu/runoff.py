@@ -181,6 +181,8 @@ def modify_cfg(args):
     cfg.ARG_START_DATE = args.start
     cfg.ARG_END_DATE = args.end
     cfg.TILE_SIZE = args.tile_size
+    # Always set, so a run never takes the lead-in of an earlier run in the same worker.
+    cfg.LEAD_IN_RAINFALL = getattr(args, "lead_in_rainfall", None)
 
 def prereq(args):
     downloaders = []
@@ -194,7 +196,13 @@ def prereq(args):
     else:
         downloaders.append(soil.Downloader)
 
-    downloaders.append(rainfall.Download_to_database)
+    if getattr(args, "reuse_rainfall", False):
+        logger.info(
+            "Reusing the rainfall archive in %s; skipping the GEE rainfall download",
+            cfg.RAINFALL_FOLDER,
+        )
+    else:
+        downloaders.append(rainfall.Download_to_database)
 
     for downloader in downloaders:
         stage_name = f"prerequisite downloader: {downloader.__module__}.{downloader.__name__}"

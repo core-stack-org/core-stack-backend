@@ -199,9 +199,8 @@ class DataDirAndLocalOutputPathsTests(TestCase):
                             Path("/tmp/custom_out"),
                         )
                 finally:
-                    # Restore default DATA_DIR after test
-                    os.environ.pop("DATA_DIR", None)
-                    importlib.reload(config_loader)
+                    pass
+            importlib.reload(config_loader)
 
     def test_local_layer_map_uses_lulc(self):
         import json
@@ -257,4 +256,96 @@ class DataDirAndLocalOutputPathsTests(TestCase):
             "lulc_v4_2024_2025.tif",
         )
         self.assertTrue(hydro_config.LULC_PATH.endswith("lulc_v4_2024_2025.tif"))
+
+    def test_stac_and_stats_paths_follow_data_dir(self):
+        from computing import config_loader
+        from computing.STAC_specs import stac_collection
+        from stats_generator import local_layers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_data_dir = (Path(tmp) / "custom_data").resolve()
+            with patch.dict(os.environ, {"DATA_DIR": str(custom_data_dir)}):
+                importlib.reload(config_loader)
+                importlib.reload(stac_collection)
+                importlib.reload(local_layers)
+
+                expected_stac = custom_data_dir / "STAC_specs"
+                self.assertEqual(config_loader.STAC_DATA_DIR, expected_stac)
+                cfg = stac_collection.STACConfig()
+                self.assertEqual(Path(cfg.local_data_dir), expected_stac)
+                self.assertEqual(
+                    Path(cfg.stac_files_dir),
+                    expected_stac / "CorestackCatalogs_merged_collection",
+                )
+                self.assertEqual(
+                    Path(cfg.layer_map_csv),
+                    expected_stac / "input" / "metadata" / "layer_mapping.csv",
+                )
+
+                # Legacy PROJECT_ROOT EXCEL_PATH resolves to DATA_DIR/stats_excel_files
+                self.assertEqual(
+                    config_loader.resolve_stats_excel_base_dir(
+                        str(config_loader.PROJECT_ROOT)
+                    ),
+                    custom_data_dir / "stats_excel_files",
+                )
+                self.assertEqual(
+                    config_loader.resolve_stats_excel_base_dir(""),
+                    custom_data_dir / "stats_excel_files",
+                )
+                self.assertEqual(
+                    local_layers.STATS_EXCEL_BASE_DIR,
+                    custom_data_dir / "stats_excel_files",
+                )
+
+                # Explicit non-default EXCEL_PATH override is still honored
+                custom_excel_root = (Path(tmp) / "excel_override").resolve()
+                self.assertEqual(
+                    config_loader.resolve_stats_excel_base_dir(str(custom_excel_root)),
+                    custom_excel_root / "data" / "stats_excel_files",
+                )
+
+            importlib.reload(config_loader)
+            importlib.reload(stac_collection)
+            importlib.reload(local_layers)
+
+    def test_gpkg_publish_prefers_prod_geoserver(self):
+        from django.test import override_settings
+
+        from utilities.pipelines.publish import _geoserver_settings
+
+        with override_settings(
+            PROD_GEOSERVER_URL="https://geoserver.core-stack.org:8443/geoserver/",
+            PROD_GEOSERVER_USERNAME="prod_admin",
+            PROD_GEOSERVER_PASSWORD="prod_secret",
+            GEOSERVER_URL="http://geoserver:8080/geoserver/",
+            GEOSERVER_USERNAME="local_admin",
+            GEOSERVER_PASSWORD="local_secret",
+        ):
+            self.assertEqual(
+                _geoserver_settings(),
+                (
+                    "https://geoserver.core-stack.org:8443/geoserver",
+                    "prod_admin",
+                    "prod_secret",
+                ),
+            )
+
+        with override_settings(
+            PROD_GEOSERVER_URL="",
+            PROD_GEOSERVER_USERNAME="",
+            PROD_GEOSERVER_PASSWORD="",
+            GEOSERVER_URL="http://geoserver:8080/geoserver/",
+            GEOSERVER_USERNAME="local_admin",
+            GEOSERVER_PASSWORD="local_secret",
+        ):
+            self.assertEqual(
+                _geoserver_settings(),
+                (
+                    "http://geoserver:8080/geoserver",
+                    "local_admin",
+                    "local_secret",
+                ),
+            )
+
 
