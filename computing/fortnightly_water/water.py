@@ -530,10 +530,7 @@ def fortnightly_water_for_AEZ(
     overwrite=False,
 ):
     """Run the fortnightly water GEE export for an Agro-Ecological Zone (GEE asset only)."""
-    if gee_account_id is not None:
-        ee_initialize(gee_account_id)
-    else:
-        ee_initialize()
+    ee_initialize(gee_account_id)
 
     aez_fc = ee.FeatureCollection(AEZ).filter(ee.Filter.eq("ae_regcode", aez_no))
     return generate_fortnightly_water(
@@ -594,10 +591,7 @@ def generate_fortnightly_water(
         end_year=end_year,
     )
 
-    if gee_account_id is not None:
-        ee_initialize(gee_account_id)
-    else:
-        ee_initialize()
+    ee_initialize(gee_account_id)
 
     if state and district and block:
         asset_suffix = (
