@@ -740,3 +740,143 @@ class RunoffLeadInOrderTests(_Files):
                                                 overwrite=True)
         self.assertTrue(hr.runoff_record_path(self.year_dir).exists())
         hydro.modify_cfg.assert_not_called()
+
+
+class BaseLayerSqliteLookupTests(_Files):
+    """Tehsil clipping reads only its UIDs from base-layer GPKGs via an indexed SQLite lookup."""
+
+    def _write_gpkg_base(self, year, is_annual, rows, *, create_index=False):
+        import geopandas as gpd
+        from shapely.geometry import box
+
+        base = ghl._base_layer_path(self.root, year, is_annual=is_annual)
+        base.parent.mkdir(parents=True, exist_ok=True)
+        gdf = gpd.GeoDataFrame(
+            rows,
+            geometry=[box(70 + i * 0.01, 20, 70 + (i + 1) * 0.01, 20.01) for i in range(len(rows))],
+            crs="EPSG:4326",
+        )
+        gdf.to_file(base, layer=ghl._base_layer_name(year, is_annual), driver="GPKG")
+        if create_index:
+            ghl._ensure_gpkg_uid_index(base)
+        hr.write_record(
+            hr.record_path_for(base),
+            hr.base_layer_record(
+                algorithm_version=ghl.LOCAL_ALGORITHM_VERSION,
+                runoff_records=[self.record()],
+            ),
+        )
+        return base
+
+    def _watersheds(self, uids):
+        import geopandas as gpd
+        from shapely.geometry import box
+
+        return gpd.GeoDataFrame(
+            {"uid": uids},
+            geometry=[box(70 + i * 0.01, 20, 70 + (i + 1) * 0.01, 20.01) for i in range(len(uids))],
+            crs="EPSG:4326",
+        )
+
+    def test_fortnightly_clip_uses_sqlite_creates_index_and_handles_hyphens_and_duplicates(self):
+        import sqlite3
+        import geopandas as gpd
+
+        periods = [key for _, _, key in ghl._build_periods(2017, is_annual=False)]
+        rows = [
+            {"uid": "20_1", **{k: json.dumps({"DeltaG": 1.0}) for k in periods}},
+            {"uid": "20_2", **{k: json.dumps({"DeltaG": 2.0}) for k in periods}},
+            # Duplicate uid: last row must win, matching drop_duplicates(keep="last").
+            {"uid": "20_2", **{k: json.dumps({"DeltaG": 9.0}) for k in periods}},
+            {"uid": "20_other", **{k: json.dumps({"DeltaG": 99.0}) for k in periods}},
+        ]
+        base = self._write_gpkg_base(2017, is_annual=False, rows=rows)
+        watersheds = self._watersheds(["20_2", "20_1"])
+
+        with mock.patch.object(
+            ghl, "load_precomputed_watersheds", return_value=(watersheds, "mock")
+        ), mock.patch.object(
+            ghl.gpd, "read_file", side_effect=AssertionError("should not read full GPKG")
+        ):
+            result = ghl._run_clip_hydrology_area_from_base_layers(
+                state="s", district="d", block="b", start_year=2017, end_year=2017,
+                is_annual=False, output_base_dir=self.root / "out", base_layer_root=self.root,
+                push_to_geoserver=False, sync_layer_metadata=False,
+            )
+
+        with sqlite3.connect(str(base)) as conn:
+            self.assertTrue(ghl._gpkg_has_uid_index(conn, ghl._base_layer_name(2017, False)))
+
+        out = gpd.read_file(result["output"])
+        self.assertEqual(list(out["uid"]), ["20_2", "20_1"])
+        self.assertEqual(json.loads(out.loc[0, periods[0]])["DeltaG"], 9.0)
+        self.assertEqual(json.loads(out.loc[1, periods[0]])["DeltaG"], 1.0)
+
+    def test_annual_clip_chunks_uids_and_preserves_yield_and_net_columns(self):
+        import geopandas as gpd
+
+        for year in range(2017, 2022):
+            col = ghl._year_key(year)
+            rows = [
+                {"uid": f"u_{i}", col: json.dumps({"DeltaG": float(i), "WellDepth": 1.0 if i != 3 else None}),
+                 "weighted_avg_yeild": 0.05 if i != 3 else None}
+                for i in range(5)
+            ]
+            self._write_gpkg_base(year, is_annual=True, rows=rows)
+
+        watersheds = self._watersheds(["u_4", "u_3", "u_1", "u_0", "u_2"])
+        with mock.patch.object(ghl, "GPKG_SQLITE_IN_BATCH_SIZE", 2), \
+                mock.patch.object(ghl, "load_precomputed_watersheds", return_value=(watersheds, "mock")), \
+                mock.patch.object(ghl.gpd, "read_file", side_effect=AssertionError("should not read full GPKG")):
+            result = ghl._run_clip_hydrology_area_from_base_layers(
+                state="s", district="d", block="b", start_year=2017, end_year=2021,
+                is_annual=True, output_base_dir=self.root / "out", base_layer_root=self.root,
+                push_to_geoserver=False, sync_layer_metadata=False,
+            )
+
+        out = gpd.read_file(result["output"]).set_index("uid")
+        self.assertEqual(list(out.index), ["u_4", "u_3", "u_1", "u_0", "u_2"])
+        self.assertAlmostEqual(out.loc["u_4", "Net2017_22"], 5.0)
+        self.assertTrue(pd.isna(out.loc["u_3", "Net2017_22"]))
+        self.assertTrue(pd.isna(out.loc["u_3", "weighted_avg_yeild"]))
+        self.assertAlmostEqual(out.loc["u_1", "weighted_avg_yeild"], 0.05)
+
+    def test_integer_uid_and_read_only_gpkg_still_work(self):
+        import os
+
+        rows = [
+            {"uid": 101, "2017_2018": json.dumps({"DeltaG": 4.0, "WellDepth": 0.5}), "weighted_avg_yeild": 0.02},
+            {"uid": 102, "2017_2018": json.dumps({"DeltaG": 5.0, "WellDepth": 0.6}), "weighted_avg_yeild": 0.03},
+        ]
+        base = self._write_gpkg_base(2017, is_annual=True, rows=rows, create_index=False)
+        os.chmod(base, 0o444)
+        try:
+            frame, cols = ghl._read_base_layer_rows(
+                base, ["102", "101"], ["2017_2018"], is_annual=True, include_yield=True
+            )
+        finally:
+            os.chmod(base, 0o644)
+        self.assertEqual(cols, ["2017_2018", "weighted_avg_yeild"])
+        self.assertEqual(set(frame.index), {"101", "102"})
+        self.assertEqual(json.loads(frame.loc["102", "2017_2018"])["DeltaG"], 5.0)
+
+    def test_missing_columns_and_missing_uids_raise_expected_errors(self):
+        base = self._write_gpkg_base(
+            2017, is_annual=True, rows=[{"uid": "u_1", "wrong_col": "x"}]
+        )
+        with self.assertRaisesRegex(ValueError, "missing columns"):
+            ghl._read_base_layer_rows(
+                base, ["u_1"], ["2017_2018"], is_annual=True, include_yield=True
+            )
+
+        self._write_gpkg_base(
+            2017, is_annual=True, rows=[{"uid": "u_1", "2017_2018": json.dumps({"DeltaG": 1.0})}]
+        )
+        watersheds = self._watersheds(["u_1", "u_missing"])
+        with mock.patch.object(ghl, "load_precomputed_watersheds", return_value=(watersheds, "mock")):
+            with self.assertRaisesRegex(FileNotFoundError, "missing 1 watershed UIDs"):
+                ghl._run_clip_hydrology_area_from_base_layers(
+                    state="s", district="d", block="b", start_year=2017, end_year=2017,
+                    is_annual=True, output_base_dir=self.root / "out", base_layer_root=self.root,
+                    push_to_geoserver=False, sync_layer_metadata=False,
+                )

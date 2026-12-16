@@ -130,6 +130,14 @@ base_layers:
           gdrive_folder_id: 1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I
           type: directory
 
+        - name: basin index
+          aliases:
+              - basins
+              - pan india basins
+          local_path: "{DATA_DIR}/base_layers/basins/pan_india_basins.gpkg"
+          source: ""
+          type: file
+
         - name: MWS Boundaries
           aliases:
               - mws

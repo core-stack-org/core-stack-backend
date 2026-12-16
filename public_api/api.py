@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.http import FileResponse, HttpResponse, JsonResponse
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework import status
 from utilities.gee_utils import (
@@ -53,6 +54,16 @@ from .swagger_schemas import (
     list_tehsils_schema_v2,
     dataset_coverage_schema_v2,
     state_summary_schema_v2,
+    list_basins_schema_v2,
+    list_basin_tehsils_schema_v2,
+    batch_lookup_by_latlon_schema_v2,
+)
+from .batch_lookup import execute_batch_latlon_lookup
+from .basin_index import (
+    AmbiguousBasinError,
+    BasinIndexUnavailableError,
+    list_basin_tehsils_inventory,
+    list_basins_inventory,
 )
 from .aggregation import (
     build_state_summary,
@@ -1756,6 +1767,180 @@ def get_state_summary_v2(request):
         print("Exception in get_state_summary_v2 api :: ", e)
         return _error_response(
             "Internal server error while building state summary",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**list_basins_schema_v2)
+@api_security_check(auth_type="API_key")
+def list_basins_v2(request):
+    try:
+        basin_raw = _get_required_query_param(request, "basin")
+        if basin_raw is not None and not is_valid_string(basin_raw):
+            return _error_response(
+                INVALID_GEO_NAME_ERROR,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        include_sub_raw = request.query_params.get("include_sub_basins")
+        include_sub_basins = (
+            True if include_sub_raw is None else _parse_bool_flag(include_sub_raw)
+        )
+
+        try:
+            payload = list_basins_inventory(
+                basin_query=basin_raw,
+                include_sub_basins=include_sub_basins,
+            )
+        except AmbiguousBasinError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                details={"candidates": exc.candidates} if exc.candidates else None,
+                code="AMBIGUOUS_LOCATION",
+            )
+        except UnknownLocationError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                code="UNKNOWN_LOCATION",
+            )
+        except BasinIndexUnavailableError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="BASIN_INDEX_UNAVAILABLE",
+            )
+
+        return _v2_ok(payload, request)
+    except Exception as e:
+        print("Exception in list_basins_v2 api :: ", e)
+        return _error_response(
+            "Internal server error while listing basins",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**list_basin_tehsils_schema_v2)
+@api_security_check(auth_type="API_key")
+def list_basin_tehsils_v2(request):
+    try:
+        basin_raw = _get_required_query_param(request, "basin")
+        sub_basin_raw = _get_required_query_param(request, "sub_basin")
+        state_raw = _get_required_query_param(request, "state")
+        district_raw = _get_required_query_param(request, "district")
+
+        if not basin_raw and not sub_basin_raw:
+            return _error_response(
+                "At least one of 'basin' or 'sub_basin' parameter is required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        for val in (basin_raw, sub_basin_raw, state_raw, district_raw):
+            if val is not None and not is_valid_string(val):
+                return _error_response(
+                    INVALID_GEO_NAME_ERROR,
+                    status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            requested_datasets = parse_coverage_dataset_filter(
+                request.query_params.getlist("dataset"),
+                required=False,
+            )
+            limit, offset = parse_pagination_params(
+                request.query_params.get("limit"),
+                request.query_params.get("offset"),
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+        include_datasets = _parse_bool_flag(
+            request.query_params.get("include_datasets")
+        )
+        include_mws = _parse_bool_flag(request.query_params.get("include_mws"))
+
+        try:
+            payload = list_basin_tehsils_inventory(
+                basin_query=basin_raw,
+                sub_basin_query=sub_basin_raw,
+                state_name=state_raw,
+                district_name=district_raw,
+                requested_datasets=requested_datasets,
+                include_datasets=include_datasets,
+                include_mws=include_mws,
+                limit=limit,
+                offset=offset or 0,
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+        except AmbiguousBasinError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                details={"candidates": exc.candidates} if exc.candidates else None,
+                code="AMBIGUOUS_LOCATION",
+            )
+        except UnknownLocationError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_404_NOT_FOUND,
+                code="UNKNOWN_LOCATION",
+            )
+        except BasinIndexUnavailableError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="BASIN_INDEX_UNAVAILABLE",
+            )
+
+        return _v2_ok(payload, request)
+    except Exception as e:
+        print("Exception in list_basin_tehsils_v2 api :: ", e)
+        return _error_response(
+            "Internal server error while listing basin tehsils",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**batch_lookup_by_latlon_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods="POST")
+def batch_lookup_by_latlon_v2(request):
+    try:
+        body = request.data if isinstance(request.data, dict) else None
+        if body is None:
+            return _error_response(
+                "Request body must be a JSON object.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            payload = execute_batch_latlon_lookup(body)
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+        envelope = {
+            "status": "success",
+            "error_message": None,
+            "request": {
+                "point_count": payload["total_points"],
+                "include": payload["include"],
+            },
+            "data": payload,
+        }
+        response = Response(envelope, status=status.HTTP_200_OK)
+        # Keep 6-decimal lat/lon precision (distances and area are already rounded to 2 decimals).
+        response.accepted_renderer = JSONRenderer()
+        response.accepted_media_type = "application/json"
+        response.renderer_context = {}
+        return response
+    except Exception as e:
+        print("Exception in batch_lookup_by_latlon_v2 api :: ", e)
+        return _error_response(
+            "Internal server error while resolving coordinate batch",
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(e),
         )

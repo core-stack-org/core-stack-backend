@@ -51,4 +51,19 @@ urlpatterns = [
         api.get_state_summary_v2,
         name="get_state_summary_v2",
     ),
+    path(
+        "list_basins/",
+        api.list_basins_v2,
+        name="list_basins_v2",
+    ),
+    path(
+        "list_basin_tehsils/",
+        api.list_basin_tehsils_v2,
+        name="list_basin_tehsils_v2",
+    ),
+    path(
+        "batch_lookup_by_latlon/",
+        api.batch_lookup_by_latlon_v2,
+        name="batch_lookup_by_latlon_v2",
+    ),
 ]
