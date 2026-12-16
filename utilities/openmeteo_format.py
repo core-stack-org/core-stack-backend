@@ -454,6 +454,52 @@ STATE_SUMMARY_FIELD_HINTS = {
 }
 
 
+BASIN_LIST_FIELD_HINTS = {
+    "basin_code": "india_wris_river_basin_code",
+    "basin_name": "canonical_india_wris_river_basin_name",
+    "sub_basin_code": "india_wris_sub_basin_code",
+    "sub_basin_name": "canonical_india_wris_sub_basin_name",
+    "sub_basin_count": "number_of_sub_basins_in_basin",
+    "tehsil_count": "number_of_overlapping_tehsils_in_scope",
+    "unique_mws_count": "deduplicated_micro_watershed_count_in_scope",
+    "total_area_ha": "deduplicated_mws_area_sum_in_hectares",
+    "states": "states_spanned_by_basin_or_sub_basin",
+}
+
+
+BASIN_TEHSIL_LIST_FIELD_HINTS = {
+    "basin_code": "india_wris_river_basin_code",
+    "basin_name": "canonical_india_wris_river_basin_name",
+    "sub_basin_code": "india_wris_sub_basin_code_when_filtered",
+    "sub_basin_name": "canonical_india_wris_sub_basin_name_when_filtered",
+    "match_info": "how_query_was_resolved_exact_code_alias_or_fuzzy",
+    "tehsil_id": "soi_tehsil_identifier",
+    "tehsil": "exact_tehsil_name_for_dataset_routes",
+    "district_id": "soi_district_identifier",
+    "district": "exact_district_name_for_dataset_routes",
+    "state_id": "soi_state_identifier",
+    "state": "exact_state_name_for_dataset_routes",
+    "mws_count_in_basin": "micro_watersheds_of_tehsil_lying_in_requested_basin_or_sub_basin",
+    "total_tehsil_mws_count": "total_micro_watersheds_in_tehsil",
+    "mws_share_pct": "percentage_of_tehsil_micro_watersheds_in_requested_basin_or_sub_basin",
+    "area_in_basin_ha": "sum_of_in_basin_mws_areas_for_tehsil_ha",
+    "unique_mws_count": "deduplicated_micro_watershed_count_across_filtered_scope",
+    "total_area_ha": "deduplicated_mws_area_sum_across_filtered_scope_ha",
+}
+
+
+BATCH_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_partial_or_error_for_this_point",
+    "admin": "soi_state_district_tehsil_names_for_dataset_routes",
+    "mws_id": "micro_watershed_uid_containing_point",
+    "watershed_code": "india_wris_watershed_code_when_available",
+    "basin": "india_wris_river_basin_and_sub_basin_for_point",
+    "waterbodies": "nearest_surface_waterbodies_sorted_by_geodesic_distance",
+    "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
+}
+
+
 ADMIN_DETAIL_FIELD_HINTS = {
     "State": "state_name",
     "District": "district_name",

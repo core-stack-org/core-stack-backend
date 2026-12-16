@@ -2145,3 +2145,510 @@ List tehsils and dataset availability · List tehsil datasets · Check dataset c
     },
     "tags": ["Dataset APIs v2"],
 }
+
+basin_optional_param = openapi.Parameter(
+    "basin",
+    openapi.IN_QUERY,
+    description=(
+        "River basin name or India-WRIS code (e.g. ``Ganga``, ``Godavari``, "
+        "``2A``, ``03``). Minor typos and common spelling aliases (e.g. "
+        "``Ganges``, ``Kaveri``, ``Godavri``) are fuzzy-matched automatically; "
+        "ambiguous names return ranked suggestions."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+sub_basin_optional_param = openapi.Parameter(
+    "sub_basin",
+    openapi.IN_QUERY,
+    description=(
+        "River sub-basin name or India-WRIS code (e.g. ``Yamuna Upper``, "
+        "``Indravati``, ``YAU``, ``IND``). Can be passed alone without "
+        "``basin`` (the parent basin is resolved automatically). Minor typos "
+        "are fuzzy-matched; ambiguous names (such as ``Yamuna``) return all "
+        "matching sub-basins."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+include_sub_basins_param = openapi.Parameter(
+    "include_sub_basins",
+    openapi.IN_QUERY,
+    description="Set ``false`` to return basin-level totals without nested ``sub_basins`` (default ``true``).",
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+basin_include_datasets_param = openapi.Parameter(
+    "include_datasets",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``true`` to include per-tehsil boolean availability flags for all "
+        "CoRE Stack datasets (default ``false`` to keep large basin responses compact; "
+        "passing ``dataset=`` always returns flags for the requested datasets)."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+basin_include_mws_param = openapi.Parameter(
+    "include_mws",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``true`` to include deduplicated micro-watershed records (``mws_id``, "
+        "``watershed_code``, ``area_in_ha``, ``sub_basin_code``, ``tehsil_paths``) "
+        "paginated with ``limit`` (default 500, max 5000) and ``offset``."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+basin_mws_limit_param = openapi.Parameter(
+    "limit",
+    openapi.IN_QUERY,
+    description="Max micro-watershed rows returned when ``include_mws=true`` (default 500, max 5000).",
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+basin_mws_offset_param = openapi.Parameter(
+    "offset",
+    openapi.IN_QUERY,
+    description="0-based offset for paginating ``mws`` when ``include_mws=true``.",
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+LIST_BASINS_V2_EXAMPLE = {
+    "basin_count": 1,
+    "sub_basin_count": 8,
+    "match_info": {
+        "basin": {
+            "query": "Godavri",
+            "matched_name": "Godavari",
+            "matched_code": "03",
+            "match_type": "fuzzy",
+            "score": 0.933,
+        }
+    },
+    "basins": [
+        {
+            "basin_code": "03",
+            "basin_name": "Godavari",
+            "sub_basin_count": 8,
+            "tehsil_count": 214,
+            "unique_mws_count": 8742,
+            "total_area_ha": 31281200.5,
+            "states": [
+                "Andhra Pradesh",
+                "Chhattisgarh",
+                "Karnataka",
+                "Madhya Pradesh",
+                "Maharashtra",
+                "Odisha",
+                "Telangana",
+            ],
+            "sub_basins": [
+                {
+                    "sub_basin_code": "IND",
+                    "sub_basin_name": "Indravati",
+                    "tehsil_count": 41,
+                    "unique_mws_count": 1204,
+                    "total_area_ha": 4062500.2,
+                    "states": ["Chhattisgarh", "Maharashtra", "Odisha"],
+                }
+            ],
+        }
+    ],
+    "basin_field_hints": {
+        "basin_code": "india_wris_river_basin_code",
+        "basin_name": "canonical_india_wris_river_basin_name",
+        "sub_basin_code": "india_wris_sub_basin_code",
+        "sub_basin_name": "canonical_india_wris_sub_basin_name",
+        "sub_basin_count": "number_of_sub_basins_in_basin",
+        "tehsil_count": "number_of_overlapping_tehsils_in_scope",
+        "unique_mws_count": "deduplicated_micro_watershed_count_in_scope",
+        "total_area_ha": "deduplicated_mws_area_sum_in_hectares",
+        "states": "states_spanned_by_basin_or_sub_basin",
+    },
+}
+
+LIST_BASIN_TEHSILS_V2_EXAMPLE = {
+    "basin_code": "03",
+    "basin_name": "Godavari",
+    "sub_basin_code": "IND",
+    "sub_basin_name": "Indravati",
+    "match_info": {
+        "sub_basin": {
+            "query": "Indravti",
+            "matched_name": "Indravati",
+            "matched_code": "IND",
+            "match_type": "fuzzy",
+            "score": 0.941,
+        },
+        "basin": {
+            "query": None,
+            "matched_name": "Godavari",
+            "matched_code": "03",
+            "match_type": "inferred_from_sub_basin",
+            "score": 1.0,
+        },
+    },
+    "state_filter": None,
+    "district_filter": None,
+    "states": ["Chhattisgarh", "Maharashtra", "Odisha"],
+    "sub_basins": [
+        {
+            "sub_basin_code": "IND",
+            "sub_basin_name": "Indravati",
+            "unique_mws_count": 1204,
+            "total_area_ha": 4062500.2,
+        }
+    ],
+    "tehsil_count": 41,
+    "unique_mws_count": 1204,
+    "total_area_ha": 4062500.2,
+    "tehsils": [
+        {
+            "state_id": 7,
+            "state": "Chhattisgarh",
+            "district_id": 112,
+            "district": "Bastar",
+            "tehsil_id": 1450,
+            "tehsil": "Jagdalpur",
+            "app_enabled": True,
+            "mws_count_in_basin": 34,
+            "total_tehsil_mws_count": 34,
+            "mws_share_pct": 100.0,
+            "area_in_basin_ha": 102450.5,
+            "sub_basin_codes": ["IND"],
+        }
+    ],
+    "notes": [
+        "A tehsil can span multiple basins or sub-basins, and boundary micro-watersheds (MWSes) overlap adjacent tehsils. Use 'unique_mws_count' for the deduplicated basin/sub-basin total, and pass specific MWS UIDs (via 'mws_id=' on get_tehsil_data) when querying partially overlapping tehsils."
+    ],
+}
+
+list_basins_schema_v2 = {
+    "method": "get",
+    "operation_id": "list_basins_v2",
+    "operation_summary": "List India-WRIS river basins and sub-basins",
+    "operation_description": """
+Lists all India-WRIS river basins and their sub-basins along with canonical
+names, India-WRIS codes (``basin_code``, ``sub_basin_code``), overlapping
+tehsil counts, deduplicated micro-watershed counts, total areas, and states
+spanned.
+
+Pass optional ``basin=`` (name, alias, or code — minor typos are fuzzy-matched)
+to inspect a single river basin and its sub-basins. Set
+``include_sub_basins=false`` to return only top-level basin summaries.
+
+Use this endpoint to discover exact basin and sub-basin names/codes before
+calling ``list_basin_tehsils``.
+
+**Returns**
+``{status, error_message, request, data}`` with ``basin_count``,
+``sub_basin_count``, ``basins``, optional ``match_info``, and
+``basin_field_hints``.
+
+**Related**
+List tehsils and MWSs in a basin or sub-basin · List tehsils and dataset availability
+""",
+    "manual_parameters": [
+        basin_optional_param,
+        include_sub_basins_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - river basin and sub-basin catalog in the v2 envelope",
+            examples={"application/json": success_example(LIST_BASINS_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Invalid basin parameter",
+            examples={"application/json": error_example("Invalid parameter value.")},
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(
+            description="Not Found - Unknown or ambiguous basin name (includes closest suggestions)",
+            examples={
+                "application/json": error_example(
+                    "Ambiguous basin 'Maha'. Did you mean one of: 'Mahanadi' (08), 'Mahi' (10)?"
+                )
+            },
+        ),
+        503: openapi.Response(
+            description="Service Unavailable - Precomputed basin GeoPackage index not built yet",
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+list_basin_tehsils_schema_v2 = {
+    "method": "get",
+    "operation_id": "list_basin_tehsils_v2",
+    "operation_summary": "List tehsils and micro-watersheds in a river basin or sub-basin",
+    "operation_description": """
+Lists every SOI tehsil overlapping an India-WRIS river ``basin`` and/or
+``sub_basin``, with exact ``state``, ``district``, and ``tehsil`` names ready
+for ``get_tehsil_data`` and ``get_mws_data``, plus per-tehsil in-basin
+micro-watershed counts, share of tehsil MWSes in the basin, and area.
+
+**Fuzzy matching & sub-basin-only lookup**
+- Accepts canonical names, India-WRIS codes (e.g. ``2A``, ``IND``), common
+  aliases (``Ganges`` -> ``Ganga``, ``Kaveri`` -> ``Cauvery``), and minor
+  misspellings (``Godavri`` -> ``Godavari``). Always check ``data.match_info``
+  to confirm fuzzy resolutions.
+- Ambiguous names (e.g. ``sub_basin=Yamuna`` matching Upper/Middle/Lower)
+  return ``404`` with ranked candidate suggestions rather than guessing.
+- You can pass ``sub_basin`` without ``basin``; the parent basin is resolved
+  automatically.
+
+**Filtering & MWS listing**
+- Narrow results with optional ``state=`` and ``district=``.
+- Pass ``dataset=`` (comma-separated canonical keys, e.g.
+  ``croppingintensity_annual,hydrological_annual``) to include per-tehsil
+  dataset availability flags, or ``include_datasets=true`` for all datasets.
+- Pass ``include_mws=true`` (with optional ``limit`` / ``offset``, default
+  500) to include deduplicated micro-watershed IDs and their overlapping
+  tehsil paths. Keep ``include_mws=false`` (default) for large whole-basin
+  queries unless MWS UIDs are needed.
+
+**Returns**
+``{status, error_message, request, data}`` with matched basin/sub-basin
+metadata, ``match_info``, ``tehsils``, ``unique_mws_count``,
+``total_area_ha``, optional paginated ``mws`` + ``mws_pagination``, and
+``basin_tehsil_field_hints``.
+
+**Related**
+List India-WRIS river basins and sub-basins · List tehsils and dataset availability · List tehsil datasets
+""",
+    "manual_parameters": [
+        basin_optional_param,
+        sub_basin_optional_param,
+        active_locations_state_filter_param,
+        active_locations_district_filter_param,
+        list_tehsils_dataset_filter_param,
+        basin_include_datasets_param,
+        basin_include_mws_param,
+        basin_mws_limit_param,
+        basin_mws_offset_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - overlapping tehsils (and optional MWS list) for the basin/sub-basin",
+            examples={"application/json": success_example(LIST_BASIN_TEHSILS_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing basin/sub_basin or invalid parameter",
+            examples={
+                "application/json": error_example(
+                    "At least one of 'basin' or 'sub_basin' parameter is required."
+                )
+            },
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(
+            description="Not Found - Unknown or ambiguous basin/sub-basin/state/district",
+            examples={
+                "application/json": error_example(
+                    "Ambiguous sub_basin 'Yamuna'. Did you mean one of: 'Yamuna Lower' (YAL, basin: Ganga), 'Yamuna Middle' (YAM, basin: Ganga), 'Yamuna Upper' (YAU, basin: Ganga)?"
+                )
+            },
+        ),
+        503: openapi.Response(
+            description="Service Unavailable - Precomputed basin GeoPackage index not built yet",
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+BATCH_LOOKUP_REQUEST_SCHEMA = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=["points"],
+    properties={
+        "points": openapi.Schema(
+            type=openapi.TYPE_ARRAY,
+            description=(
+                "List of coordinate objects (1 to 500 points per request). "
+                "Each item accepts ``latitude``/``longitude`` (or ``lat``/``lon``) "
+                "and an optional caller ``id`` echoed back in results."
+            ),
+            items=openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                required=["latitude", "longitude"],
+                properties={
+                    "id": openapi.Schema(
+                        type=openapi.TYPE_STRING,
+                        description="Optional caller identifier echoed in the result row (defaults to 0-based index).",
+                    ),
+                    "latitude": openapi.Schema(
+                        type=openapi.TYPE_NUMBER,
+                        format=openapi.FORMAT_DOUBLE,
+                        description="WGS84 latitude (-90 to 90).",
+                    ),
+                    "longitude": openapi.Schema(
+                        type=openapi.TYPE_NUMBER,
+                        format=openapi.FORMAT_DOUBLE,
+                        description="WGS84 longitude (-180 to 180).",
+                    ),
+                },
+            ),
+        ),
+        "include": openapi.Schema(
+            type=openapi.TYPE_ARRAY,
+            description=(
+                "Sections to resolve per point. Allowed values: ``admin``, "
+                "``mws``, ``basin``, ``waterbodies``. Defaults to ``[\"admin\", \"mws\"]``."
+            ),
+            items=openapi.Schema(
+                type=openapi.TYPE_STRING,
+                enum=["admin", "mws", "basin", "waterbodies"],
+            ),
+        ),
+        "waterbody_limit": openapi.Schema(
+            type=openapi.TYPE_INTEGER,
+            description="Closest waterbodies to return per point when ``waterbodies`` is included (1 to 50, default 5).",
+            default=5,
+        ),
+    },
+)
+
+BATCH_LOOKUP_V2_EXAMPLE = {
+    "total_points": 2,
+    "resolved_count": 2,
+    "error_count": 0,
+    "tehsils_touched": 1,
+    "include": ["admin", "mws", "basin", "waterbodies"],
+    "waterbody_units": {
+        "area": "ha",
+        "distance_m": "m",
+        "distance_km": "km",
+        "latitude": "degrees",
+        "longitude": "degrees",
+    },
+    "results": [
+        {
+            "id": "site_1",
+            "latitude": 25.202316,
+            "longitude": 75.086864,
+            "status": "ok",
+            "admin": {
+                "State": "Rajasthan",
+                "District": "Bhilwara",
+                "Tehsil": "Mandalgarh",
+            },
+            "mws_id": "12_100174",
+            "watershed_code": "B2ABAN12",
+            "basin": {
+                "basin_code": "2A",
+                "basin_name": "Ganga",
+                "sub_basin_code": "BAN",
+                "sub_basin_name": "Banas",
+            },
+            "waterbodies": [
+                {
+                    "UID": "WB_101",
+                    "MWS_UID": "12_100174",
+                    "area": 12.4,
+                    "distance_m": 245.5,
+                    "distance_km": 0.25,
+                    "latitude": 25.2041,
+                    "longitude": 75.0882,
+                }
+            ],
+        },
+        {
+            "id": "site_2",
+            "latitude": 25.2105,
+            "longitude": 75.0912,
+            "status": "ok",
+            "admin": {
+                "State": "Rajasthan",
+                "District": "Bhilwara",
+                "Tehsil": "Mandalgarh",
+            },
+            "mws_id": "12_100174",
+            "watershed_code": "B2ABAN12",
+            "basin": {
+                "basin_code": "2A",
+                "basin_name": "Ganga",
+                "sub_basin_code": "BAN",
+                "sub_basin_name": "Banas",
+            },
+            "waterbodies": [],
+        },
+    ],
+    "batch_field_hints": {
+        "id": "caller_supplied_point_identifier_or_0_based_index",
+        "status": "ok_partial_or_error_for_this_point",
+        "admin": "soi_state_district_tehsil_names_for_dataset_routes",
+        "mws_id": "micro_watershed_uid_containing_point",
+        "watershed_code": "india_wris_watershed_code_when_available",
+        "basin": "india_wris_river_basin_and_sub_basin_for_point",
+        "waterbodies": "nearest_surface_waterbodies_sorted_by_geodesic_distance",
+        "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
+    },
+}
+
+batch_lookup_by_latlon_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_lookup_by_latlon_v2",
+    "operation_summary": "Batch resolve lat/lon coordinates (admin, MWS, basin, waterbodies)",
+    "operation_description": """
+Resolves up to **500** ``(latitude, longitude)`` coordinates in a single
+``POST`` request instead of calling ``get_admin_details_by_latlon``,
+``get_mwsid_by_latlon``, and ``get_waterbodies_by_latlon`` in a loop.
+
+**How it optimizes multi-point lookups**
+- Resolves SOI tehsils in bulk using a cached local ``STRtree`` spatial index
+  (falling back to batched GeoServer WFS ``MULTIPOINT`` queries if the local
+  boundary file is absent).
+- Groups valid points by tehsil and loads each tehsil's MWS and/or waterbody
+  polygon layer **once** into an LRU-cached ``STRtree``, avoiding repeated
+  GeoServer downloads and polygon parsing.
+
+**Partial results**
+Results are always returned in input order (echoing optional ``id``) with a
+per-point ``status`` (``ok``, ``partial``, or ``error``) so one out-of-bounds
+or malformed coordinate does not fail the rest of the batch.
+
+**Request body**
+- ``points`` (required): 1 to 500 objects with ``latitude`` & ``longitude`` (optional ``id``).
+- ``include`` (optional): subset of ``["admin", "mws", "basin", "waterbodies"]`` (default ``["admin", "mws"]``).
+- ``waterbody_limit`` (optional): 1 to 50 closest waterbodies per point when ``waterbodies`` is included (default 5).
+
+**Related**
+Retrieve admin details · Retrieve a micro-watershed ID · Nearest waterbodies by lat/lon
+""",
+    "request_body": BATCH_LOOKUP_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(
+            description="Success - ordered per-point resolution results in the v2 envelope",
+            examples={"application/json": success_example(BATCH_LOOKUP_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing/empty points, > 500 points, or invalid include/waterbody_limit",
+            examples={
+                "application/json": error_example(
+                    "'points' must be a non-empty list of coordinate objects."
+                )
+            },
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        500: openapi.Response(
+            description="Internal Server Error",
+            examples={
+                "application/json": error_example(
+                    "Internal server error while resolving coordinate batch",
+                    details="Error message details",
+                )
+            },
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}

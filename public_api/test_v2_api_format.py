@@ -52,6 +52,9 @@ V2_NAMED_URLS = (
     "list_tehsils_v2",
     "get_dataset_coverage_v2",
     "get_state_summary_v2",
+    "list_basins_v2",
+    "list_basin_tehsils_v2",
+    "batch_lookup_by_latlon_v2",
     "generate_waterbodies_data_v2",
     "get_waterbodies_by_latlon_v2",
 )
