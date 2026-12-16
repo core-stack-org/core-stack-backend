@@ -235,6 +235,11 @@ RUNOFF_SLOPE_RASTER_PATH: Path = _base_layer_path(
 AEZ_VECTOR_PATH: Path = _base_layer_path("aez")
 
 PRECOMPUTED_TEHSIL_WATERSHED_DIR: Path = DATA_DIR / "base_layers/tehsil_mws"
+PAN_INDIA_BASINS_GPKG_PATH: Path = _base_layer_path(
+    "basin index",
+    fallback="{DATA_DIR}/base_layers/basins/pan_india_basins.gpkg",
+    allowed_suffixes=(".gpkg",),
+)
 
 # Admin-boundary dataset (input/ + output/), downloaded from Google Drive.
 ADMIN_BOUNDARY_DIR: Path = DATA_DIR / "base_layers/admin-boundary"
