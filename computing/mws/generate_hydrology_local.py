@@ -4,7 +4,9 @@ import json
 import math
 import os
 from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 import geopandas as gpd
 import numpy as np
@@ -77,6 +79,8 @@ MIN_KNOWN_YIELD_SHARE = 0.5
 SOURCE_YEARS_COLUMN = "source_years"
 FORTNIGHT_ANCHOR_DATE = dt.date(2017, 7, 1)
 HYDROLOGY_BASE_LAYER_ROOT = DATA_DIR / "base_layers" / "hydrology"
+GPKG_SQLITE_IN_BATCH_SIZE = 500
+GPKG_SQLITE_BUSY_TIMEOUT_SECONDS = 60.0
 
 
 def _parse_bool(value):
@@ -2313,6 +2317,7 @@ def _run_generate_hydrology_base_layer_local(
         output_path=output_path,
         layer_name=layer_name,
     )
+    _ensure_gpkg_uid_index(output_path)
     print(f"Saved local hydrology base layer: {asset_id}")
 
     # Last: what this base layer was built from (checked before reuse and by the tehsil API).
@@ -2429,6 +2434,252 @@ def tehsil_layer_already_done(
     return _tehsil_done_result(output_path, layer_name, start_year, end_year, is_annual)
 
 
+def _quote_sqlite_ident(name):
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _sqlite_ro_uri(path):
+    return f"{Path(path).resolve().as_uri()}?mode=ro"
+
+
+def _gpkg_feature_table_name(connection):
+    try:
+        row = connection.execute(
+            "SELECT table_name FROM gpkg_contents "
+            "WHERE data_type = 'features' ORDER BY rowid LIMIT 1"
+        ).fetchone()
+    except sqlite3.DatabaseError:
+        return None
+    return row[0] if row else None
+
+
+def _gpkg_has_uid_index(connection, table_name):
+    quoted_table = _quote_sqlite_ident(table_name)
+    for index_row in connection.execute(f"PRAGMA index_list({quoted_table})").fetchall():
+        # PRAGMA index_list columns: seq, name, unique, origin, partial
+        index_name = index_row[1]
+        is_partial = index_row[4] if len(index_row) > 4 else 0
+        if is_partial:
+            continue
+        columns = connection.execute(
+            f"PRAGMA index_info({_quote_sqlite_ident(index_name)})"
+        ).fetchall()
+        if columns and columns[0][2] == CACHE_UID_COLUMN:
+            return True
+    return False
+
+
+def _ensure_gpkg_uid_index(base_path, table_name=None):
+    """Ensure a GeoPackage feature table has a SQLite index on ``uid``.
+
+    Returns True when the index exists (already present or just created),
+    False when the file is not an indexable GeoPackage or is read-only.
+    """
+    base_path = Path(base_path)
+    if base_path.suffix.lower() != ".gpkg" or not base_path.is_file():
+        return False
+
+    try:
+        with closing(
+            sqlite3.connect(
+                _sqlite_ro_uri(base_path),
+                uri=True,
+                timeout=GPKG_SQLITE_BUSY_TIMEOUT_SECONDS,
+            )
+        ) as ro_conn:
+            if table_name is None:
+                table_name = _gpkg_feature_table_name(ro_conn)
+            if not table_name:
+                return False
+            column_names = {
+                row[1]
+                for row in ro_conn.execute(
+                    f"PRAGMA table_info({_quote_sqlite_ident(table_name)})"
+                ).fetchall()
+            }
+            if CACHE_UID_COLUMN not in column_names:
+                return False
+            if _gpkg_has_uid_index(ro_conn, table_name):
+                return True
+    except sqlite3.DatabaseError:
+        return False
+
+    index_name = _quote_sqlite_ident(f"idx_{table_name}_{CACHE_UID_COLUMN}")
+    quoted_table = _quote_sqlite_ident(table_name)
+    quoted_uid = _quote_sqlite_ident(CACHE_UID_COLUMN)
+    try:
+        with closing(
+            sqlite3.connect(
+                str(base_path),
+                timeout=GPKG_SQLITE_BUSY_TIMEOUT_SECONDS,
+            )
+        ) as rw_conn:
+            rw_conn.execute(
+                f"CREATE INDEX IF NOT EXISTS {index_name} "
+                f"ON {quoted_table} ({quoted_uid})"
+            )
+            rw_conn.commit()
+        return True
+    except sqlite3.OperationalError as error:
+        print(
+            f"Could not create SQLite uid index on {base_path} "
+            f"(continuing without index): {error}"
+        )
+        return False
+
+
+def _coerce_sqlite_uid_params(uids, declared_type):
+    if "INT" not in (declared_type or "").upper():
+        return list(uids)
+    params = []
+    for uid in uids:
+        try:
+            params.append(int(uid))
+        except (TypeError, ValueError):
+            params.append(uid)
+    return params
+
+
+def _read_base_layer_rows_from_gpkg(
+    base_path,
+    uid_values,
+    year_columns,
+    *,
+    is_annual,
+    include_yield,
+):
+    """Fetch only the requested tehsil's watershed rows directly from a base-layer GPKG."""
+    base_path = Path(base_path)
+    if base_path.suffix.lower() != ".gpkg":
+        return None, None
+
+    ro_uri = _sqlite_ro_uri(base_path)
+    try:
+        conn = sqlite3.connect(
+            ro_uri,
+            uri=True,
+            timeout=GPKG_SQLITE_BUSY_TIMEOUT_SECONDS,
+        )
+    except sqlite3.DatabaseError:
+        return None, None
+
+    try:
+        table_name = _gpkg_feature_table_name(conn)
+        if not table_name:
+            return None, None
+        table_info = conn.execute(
+            f"PRAGMA table_info({_quote_sqlite_ident(table_name)})"
+        ).fetchall()
+        has_index = _gpkg_has_uid_index(conn, table_name)
+
+        available_columns = {row[1]: (row[2] or "").upper() for row in table_info}
+        if CACHE_UID_COLUMN not in available_columns:
+            raise ValueError(f"Hydrology base layer must contain uid: {base_path}")
+
+        copy_columns = list(year_columns)
+        if (
+            is_annual
+            and include_yield
+            and "weighted_avg_yeild" in available_columns
+        ):
+            copy_columns.append("weighted_avg_yeild")
+
+        missing_columns = sorted(set(copy_columns) - set(available_columns))
+        if missing_columns:
+            raise ValueError(
+                f"Hydrology base layer {base_path} is missing columns: "
+                f"{missing_columns}"
+            )
+
+        if not has_index:
+            conn.close()
+            _ensure_gpkg_uid_index(base_path, table_name=table_name)
+            conn = sqlite3.connect(
+                ro_uri,
+                uri=True,
+                timeout=GPKG_SQLITE_BUSY_TIMEOUT_SECONDS,
+            )
+
+        select_columns = [CACHE_UID_COLUMN, *copy_columns]
+        quoted_table = _quote_sqlite_ident(table_name)
+        quoted_uid = _quote_sqlite_ident(CACHE_UID_COLUMN)
+        select_sql = ", ".join(
+            ["rowid", *(_quote_sqlite_ident(column) for column in select_columns)]
+        )
+        unique_uids = list(dict.fromkeys(str(uid) for uid in uid_values))
+        uid_declared_type = available_columns[CACHE_UID_COLUMN]
+
+        rows = []
+        for offset in range(0, len(unique_uids), GPKG_SQLITE_IN_BATCH_SIZE):
+            batch = unique_uids[offset : offset + GPKG_SQLITE_IN_BATCH_SIZE]
+            placeholders = ", ".join("?" for _ in batch)
+            params = _coerce_sqlite_uid_params(batch, uid_declared_type)
+            query = (
+                f"SELECT {select_sql} FROM {quoted_table} "
+                f"WHERE {quoted_uid} IN ({placeholders})"
+            )
+            rows.extend(conn.execute(query, params).fetchall())
+    except sqlite3.DatabaseError:
+        return None, None
+    finally:
+        conn.close()
+
+    frame = pd.DataFrame(rows, columns=["_rowid_", *select_columns])
+    if not frame.empty:
+        frame = frame.sort_values("_rowid_", kind="mergesort")
+    frame = frame.drop(columns=["_rowid_"])
+    frame[CACHE_UID_COLUMN] = frame[CACHE_UID_COLUMN].astype(str)
+    if "weighted_avg_yeild" in copy_columns:
+        frame["weighted_avg_yeild"] = pd.to_numeric(
+            frame["weighted_avg_yeild"], errors="coerce"
+        )
+    frame = frame.drop_duplicates(CACHE_UID_COLUMN, keep="last").set_index(
+        CACHE_UID_COLUMN
+    )
+    return frame, copy_columns
+
+
+def _read_base_layer_rows(
+    base_path,
+    uid_values,
+    year_columns,
+    *,
+    is_annual,
+    include_yield,
+):
+    frame, copy_columns = _read_base_layer_rows_from_gpkg(
+        base_path,
+        uid_values,
+        year_columns,
+        is_annual=is_annual,
+        include_yield=include_yield,
+    )
+    if frame is not None:
+        return frame, copy_columns
+
+    base_frame = gpd.read_file(base_path, ignore_geometry=True)
+    if CACHE_UID_COLUMN not in base_frame.columns:
+        raise ValueError(f"Hydrology base layer must contain uid: {base_path}")
+    base_frame[CACHE_UID_COLUMN] = base_frame[CACHE_UID_COLUMN].astype(str)
+    base_frame = base_frame.drop_duplicates(CACHE_UID_COLUMN, keep="last")
+    base_frame = base_frame.set_index(CACHE_UID_COLUMN)
+
+    copy_columns = list(year_columns)
+    if (
+        is_annual
+        and include_yield
+        and "weighted_avg_yeild" in base_frame.columns
+    ):
+        copy_columns.append("weighted_avg_yeild")
+    missing_columns = sorted(set(copy_columns) - set(base_frame.columns))
+    if missing_columns:
+        raise ValueError(
+            f"Hydrology base layer {base_path} is missing columns: "
+            f"{missing_columns}"
+        )
+    return base_frame, copy_columns
+
+
 def _run_clip_hydrology_area_from_base_layers(
     *,
     state,
@@ -2491,26 +2742,13 @@ def _run_clip_hydrology_area_from_base_layers(
     for year, base_path in zip(range(start_year, end_year + 1), base_paths):
         periods = _build_periods(year, is_annual)
         year_columns = [key for _, _, key in periods]
-        base_frame = gpd.read_file(base_path, ignore_geometry=True)
-        if CACHE_UID_COLUMN not in base_frame.columns:
-            raise ValueError(f"Hydrology base layer must contain uid: {base_path}")
-        base_frame[CACHE_UID_COLUMN] = base_frame[CACHE_UID_COLUMN].astype(str)
-        base_frame = base_frame.drop_duplicates(CACHE_UID_COLUMN, keep="last")
-        base_frame = base_frame.set_index(CACHE_UID_COLUMN)
-
-        copy_columns = list(year_columns)
-        if (
-            is_annual
-            and "weighted_avg_yeild" in base_frame.columns
-            and "weighted_avg_yeild" not in result_gdf.columns
-        ):
-            copy_columns.append("weighted_avg_yeild")
-        missing_columns = sorted(set(copy_columns) - set(base_frame.columns))
-        if missing_columns:
-            raise ValueError(
-                f"Hydrology base layer {base_path} is missing columns: "
-                f"{missing_columns}"
-            )
+        base_frame, copy_columns = _read_base_layer_rows(
+            base_path,
+            uid_values,
+            year_columns,
+            is_annual=is_annual,
+            include_yield="weighted_avg_yeild" not in result_gdf.columns,
+        )
 
         missing_uids = sorted(set(uid_values) - set(base_frame.index))
         if missing_uids:
