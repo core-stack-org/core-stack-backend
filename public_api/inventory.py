@@ -271,7 +271,7 @@ class _LayerSummary:
 _EMPTY_LAYER_SUMMARY = _LayerSummary()
 
 
-def _fetch_layer_index(state_obj=None, district_obj=None):
+def _fetch_layer_index(state_obj=None, district_obj=None, block_ids=None):
     """
     Fetch per-tehsil layer availability summaries in a single SQL query.
     Returns ``dict[tehsil_id, _LayerSummary]``.
@@ -281,6 +281,11 @@ def _fetch_layer_index(state_obj=None, district_obj=None):
         qs = qs.filter(state=state_obj)
     if district_obj is not None:
         qs = qs.filter(district=district_obj)
+    if block_ids is not None:
+        ids = [bid for bid in block_ids if bid is not None]
+        if not ids:
+            return {}
+        qs = qs.filter(block_id__in=ids)
 
     local_enabled = local_layer_serving_configured()
     if local_enabled:

@@ -200,6 +200,19 @@ LOCAL_TASK_DATASETS = {
     ),
     "computing.drought.drought_local_compute.calculate_drought_local": ("Drought",),
     "computing.drought.drought_causality_local.drought_causality_local": ("Drought Causality",),
+    # Local per-MWS yearly hazard resistance / resilience class-area pipelines.
+    "computing.hazards.drought_sensitivity.drought_rt_re_vector_local.drought_rt_re_vector_local": (
+        "Drought Resistance Resilience",
+    ),
+    "computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local.forest_fire_rt_re_vector_local": (
+        "Forest Fire Resistance Resilience",
+    ),
+    "computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local.rainfall_rt_re_vector_local": (
+        "Rainfall Resistance Resilience",
+    ),
+    "computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local.high_wind_rt_re_vector_local": (
+        "High Wind Resistance Resilience",
+    ),
 }
 
 # Task-to-dataset mappings used by get_layer_sync_filter when a pipeline is

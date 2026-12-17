@@ -31,6 +31,7 @@ from .swagger_schemas import (
     waterbodies_by_admin_schema,
     waterbodies_by_admin_schema_v2,
     waterbodies_by_latlon_schema_v2,
+    batch_waterbodies_by_latlon_schema_v2,
     waterbody_geometries_schema,
     waterbody_geometries_schema_v2,
 )
@@ -462,10 +463,40 @@ def get_waterbody_geometries_v2(request):
 
 
 @swagger_auto_schema(**waterbodies_by_latlon_schema_v2)
-@api_security_check(auth_type="API_key")
+@swagger_auto_schema(**batch_waterbodies_by_latlon_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
 def get_waterbodies_by_latlon_v2(request):
-    """v2: Return closest waterbodies (default 5) and geodesic distances for a lat/lon."""
+    """v2: Return closest waterbodies (default 5) and geodesic distances for 1 (GET) or up to 500 (POST) points."""
     try:
+        if request.method == "POST":
+            from public_api.batch_lookup import batch_lookup_waterbodies_by_latlon
+
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                payload = batch_lookup_waterbodies_by_latlon(body)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+            envelope = {
+                "status": "success",
+                "error_message": None,
+                "request": {
+                    "point_count": payload["total_points"],
+                    "limit": payload["limit"],
+                },
+                "data": payload,
+            }
+            response = Response(envelope, status=status.HTTP_200_OK)
+            response.accepted_renderer = JSONRenderer()
+            response.accepted_media_type = "application/json"
+            response.renderer_context = {}
+            return response
+
         from public_api.views import get_location_info_by_lat_lon
 
         lat_param = request.query_params.get("latitude")

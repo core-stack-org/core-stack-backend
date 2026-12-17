@@ -55,14 +55,22 @@ from .swagger_schemas import (
     dataset_coverage_schema_v2,
     state_summary_schema_v2,
     list_basins_schema_v2,
-    list_basin_tehsils_schema_v2,
-    batch_lookup_by_latlon_schema_v2,
+    describe_basin_schema_v2,
+    batch_admin_by_latlon_schema_v2,
+    batch_mws_by_latlon_schema_v2,
+    village_by_latlon_schema_v2,
+    batch_village_by_latlon_schema_v2,
 )
-from .batch_lookup import execute_batch_latlon_lookup
+from .batch_lookup import (
+    batch_lookup_admin_by_latlon,
+    batch_lookup_mws_by_latlon,
+    batch_lookup_village_by_latlon,
+    lookup_village_by_latlon,
+)
 from .basin_index import (
     AmbiguousBasinError,
     BasinIndexUnavailableError,
-    list_basin_tehsils_inventory,
+    describe_basin_inventory,
     list_basins_inventory,
 )
 from .aggregation import (
@@ -872,10 +880,41 @@ def generate_active_locations(request):
         )
 
 
+def _v2_batch_json_response(payload):
+    """Wrap a batch lat/lon payload in the v2 envelope preserving 6-decimal coordinates."""
+    envelope = {
+        "status": "success",
+        "error_message": None,
+        "request": {
+            "point_count": payload["total_points"],
+        },
+        "data": payload,
+    }
+    response = Response(envelope, status=status.HTTP_200_OK)
+    response.accepted_renderer = JSONRenderer()
+    response.accepted_media_type = "application/json"
+    response.renderer_context = {}
+    return response
+
+
 @swagger_auto_schema(**admin_by_latlon_schema_v2)
-@api_security_check(auth_type="API_key")
+@swagger_auto_schema(**batch_admin_by_latlon_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
 def get_admin_details_by_lat_lon_v2(request):
     try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                payload = batch_lookup_admin_by_latlon(body)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+            return _v2_batch_json_response(payload)
+
         lat_param = request.query_params.get("latitude")
         lon_param = request.query_params.get("longitude")
 
@@ -926,10 +965,24 @@ def get_admin_details_by_lat_lon_v2(request):
 
 
 @swagger_auto_schema(**mws_by_latlon_schema_v2)
-@api_security_check(auth_type="API_key")
+@swagger_auto_schema(**batch_mws_by_latlon_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
 def get_mws_by_lat_lon_v2(request):
     print("Inside Get mws id by lat lon layer API")
     try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                payload = batch_lookup_mws_by_latlon(body)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+            return _v2_batch_json_response(payload)
+
         lat_param = request.query_params.get("latitude")
         lon_param = request.query_params.get("longitude")
 
@@ -974,6 +1027,65 @@ def get_mws_by_lat_lon_v2(request):
         return _error_response(
             "Unable to retrieve MWS id for the given coordinates",
             status.HTTP_404_NOT_FOUND,
+            details=str(e),
+        )
+
+
+@swagger_auto_schema(**village_by_latlon_schema_v2)
+@swagger_auto_schema(**batch_village_by_latlon_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
+def get_village_by_lat_lon_v2(request):
+    try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                payload = batch_lookup_village_by_latlon(body)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+            return _v2_batch_json_response(payload)
+
+        lat_param = request.query_params.get("latitude")
+        lon_param = request.query_params.get("longitude")
+
+        if lat_param is None or lon_param is None:
+            return _error_response(
+                "Both 'latitude' and 'longitude' parameters are required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            lat = float(lat_param)
+            lon = float(lon_param)
+        except (ValueError, TypeError):
+            return _error_response(
+                "Latitude and longitude must be valid numbers(float).",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return _error_response(
+                "Latitude must be between -90 and 90, longitude must be between -180 and 180.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        payload, err_msg, err_code, http_code = lookup_village_by_latlon(lat, lon)
+        if payload is None:
+            return _error_response(
+                err_msg or "Unable to retrieve village id for the given coordinates",
+                http_code,
+                code=err_code,
+            )
+        return _v2_ok(payload, request)
+    except Exception as e:
+        print("Exception while getting the village_id by lat long", str(e))
+        return _error_response(
+            "Unable to retrieve village id for the given coordinates",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(e),
         )
 
@@ -1776,13 +1888,6 @@ def get_state_summary_v2(request):
 @api_security_check(auth_type="API_key")
 def list_basins_v2(request):
     try:
-        basin_raw = _get_required_query_param(request, "basin")
-        if basin_raw is not None and not is_valid_string(basin_raw):
-            return _error_response(
-                INVALID_GEO_NAME_ERROR,
-                status.HTTP_400_BAD_REQUEST,
-            )
-
         include_sub_raw = request.query_params.get("include_sub_basins")
         include_sub_basins = (
             True if include_sub_raw is None else _parse_bool_flag(include_sub_raw)
@@ -1790,21 +1895,7 @@ def list_basins_v2(request):
 
         try:
             payload = list_basins_inventory(
-                basin_query=basin_raw,
                 include_sub_basins=include_sub_basins,
-            )
-        except AmbiguousBasinError as exc:
-            return _error_response(
-                str(exc),
-                status.HTTP_404_NOT_FOUND,
-                details={"candidates": exc.candidates} if exc.candidates else None,
-                code="AMBIGUOUS_LOCATION",
-            )
-        except UnknownLocationError as exc:
-            return _error_response(
-                str(exc),
-                status.HTTP_404_NOT_FOUND,
-                code="UNKNOWN_LOCATION",
             )
         except BasinIndexUnavailableError as exc:
             return _error_response(
@@ -1823,9 +1914,9 @@ def list_basins_v2(request):
         )
 
 
-@swagger_auto_schema(**list_basin_tehsils_schema_v2)
+@swagger_auto_schema(**describe_basin_schema_v2)
 @api_security_check(auth_type="API_key")
-def list_basin_tehsils_v2(request):
+def describe_basin_v2(request):
     try:
         basin_raw = _get_required_query_param(request, "basin")
         sub_basin_raw = _get_required_query_param(request, "sub_basin")
@@ -1857,18 +1948,25 @@ def list_basin_tehsils_v2(request):
         except ValueError as exc:
             return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
 
+        include_tehsils_raw = request.query_params.get("include_tehsils")
+        include_tehsils = (
+            True
+            if include_tehsils_raw is None
+            else _parse_bool_flag(include_tehsils_raw)
+        )
         include_datasets = _parse_bool_flag(
             request.query_params.get("include_datasets")
         )
         include_mws = _parse_bool_flag(request.query_params.get("include_mws"))
 
         try:
-            payload = list_basin_tehsils_inventory(
+            payload = describe_basin_inventory(
                 basin_query=basin_raw,
                 sub_basin_query=sub_basin_raw,
                 state_name=state_raw,
                 district_name=district_raw,
                 requested_datasets=requested_datasets,
+                include_tehsils=include_tehsils,
                 include_datasets=include_datasets,
                 include_mws=include_mws,
                 limit=limit,
@@ -1898,49 +1996,9 @@ def list_basin_tehsils_v2(request):
 
         return _v2_ok(payload, request)
     except Exception as e:
-        print("Exception in list_basin_tehsils_v2 api :: ", e)
+        print("Exception in describe_basin_v2 api :: ", e)
         return _error_response(
-            "Internal server error while listing basin tehsils",
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            details=str(e),
-        )
-
-
-@swagger_auto_schema(**batch_lookup_by_latlon_schema_v2)
-@api_security_check(auth_type="API_key", allowed_methods="POST")
-def batch_lookup_by_latlon_v2(request):
-    try:
-        body = request.data if isinstance(request.data, dict) else None
-        if body is None:
-            return _error_response(
-                "Request body must be a JSON object.",
-                status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            payload = execute_batch_latlon_lookup(body)
-        except ValueError as exc:
-            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
-
-        envelope = {
-            "status": "success",
-            "error_message": None,
-            "request": {
-                "point_count": payload["total_points"],
-                "include": payload["include"],
-            },
-            "data": payload,
-        }
-        response = Response(envelope, status=status.HTTP_200_OK)
-        # Keep 6-decimal lat/lon precision (distances and area are already rounded to 2 decimals).
-        response.accepted_renderer = JSONRenderer()
-        response.accepted_media_type = "application/json"
-        response.renderer_context = {}
-        return response
-    except Exception as e:
-        print("Exception in batch_lookup_by_latlon_v2 api :: ", e)
-        return _error_response(
-            "Internal server error while resolving coordinate batch",
+            "Internal server error while describing basin",
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             details=str(e),
         )

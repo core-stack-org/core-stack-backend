@@ -488,13 +488,48 @@ BASIN_TEHSIL_LIST_FIELD_HINTS = {
 }
 
 
-BATCH_LATLON_FIELD_HINTS = {
+VILLAGE_BY_LATLON_FIELD_HINTS = {
+    "State": "state_name",
+    "District": "district_name",
+    "Tehsil": "tehsil_or_block_name",
+    "village_id": "village_identifier_for_geometry_and_dataset_routes",
+    "village_name": "village_name",
+}
+
+
+BATCH_ADMIN_LATLON_FIELD_HINTS = {
     "id": "caller_supplied_point_identifier_or_0_based_index",
-    "status": "ok_partial_or_error_for_this_point",
-    "admin": "soi_state_district_tehsil_names_for_dataset_routes",
+    "status": "ok_or_error_for_this_point",
+    "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
+    "tehsils_touched": "distinct_tehsils_resolved_for_this_batch",
+}
+
+
+BATCH_MWS_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
     "mws_id": "micro_watershed_uid_containing_point",
     "watershed_code": "india_wris_watershed_code_when_available",
     "basin": "india_wris_river_basin_and_sub_basin_for_point",
+    "tehsils_touched": "distinct_tehsils_resolved_for_this_batch",
+}
+
+
+BATCH_VILLAGE_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
+    "village_id": "village_identifier_containing_point",
+    "village_name": "village_name_containing_point",
+    "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
+}
+
+
+BATCH_WATERBODY_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "location": "soi_state_district_tehsil_names_for_dataset_routes",
     "waterbodies": "nearest_surface_waterbodies_sorted_by_geodesic_distance",
     "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
 }
