@@ -22,6 +22,7 @@ import threading
 from django.conf import settings
 
 from computing.config_loader import (
+    DATA_DIR,
     PAN_INDIA_BASINS_GPKG_PATH,
     PRECOMPUTED_TEHSIL_WATERSHED_DIR,
 )
@@ -103,7 +104,16 @@ def resolve_basin_gpkg_path(gpkg_path=None) -> str:
     )
     if configured:
         return str(configured)
-    return str(PAN_INDIA_BASINS_GPKG_PATH)
+    data_dir = Path(getattr(settings, "DATA_DIR", None) or DATA_DIR)
+    candidates = [
+        data_dir / "base_layers" / "basins" / "pan_india_basins.gpkg",
+        data_dir / "basins" / "pan_india_basins.gpkg",
+        Path(PAN_INDIA_BASINS_GPKG_PATH),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return str(candidates[0])
 
 
 def load_india_wris_registry(registry_path=None) -> dict:
@@ -1045,15 +1055,14 @@ def resolve_basin_and_subbasin(
 
 
 def list_basins_inventory(
-    basin_query=None,
     *,
     include_sub_basins=True,
     gpkg_path=None,
 ):
     """
-    List all India-WRIS river basins and their sub-basins (or narrow to one
-    fuzzy-matched ``basin``) with tehsil counts, deduplicated MWS counts,
-    total areas, and states spanned.
+    List all India-WRIS river basins and (optionally) their sub-basins with
+    canonical names, codes, tehsil counts, deduplicated MWS counts, total
+    areas, and states spanned.
     """
     catalog = _load_catalog(gpkg_path)
     state_map = {
@@ -1061,20 +1070,7 @@ def list_basins_inventory(
         for st in StateSOI.objects.all()
     }
 
-    match_info = None
-    if basin_query:
-        matched_basin, b_info = _match_entity(
-            basin_query,
-            catalog["basins"],
-            code_key="basin_code",
-            name_key="basin_name",
-            label="basin",
-        )
-        selected_basins = [matched_basin]
-        match_info = {"basin": b_info}
-    else:
-        selected_basins = catalog["basins"]
-
+    selected_basins = catalog["basins"]
     formatted_basins = []
     total_sub_basins = 0
     for b in selected_basins:
@@ -1110,15 +1106,14 @@ def list_basins_inventory(
         "basins": formatted_basins,
         "basin_field_hints": dict(BASIN_LIST_FIELD_HINTS),
     }
-    if match_info:
-        payload["match_info"] = match_info
     return round_floats(payload, precision=2)
 
 
-def list_basin_tehsils_inventory(
+def describe_basin_inventory(
     basin_query=None,
     sub_basin_query=None,
     *,
+    include_tehsils=True,
     state_name=None,
     district_name=None,
     requested_datasets=None,
@@ -1129,9 +1124,11 @@ def list_basin_tehsils_inventory(
     gpkg_path=None,
 ):
     """
-    List all tehsils overlapping a river ``basin`` and/or ``sub_basin`` (with
-    fuzzy name matching), plus optional per-tehsil dataset availability flags
-    and paginated deduplicated micro-watersheds (``include_mws=true``).
+    Describe an India-WRIS river ``basin`` and/or ``sub_basin`` (with fuzzy name
+    matching): returns canonical metadata, sub-basins, states spanned,
+    deduplicated MWS count & area, overlapping SOI tehsils (when
+    ``include_tehsils=True``), optional per-tehsil dataset availability flags,
+    and optional paginated deduplicated micro-watersheds (``include_mws=True``).
     """
     if district_name and not state_name:
         raise ValueError("'state' is required when filtering by 'district'.")
@@ -1253,14 +1250,28 @@ def list_basin_tehsils_inventory(
         state_obj=state_obj, district_obj=district_obj
     )
 
-    want_datasets = bool(requested_datasets) or bool(include_datasets)
+    want_datasets = bool(include_tehsils) and (bool(requested_datasets) or bool(include_datasets))
     selected_keys = (
         tuple(requested_datasets)
         if requested_datasets
         else (COVERAGE_DATASET_KEYS if include_datasets else ())
     )
+
+    matched_tehsil_ids = []
+    if want_datasets:
+        for row in raw_tehsil_rows:
+            t_obj = tehsil_map.get(
+                (row["state_slug"], row["district_slug"], row["tehsil_slug"])
+            )
+            if t_obj is not None:
+                matched_tehsil_ids.append(t_obj.id)
+
     layer_index = (
-        _fetch_layer_index(state_obj=state_obj, district_obj=district_obj)
+        _fetch_layer_index(
+            state_obj=state_obj,
+            district_obj=district_obj,
+            block_ids=matched_tehsil_ids,
+        )
         if want_datasets
         else {}
     )
@@ -1272,6 +1283,14 @@ def list_basin_tehsils_inventory(
         dist_slug = row["district_slug"]
         teh_slug = row["tehsil_slug"]
         t_obj = tehsil_map.get((st_slug, dist_slug, teh_slug))
+
+        if t_obj is not None:
+            states_present.add(t_obj.district.state.state_name)
+        else:
+            states_present.add(_slug_to_display(st_slug, state_map))
+
+        if not include_tehsils:
+            continue
 
         mws_in_scope = int(row["mws_in_scope"] or 0)
         total_tehsil_mws = int(row["total_tehsil_mws_count"] or 0)
@@ -1289,7 +1308,6 @@ def list_basin_tehsils_inventory(
         if t_obj is not None:
             d_obj = t_obj.district
             s_obj = d_obj.state
-            states_present.add(s_obj.state_name)
             entry = {
                 "state_id": s_obj.id,
                 "state": s_obj.state_name,
@@ -1319,7 +1337,6 @@ def list_basin_tehsils_inventory(
                 entry["datasets"] = flags["datasets"]
         else:
             st_disp = _slug_to_display(st_slug, state_map)
-            states_present.add(st_disp)
             entry = {
                 "state_id": None,
                 "state": st_disp,
@@ -1340,7 +1357,8 @@ def list_basin_tehsils_inventory(
 
         tehsils_out.append(entry)
 
-    tehsils_out.sort(key=lambda r: (r["state"], r["district"], r["tehsil"]))
+    if include_tehsils:
+        tehsils_out.sort(key=lambda r: (r["state"], r["district"], r["tehsil"]))
 
     payload = {
         "basin_code": matched_basin["basin_code"],
@@ -1355,23 +1373,30 @@ def list_basin_tehsils_inventory(
             {
                 "sub_basin_code": sb["sub_basin_code"],
                 "sub_basin_name": sb["sub_basin_name"],
+                "tehsil_count": sb["tehsil_count"],
                 "unique_mws_count": sb["unique_mws_count"],
                 "total_area_ha": sb["total_area_ha"],
+                "states": sorted({_slug_to_display(s, state_map) for s in sb["states"]}),
             }
             for sb in (
                 [matched_sub] if matched_sub else matched_basin["sub_basins"]
             )
         ],
-        "tehsil_count": len(tehsils_out),
+        "tehsil_count": len(raw_tehsil_rows),
         "unique_mws_count": scope_unique_mws_count,
         "total_area_ha": scope_total_area_ha,
-        "tehsils": tehsils_out,
         "notes": [_BASIN_OVERLAP_NOTE],
         "basin_tehsil_field_hints": dict(BASIN_TEHSIL_LIST_FIELD_HINTS),
     }
 
+    if include_tehsils:
+        payload["tehsils"] = tehsils_out
     if include_mws:
         payload["mws_pagination"] = mws_pagination
         payload["mws"] = mws_rows_out
 
     return round_floats(payload, precision=2)
+
+
+# Backwards-compatible alias for internal callers/tests
+list_basin_tehsils_inventory = describe_basin_inventory

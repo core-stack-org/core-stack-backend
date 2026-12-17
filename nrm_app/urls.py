@@ -55,10 +55,10 @@ v2 tehsil sheets accept `data=croppingdrought_kharif,stream_order`, plus optiona
 # First request
 
 1. **List tehsils and dataset availability** (`list_tehsils`) — list every SOI tehsil in a state (or district) with its ID, micro-watershed count, and boolean availability flags for every dataset.
-2. **List river basins and basin tehsils/MWSes** (`list_basins`, `list_basin_tehsils`) — discover India-WRIS river basins and sub-basins (with fuzzy name matching) and list all overlapping SOI tehsils and optional deduplicated micro-watersheds in a basin or sub-basin.
+2. **List and describe river basins** (`list_basins`, `describe_basin`) — list all India-WRIS river basins and sub-basins, or describe any basin/sub-basin (with fuzzy name matching) including its overlapping SOI tehsils, dataset availability, and optional deduplicated micro-watersheds.
 3. **Retrieve state summary** (`get_state_summary`) — fetch one server-side area-weighted aggregated row per tehsil across a whole state (or district) for one dataset, with optional `fields=` and `years=`.
 3. **Check dataset coverage** (`get_dataset_coverage`) — cheaply check whether a specific dataset exists across a state's tehsils or Pan-India without downloading dataset payloads.
-4. **Retrieve admin details** or **Retrieve a micro-watershed ID** — if you start from a single coordinate, resolve exact `State`, `District`, `Tehsil`, and `mws_id` names across Pan-India tehsils. For **2 or more coordinates**, call `POST /api/v2/batch_lookup_by_latlon/` (up to 500 points per call) to resolve admin, MWS, basin, and nearest waterbodies in one request.
+4. **Resolve coordinates by entity** (`get_admin_details_by_latlon`, `get_mwsid_by_latlon`, `get_villageid_by_latlon`, `get_waterbodies_by_latlon`) — use `GET` for a single coordinate or `POST` with `{"points": [...]}` (up to 500 points per call) for batch resolution.
 5. **List tehsil datasets** or **List MWS geometries** — query any Pan-India tehsil with pre-generated data using those place names (pass `summary=tehsil` for tehsil-level rollups).
 6. **List app-enabled locations** (`get_active_locations`) — optional list of tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface (**not** a dataset coverage list; Pan-India tehsils beyond this list also have generated data).
 

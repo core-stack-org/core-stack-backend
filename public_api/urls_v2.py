@@ -12,6 +12,11 @@ urlpatterns = [
         api.get_mws_by_lat_lon_v2,
         name="get_mwsid_by_latlon_v2",
     ),
+    path(
+        "get_villageid_by_latlon/",
+        api.get_village_by_lat_lon_v2,
+        name="get_villageid_by_latlon_v2",
+    ),
     path("get_tehsil_data/", api.generate_tehsil_data_v2, name="get_tehsil_data_v2"),
     path("get_mws_data/", api.get_mws_data_v2, name="get-mws-data-v2"),
     path(
@@ -57,13 +62,8 @@ urlpatterns = [
         name="list_basins_v2",
     ),
     path(
-        "list_basin_tehsils/",
-        api.list_basin_tehsils_v2,
-        name="list_basin_tehsils_v2",
-    ),
-    path(
-        "batch_lookup_by_latlon/",
-        api.batch_lookup_by_latlon_v2,
-        name="batch_lookup_by_latlon_v2",
+        "describe_basin/",
+        api.describe_basin_v2,
+        name="describe_basin_v2",
     ),
 ]

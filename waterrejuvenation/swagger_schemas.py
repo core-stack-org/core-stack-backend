@@ -470,3 +470,63 @@ List remotely sensed waterbodies · Get waterbody and ZOI geometries · Retrieve
     },
     "tags": ["Waterbody APIs v2"],
 }
+
+BATCH_WATERBODIES_REQUEST_SCHEMA = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=["points"],
+    properties={
+        "points": openapi.Schema(
+            type=openapi.TYPE_ARRAY,
+            description=(
+                "List of 1 to 500 coordinate objects with ``latitude`` & ``longitude`` "
+                "(or ``lat`` & ``lon``) and optional caller ``id``."
+            ),
+            items=openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                required=["latitude", "longitude"],
+                properties={
+                    "id": openapi.Schema(type=openapi.TYPE_STRING),
+                    "latitude": openapi.Schema(type=openapi.TYPE_NUMBER, format=openapi.FORMAT_DOUBLE),
+                    "longitude": openapi.Schema(type=openapi.TYPE_NUMBER, format=openapi.FORMAT_DOUBLE),
+                },
+            ),
+        ),
+        "limit": openapi.Schema(
+            type=openapi.TYPE_INTEGER,
+            description="Closest waterbodies per point (1 to 50, default 5).",
+            default=5,
+        ),
+    },
+)
+
+batch_waterbodies_by_latlon_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_get_waterbodies_by_latlon_v2",
+    "operation_summary": "Batch retrieve nearest waterbodies (up to 500 points)",
+    "operation_description": """
+Resolves up to **500** ``(latitude, longitude)`` coordinates in one ``POST``
+request to their closest remotely sensed surface waterbodies and WGS84 geodesic
+distances.
+
+Groups points by tehsil and loads each tehsil's waterbody polygon layer **once**
+into an LRU-cached ``STRtree``, returning ordered per-point results with partial
+error isolation.
+
+**Request body**
+- ``points`` (required): 1 to 500 objects with ``latitude`` & ``longitude`` (optional ``id``).
+- ``limit`` (optional): 1 to 50 closest waterbodies per point (default 5).
+""",
+    "request_body": BATCH_WATERBODIES_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(
+            description="Success - Ordered batch nearest-waterbody results in v2 envelope."
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing/empty points, > 500 points, or invalid limit."
+        ),
+        401: unauthorized_response,
+        500: internal_error_response,
+    },
+    "tags": ["Waterbody APIs v2"],
+}

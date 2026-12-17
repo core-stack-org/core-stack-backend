@@ -416,6 +416,23 @@ def _asset_file_format(path_or_url):
     return suffix
 
 
+_SOI_STATE_TYPO_ALIASES = {
+    "chhatisgarh": "Chhattisgarh",
+    "orissa": "Odisha",
+    "uttaranchal": "Uttarakhand",
+    "pondicherry": "Puducherry",
+    "nct of delhi": "Delhi",
+}
+
+
+def canonicalize_soi_state_name(raw_state):
+    """Fix known SOI shapefile state-name typos (e.g. CHHATISGARH -> Chhattisgarh)."""
+    text = str(raw_state or "").strip()
+    if not text:
+        return ""
+    return _SOI_STATE_TYPO_ALIASES.get(text.lower(), text)
+
+
 def get_location_info_by_lat_lon(lat, lon):
     try:
         data = wfs_get_features(
@@ -436,9 +453,9 @@ def get_location_info_by_lat_lon(lat, lon):
 
         properties = features[0].get("properties", {})
         return {
-            "State": properties.get("STATE", ""),
-            "District": properties.get("District", ""),
-            "Tehsil": properties.get("TEHSIL", ""),
+            "State": canonicalize_soi_state_name(properties.get("STATE", "")),
+            "District": str(properties.get("District", "") or "").strip(),
+            "Tehsil": str(properties.get("TEHSIL", "") or "").strip(),
         }
     except LayerNotPublished:
         return Response(
@@ -518,6 +535,22 @@ def get_mws_id_by_lat_lon(lon, lat):
     if isinstance(data_dict, Response):
         return data_dict
 
+    # Prefer Pan-India MWS FlatGeobuf on disk by default (fast R-tree lookup,
+    # 0 GeoServer calls, avoids same-name district collisions across states).
+    fgb_available = False
+    try:
+        uid = lookup_mws_uid_from_fgb(lon, lat)
+        fgb_available = True
+        if uid:
+            data_dict["mws_id"] = uid
+            data_dict["uid"] = uid
+            return data_dict
+    except FileNotFoundError:
+        fgb_available = False
+    except Exception as fgb_exc:
+        print("Pan-India MWS FGB lookup failed, falling back to GeoServer WFS:", str(fgb_exc))
+        fgb_available = False
+
     district = valid_gee_text((data_dict.get("District") or "").lower())
     tehsil = valid_gee_text((data_dict.get("Tehsil") or "").lower())
 
@@ -547,28 +580,7 @@ def get_mws_id_by_lat_lon(lon, lat):
         return data_dict
 
     except LayerNotPublished:
-        print("Per-tehsil MWS layer not published on GeoServer, trying pan-India FGB:", layer_name)
-        try:
-            uid = lookup_mws_uid_from_fgb(lon, lat)
-        except FileNotFoundError:
-            return Response(
-                {
-                    "error": "MWS layer is not published for the given lat lon location.",
-                    "code": "LAYER_NOT_PUBLISHED",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        except Exception as fgb_exc:
-            print("Pan-India MWS FGB lookup failed:", str(fgb_exc))
-            return Response(
-                {
-                    "error": "MWS layer is not published for the given lat lon location.",
-                    "code": "LAYER_NOT_PUBLISHED",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        if not uid:
+        if fgb_available:
             return Response(
                 {
                     "error": "No MWS feature found for the given lat lon location.",
@@ -576,10 +588,13 @@ def get_mws_id_by_lat_lon(lon, lat):
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
-
-        data_dict["mws_id"] = uid
-        data_dict["uid"] = uid
-        return data_dict
+        return Response(
+            {
+                "error": "MWS layer is not published for the given lat lon location.",
+                "code": "LAYER_NOT_PUBLISHED",
+            },
+            status=status.HTTP_404_NOT_FOUND,
+        )
     except UpstreamUnavailable as e:
         print("Upstream error while getting mws_id by lat long", str(e))
         return Response(

@@ -10,14 +10,15 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIRequestFactory
 
 from geoadmin.models import DistrictSOI, StateSOI, TehsilSOI
-from public_api.api import list_basin_tehsils_v2, list_basins_v2
+from public_api.api import describe_basin_v2, list_basins_v2
 from public_api.basin_index import (
     AmbiguousBasinError,
     build_basin_gpkg,
     clear_basin_index_cache,
-    list_basin_tehsils_inventory,
+    describe_basin_inventory,
     list_basins_inventory,
     resolve_basin_and_subbasin,
+    resolve_basin_gpkg_path,
 )
 from public_api.inventory import UnknownLocationError, clear_inventory_caches
 
@@ -232,15 +233,35 @@ class BasinIndexAndAPITests(TestCase):
         self.assertIn("basin_field_hints", full)
         self.assertTrue(all("sub_basins" in b for b in full["basins"]))
 
-        narrowed = list_basins_inventory("Godavri", include_sub_basins=False, gpkg_path=self.gpkg_path)
-        self.assertEqual(narrowed["basin_count"], 1)
-        self.assertEqual(narrowed["basins"][0]["basin_code"], "03")
-        self.assertNotIn("sub_basins", narrowed["basins"][0])
-        self.assertEqual(narrowed["match_info"]["basin"]["match_type"], "fuzzy")
+        top_only = list_basins_inventory(include_sub_basins=False, gpkg_path=self.gpkg_path)
+        self.assertEqual(top_only["basin_count"], 4)
+        self.assertTrue(all("sub_basins" not in b for b in top_only["basins"]))
 
-    def test_list_basin_tehsils_partial_overlap_and_mws_pagination(self):
+    def test_resolve_gpkg_path_supports_data_basins_fallback(self):
+        alt_dir = Path(self.tmpdir.name) / "alt_data"
+        alt_gpkg = alt_dir / "basins" / "pan_india_basins.gpkg"
+        alt_gpkg.parent.mkdir(parents=True, exist_ok=True)
+        alt_gpkg.write_bytes(b"placeholder")
+        with override_settings(DATA_DIR=str(alt_dir), PAN_INDIA_BASINS_GPKG_PATH=""):
+            resolved = resolve_basin_gpkg_path()
+            self.assertEqual(resolved, str(alt_gpkg))
+
+    def test_describe_basin_partial_overlap_compact_mode_and_mws_pagination(self):
+        # Compact profile mode: include_tehsils=False omits tehsils array
+        compact = describe_basin_inventory(
+            basin_query="Godavri",
+            include_tehsils=False,
+            gpkg_path=self.gpkg_path,
+        )
+        self.assertEqual(compact["basin_code"], "03")
+        self.assertEqual(compact["basin_name"], "Godavari")
+        self.assertEqual(compact["tehsil_count"], 2)
+        self.assertEqual(compact["unique_mws_count"], 4)
+        self.assertNotIn("tehsils", compact)
+        self.assertEqual(compact["match_info"]["basin"]["match_type"], "fuzzy")
+
         # Partial overlap: Jagdalpur has 2 of 3 MWS in Godavari/Indravati (66.67%)
-        res = list_basin_tehsils_inventory(
+        res = describe_basin_inventory(
             sub_basin_query="Indravati",
             include_mws=True,
             limit=2,
@@ -269,7 +290,7 @@ class BasinIndexAndAPITests(TestCase):
         self.assertEqual(len(mws_3_100["tehsil_paths"]), 2)
 
         # Page 2 returns remaining 1 MWS
-        page2 = list_basin_tehsils_inventory(
+        page2 = describe_basin_inventory(
             sub_basin_query="Indravati",
             include_mws=True,
             limit=2,
@@ -281,7 +302,7 @@ class BasinIndexAndAPITests(TestCase):
         self.assertIsNone(page2["mws_pagination"]["next_offset"])
 
     def test_state_filter_scopes_tehsils_and_mws(self):
-        res = list_basin_tehsils_inventory(
+        res = describe_basin_inventory(
             basin_query="Ganga",
             state_name="Uttarakhand",
             include_mws=True,
@@ -298,37 +319,49 @@ class BasinIndexAndAPITests(TestCase):
         rf = APIRequestFactory()
 
         with override_settings(PAN_INDIA_BASINS_GPKG_PATH=str(self.gpkg_path)):
-            # list_basins 200
-            req = rf.get("/api/v2/list_basins/", {"basin": "Godavri"}, HTTP_X_API_KEY="k")
+            # list_basins 200 (pure catalog)
+            req = rf.get("/api/v2/list_basins/", {"include_sub_basins": "false"}, HTTP_X_API_KEY="k")
             resp = list_basins_v2(req)
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp.data["status"], "success")
-            self.assertEqual(resp.data["data"]["basins"][0]["basin_name"], "Godavari")
+            self.assertEqual(resp.data["data"]["basin_count"], 4)
+            self.assertNotIn("sub_basins", resp.data["data"]["basins"][0])
 
-            # list_basins 400 on path traversal
-            req = rf.get("/api/v2/list_basins/", {"basin": "../etc"}, HTTP_X_API_KEY="k")
-            resp = list_basins_v2(req)
+            # describe_basin 400 when neither basin nor sub_basin passed
+            req = rf.get("/api/v2/describe_basin/", HTTP_X_API_KEY="k")
+            resp = describe_basin_v2(req)
             self.assertEqual(resp.status_code, 400)
 
-            # list_basins 404 AMBIGUOUS_LOCATION
-            req = rf.get("/api/v2/list_basins/", {"basin": "Maha"}, HTTP_X_API_KEY="k")
-            resp = list_basins_v2(req)
+            # describe_basin 400 on path traversal
+            req = rf.get("/api/v2/describe_basin/", {"basin": "../etc"}, HTTP_X_API_KEY="k")
+            resp = describe_basin_v2(req)
+            self.assertEqual(resp.status_code, 400)
+
+            # describe_basin 404 AMBIGUOUS_LOCATION on basin "Maha"
+            req = rf.get("/api/v2/describe_basin/", {"basin": "Maha"}, HTTP_X_API_KEY="k")
+            resp = describe_basin_v2(req)
             self.assertEqual(resp.status_code, 404)
             self.assertEqual(resp.data["code"], "AMBIGUOUS_LOCATION")
             self.assertIn("candidates", resp.data["details"])
 
-            # list_basin_tehsils 400 when neither basin nor sub_basin passed
-            req = rf.get("/api/v2/list_basin_tehsils/", HTTP_X_API_KEY="k")
-            resp = list_basin_tehsils_v2(req)
-            self.assertEqual(resp.status_code, 400)
-
-            # list_basin_tehsils 200 with fuzzy sub_basin & dataset flag
+            # describe_basin 200 compact mode (include_tehsils=false)
             req = rf.get(
-                "/api/v2/list_basin_tehsils/",
+                "/api/v2/describe_basin/",
+                {"basin": "Godavri", "include_tehsils": "false"},
+                HTTP_X_API_KEY="k",
+            )
+            resp = describe_basin_v2(req)
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.data["data"]["basin_name"], "Godavari")
+            self.assertNotIn("tehsils", resp.data["data"])
+
+            # describe_basin 200 with fuzzy sub_basin & dataset flag
+            req = rf.get(
+                "/api/v2/describe_basin/",
                 {"sub_basin": "Indravti", "dataset": "croppingintensity_annual", "include_mws": "true"},
                 HTTP_X_API_KEY="k",
             )
-            resp = list_basin_tehsils_v2(req)
+            resp = describe_basin_v2(req)
             self.assertEqual(resp.status_code, 200)
             data = resp.data["data"]
             self.assertEqual(data["basin_name"], "Godavari")
@@ -338,9 +371,9 @@ class BasinIndexAndAPITests(TestCase):
             self.assertIn("croppingintensity_annual", data["tehsils"][0]["datasets"])
             self.assertIn("mws", data)
 
-            # list_basin_tehsils 404 AMBIGUOUS_LOCATION on "Yamuna"
-            req = rf.get("/api/v2/list_basin_tehsils/", {"sub_basin": "Yamuna"}, HTTP_X_API_KEY="k")
-            resp = list_basin_tehsils_v2(req)
+            # describe_basin 404 AMBIGUOUS_LOCATION on "Yamuna"
+            req = rf.get("/api/v2/describe_basin/", {"sub_basin": "Yamuna"}, HTTP_X_API_KEY="k")
+            resp = describe_basin_v2(req)
             self.assertEqual(resp.status_code, 404)
             self.assertEqual(resp.data["code"], "AMBIGUOUS_LOCATION")
 
@@ -354,11 +387,11 @@ class BasinIndexAndAPITests(TestCase):
 
     def test_openapi_schemas_registered(self):
         from public_api.swagger_schemas import (
-            list_basin_tehsils_schema_v2,
+            describe_basin_schema_v2,
             list_basins_schema_v2,
         )
 
         self.assertEqual(list_basins_schema_v2["operation_id"], "list_basins_v2")
         self.assertEqual(list_basins_schema_v2["tags"], ["Dataset APIs v2"])
-        self.assertEqual(list_basin_tehsils_schema_v2["operation_id"], "list_basin_tehsils_v2")
-        self.assertEqual(list_basin_tehsils_schema_v2["tags"], ["Dataset APIs v2"])
+        self.assertEqual(describe_basin_schema_v2["operation_id"], "describe_basin_v2")
+        self.assertEqual(describe_basin_schema_v2["tags"], ["Dataset APIs v2"])
