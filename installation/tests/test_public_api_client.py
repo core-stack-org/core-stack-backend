@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,11 +85,14 @@ class PublicAPIClientTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            api_key, base_url = public_api_client.resolve_runtime_config(
-                env_file=env_file,
-                api_key=None,
-                base_url=None,
-            )
+            # manage.py test loads nrm_app/.env into os.environ, which
+            # resolve_runtime_config reads before env_file.
+            with mock.patch.dict(os.environ, {}, clear=True):
+                api_key, base_url = public_api_client.resolve_runtime_config(
+                    env_file=env_file,
+                    api_key=None,
+                    base_url=None,
+                )
 
         self.assertEqual(api_key, "abc123")
         self.assertEqual(base_url, "https://example.com/api/v1")
