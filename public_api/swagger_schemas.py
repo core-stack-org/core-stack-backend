@@ -2608,3 +2608,369 @@ with partial error isolation.
     },
     "tags": ["Dataset APIs v2"],
 }
+
+# ---------------------------------------------------------------------------
+# Spatial Location Codes (Open Location Code / Plus Code + DIGIPIN) v2
+# ---------------------------------------------------------------------------
+
+location_code_query_param = openapi.Parameter(
+    "code",
+    openapi.IN_QUERY,
+    description=(
+        "Location code string: full Open Location Code / Plus Code (e.g. '7JWV439J+26'), "
+        "padded coarse OLC ('7JWV4300+'), locality-anchored short OLC ('439J+26, Mandalgarh, Rajasthan'), "
+        "DIGIPIN at any level 1..10 ('4T396F42L7' or '4T3 96F4 2L7'), or CoRE Stack handle "
+        "('CS-MWS:12_1001@7JWV439J+26')."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+entity_type_param = openapi.Parameter(
+    "entity_type",
+    openapi.IN_QUERY,
+    description="Named entity type to encode: state, district, tehsil, mws, village, waterbody, or zoi.",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+entity_id_param = openapi.Parameter(
+    "entity_id",
+    openapi.IN_QUERY,
+    description="Identifier for entity_type (e.g. MWS UID, village_id, or waterbody UID).",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+olc_resolutions_param = openapi.Parameter(
+    "olc_resolutions",
+    openapi.IN_QUERY,
+    description="Comma-separated OLC resolutions to compute (2,4,6,8,10,11).",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+digipin_levels_param = openapi.Parameter(
+    "digipin_levels",
+    openapi.IN_QUERY,
+    description="Comma-separated DIGIPIN levels to compute (1..10).",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+adaptive_cover_param = openapi.Parameter(
+    "adaptive",
+    openapi.IN_QUERY,
+    description="Include adaptive multi-resolution weighted quadtree polygon cover (default true).",
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+max_cells_param = openapi.Parameter(
+    "max_cells",
+    openapi.IN_QUERY,
+    description="Maximum weighted cells per resolution/adaptive cover (default 64, max 500).",
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+location_codes_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_location_codes_v2",
+    "operation_summary": "Encode coordinates or CoRE Stack entities into multi-resolution OLC & DIGIPIN codes",
+    "operation_description": """
+Encodes a coordinate (``latitude`` & ``longitude``), an existing location ``code``,
+or a named CoRE Stack entity (``entity_type`` = ``state|district|tehsil|mws|village|waterbody|zoi``)
+into Open Location Codes (Plus Codes, lengths 2..15), official India Post DIGIPINs
+(levels 1..10), locality-anchored pasteable strings, CoRE Stack entity handles,
+and ordered, area-weighted multi-resolution polygon coverage cells.
+""",
+    "manual_parameters": [
+        latitude_param,
+        longitude_param,
+        location_code_query_param,
+        entity_type_param,
+        entity_id_param,
+        active_locations_state_filter_param,
+        active_locations_district_filter_param,
+        olc_resolutions_param,
+        digipin_levels_param,
+        adaptive_cover_param,
+        max_cells_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - multi-resolution OLC & DIGIPIN bundle"),
+        400: openapi.Response(description="Bad Request - Invalid parameters"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(description="Not Found - Entity geometry unavailable"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+batch_location_codes_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_location_codes_v2",
+    "operation_summary": "Batch encode coordinates, codes, or GeoJSON geometries (up to 500 items)",
+    "operation_description": """
+Batch-encodes up to **500** coordinate points, existing codes, or GeoJSON
+Polygon/MultiPolygon geometries into multi-resolution OLC (Plus Code) and
+DIGIPIN bundles with area-weighted, deterministically ordered cells.
+""",
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch location code results"),
+        400: openapi.Response(description="Bad Request - Missing/empty items or > 500 items"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+resolve_location_code_schema_v2 = {
+    "method": "get",
+    "operation_id": "resolve_location_code_v2",
+    "operation_summary": "Resolve any OLC, short locality Plus Code, DIGIPIN, or CoRE Stack handle to entities",
+    "operation_description": """
+Universally decodes an Open Location Code (full or padded coarse), locality-shortened
+Plus Code (resolved offline against CoRE Stack SOI boundaries), DIGIPIN (any level 1..10,
+continuous or 3-4-3 spaced), CoRE Stack handle (``CS-MWS:...``), or ``lat, lon`` string
+into its cell center, bounding box, SOI admin details, containing/intersecting
+micro-watersheds and villages (weighted by overlap for coarse codes), nearest
+waterbodies, and ready-to-use CoRE Stack API / STAC / Explorer query parameters.
+""",
+    "manual_parameters": [
+        location_code_query_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - decoded code and resolved CoRE Stack entities"),
+        400: openapi.Response(description="Bad Request - Missing or invalid location code"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+batch_resolve_location_code_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_resolve_location_code_v2",
+    "operation_summary": "Batch resolve up to 500 OLC, DIGIPIN, or CoRE Stack codes",
+    "operation_description": """
+Batch-resolves up to **500** OLCs, locality short Plus Codes, DIGIPINs, or
+CoRE Stack handles in a single ``POST`` request.
+""",
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch resolved location code results"),
+        400: openapi.Response(description="Bad Request - Missing/empty codes or > 500 codes"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+precompute_recommendations_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_precompute_recommendations_v2",
+    "operation_summary": "List geographies demanded by users that need or triggered precomputation",
+    "operation_description": """
+Returns the demand-driven auto-precompute queue ordered by request count and
+earliest demand timestamp, highlighting geographies where users queried
+unprecomputed location codes or CoRE Stack datasets so backend workers can
+prepare them within 24 hours.
+""",
+    "manual_parameters": [
+        active_locations_state_filter_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - ranked precompute demand recommendations"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+# Expose optional `code` query parameter on existing v2 lat/lon endpoints in Swagger/ReDoc
+for _latlon_schema in (
+    admin_by_latlon_schema_v2,
+    mws_by_latlon_schema_v2,
+    village_by_latlon_schema_v2,
+):
+    _latlon_schema["manual_parameters"] = list(
+        _latlon_schema.get("manual_parameters") or []
+    ) + [location_code_query_param]
+
+include_data_query_param = openapi.Parameter(
+    "include_data",
+    openapi.IN_QUERY,
+    description=(
+        "Optional boolean (default false): when true, attaches the full one-call "
+        "Place Dossier (KYL indicators, precomputed MWS/tehsil datasets, and governance metadata)."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+resolve_location_code_schema_v2["manual_parameters"] = list(
+    resolve_location_code_schema_v2["manual_parameters"]
+) + [include_data_query_param]
+
+dossier_datasets_param = openapi.Parameter(
+    "datasets",
+    openapi.IN_QUERY,
+    description=(
+        "Comma-separated tehsil dataset keys to include (default 'all', or 'none' to skip; "
+        "alias 'data' also accepted). See /api/v2/data_catalog/ for all dataset keys."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+dossier_output_format_param = openapi.Parameter(
+    "output_format",
+    openapi.IN_QUERY,
+    description="Output format: 'json' (default) or 'csv' (tidy spreadsheet-ready CSV attachment).",
+    type=openapi.TYPE_STRING,
+    enum=["json", "csv"],
+    required=False,
+)
+
+dossier_years_param = openapi.Parameter(
+    "years",
+    openapi.IN_QUERY,
+    description="Optional year filter for annual sheets (e.g. 'latest', '2020-2024', or '2022,2024').",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+dossier_summary_param = openapi.Parameter(
+    "summary",
+    openapi.IN_QUERY,
+    description="Dataset aggregation scope: 'auto' (MWS row when resolved, else tehsil summary), 'mws', or 'tehsil'.",
+    type=openapi.TYPE_STRING,
+    enum=["auto", "mws", "tehsil"],
+    required=False,
+)
+
+dossier_include_fortnight_param = openapi.Parameter(
+    "include_fortnight",
+    openapi.IN_QUERY,
+    description="Optional boolean (default false): include 14-day MWS hydrology time series.",
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+dossier_include_coverage_param = openapi.Parameter(
+    "include_coverage",
+    openapi.IN_QUERY,
+    description="Optional boolean (default false): include full weighted multi-resolution polygon grid coverage.",
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+place_dossier_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_place_dossier_v2",
+    "operation_summary": "Retrieve a complete one-call CoRE Stack Place Dossier (JSON or CSV)",
+    "operation_description": """
+Low-cost, single-call CoRE Stack dossier endpoint. Pass **any** location input —
+an India Post **DIGIPIN** (e.g. ``39J 49LL 8T4``), an **Open Location Code (Plus Code)**
+(full or locality-shortened like ``439J+26, Mandalgarh, Rajasthan``), a **CoRE Stack handle**
+(``CS-MWS:12_1001@...``), ``latitude`` & ``longitude``, or ``state`` + ``district`` + ``tehsil``
+(plus optional ``mws_id``) — and receive in **one authenticated request**:
+
+- Multi-resolution OLC & DIGIPIN codes, map-pasteable locality string, and ``CS-*`` handle
+- SOI Admin hierarchy, India-WRIS river basin, Micro-Watershed, Village, and nearest Waterbodies
+- Single-row KYL ecological/hydrological/socio-economic indicators with units & legends
+- Precomputed tehsil datasets filtered to the resolved MWS (or area-weighted tehsil rollup)
+- Landscape Explorer deep link, report/layer endpoints, and CoRE Stack CC-BY-SA 4.0 & community governance notices
+
+Pass ``output_format=csv`` to download a clean tidy CSV table directly for Excel, R, or pandas.
+Ungenerated geographies gracefully return resolved location codes & admin details while queuing
+background precomputation automatically.
+""",
+    "manual_parameters": [
+        location_code_query_param,
+        latitude_param,
+        longitude_param,
+        active_locations_state_filter_param,
+        active_locations_district_filter_param,
+        dossier_datasets_param,
+        dossier_years_param,
+        dossier_summary_param,
+        dossier_output_format_param,
+        dossier_include_fortnight_param,
+        dossier_include_coverage_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - Complete Place Dossier (JSON envelope or tidy CSV)"),
+        400: openapi.Response(description="Bad Request - Missing/invalid location or filter parameter"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+batch_place_dossier_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_place_dossier_v2",
+    "operation_summary": "Batch retrieve one-call Place Dossiers (up to 50 places)",
+    "operation_description": """
+Accepts either a single dossier query JSON object or ``{"items": [...]}`` (up to **50**
+DIGIPINs, Plus Codes, CoRE Stack handles, coordinate objects, or admin entity objects)
+and returns ordered Place Dossiers with partial error isolation.
+""",
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - Single or batched Place Dossiers"),
+        400: openapi.Response(description="Bad Request - Invalid body or > 50 items"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+catalog_dataset_param = openapi.Parameter(
+    "dataset",
+    openapi.IN_QUERY,
+    description="Optional comma-separated dataset keys to inspect full variable definitions and units.",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+catalog_search_param = openapi.Parameter(
+    "search",
+    openapi.IN_QUERY,
+    description="Optional case-insensitive keyword search across dataset names, variable names, descriptions, and units.",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+catalog_detail_param = openapi.Parameter(
+    "detail",
+    openapi.IN_QUERY,
+    description="'summary' (default compact index) or 'full' (include all variable definitions).",
+    type=openapi.TYPE_STRING,
+    enum=["summary", "full"],
+    required=False,
+)
+
+data_catalog_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_data_catalog_v2",
+    "operation_summary": "Browse and search CoRE Stack's dataset, variable, and unit data dictionary",
+    "operation_description": """
+Self-describing catalog exposing every CoRE Stack tehsil dataset, KYL indicator,
+waterbody metric, variable description, and unit from ``public_api/data_dictionary/``.
+Returns a compact summary index by default; pass ``dataset=...`` or ``search=...``
+to fetch exact variable metadata on demand without loading large tool schemas.
+""",
+    "manual_parameters": [
+        catalog_dataset_param,
+        catalog_search_param,
+        catalog_detail_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - CoRE Stack dataset and variable catalog"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+    },
+    "tags": ["Location Code APIs v2"],
+}

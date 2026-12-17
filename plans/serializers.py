@@ -11,6 +11,7 @@ class PlanAppSerializer(serializers.ModelSerializer):
     project_name = serializers.SerializerMethodField()
     organization_name = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
+    location_codes = serializers.SerializerMethodField()
 
     class Meta:
         model = PlanApp
@@ -39,6 +40,9 @@ class PlanAppSerializer(serializers.ModelSerializer):
             "is_dpr_approved",
             "latitude",
             "longitude",
+            "olc_code",
+            "digipin_code",
+            "location_codes",
         ]
         read_only_fields = [
             "id",
@@ -46,6 +50,9 @@ class PlanAppSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "organization",
+            "olc_code",
+            "digipin_code",
+            "location_codes",
         ]
 
     def get_project_name(self, obj):
@@ -72,11 +79,34 @@ class PlanAppSerializer(serializers.ModelSerializer):
             )
         return None
 
+    def get_location_codes(self, obj):
+        if obj.latitude is None or obj.longitude is None:
+            return None
+        from public_api.location_code_service import build_point_codes_with_admin
+
+        return build_point_codes_with_admin(
+            float(obj.latitude),
+            float(obj.longitude),
+            admin_details={
+                "State": obj.state_soi.state_name if obj.state_soi else None,
+                "District": obj.district_soi.district_name if obj.district_soi else None,
+                "Tehsil": obj.tehsil_soi.tehsil_name if obj.tehsil_soi else None,
+            },
+            entity_type="plan",
+            entity_id=obj.id,
+            entity_name=obj.plan,
+            village=obj.village_name,
+        )
+
 
 class PlanCreateSerializer(serializers.ModelSerializer):
     """
     Serializer for creating watershed plans
     """
+
+    location_code = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
 
     class Meta:
         model = PlanApp
@@ -95,12 +125,26 @@ class PlanCreateSerializer(serializers.ModelSerializer):
             "is_dpr_approved",
             "latitude",
             "longitude",
+            "location_code",
         ]
 
     def validate(self, data):
         """
         Additional validation to ensure required fields are present
         """
+        raw_code = data.pop("location_code", None)
+        if raw_code and (data.get("latitude") is None or data.get("longitude") is None):
+            from public_api.location_code_service import resolve_locality_reference
+            from utilities.location_codes import parse_location_code_input
+
+            try:
+                parsed = parse_location_code_input(
+                    raw_code, locality_resolver=resolve_locality_reference
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({"location_code": str(exc)})
+            data["latitude"] = round(parsed.latitude, 8)
+            data["longitude"] = round(parsed.longitude, 8)
         required_fields = [
             "plan",
             "state_soi",
@@ -149,6 +193,10 @@ class PlanUpdateSerializer(serializers.ModelSerializer):
     Allows updating all plan fields except auto-generated ones
     """
 
+    location_code = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
+
     class Meta:
         model = PlanApp
         fields = [
@@ -166,9 +214,23 @@ class PlanUpdateSerializer(serializers.ModelSerializer):
             "is_dpr_approved",
             "latitude",
             "longitude",
+            "location_code",
         ]
 
     def validate(self, data):
+        raw_code = data.pop("location_code", None)
+        if raw_code and (data.get("latitude") is None or data.get("longitude") is None):
+            from public_api.location_code_service import resolve_locality_reference
+            from utilities.location_codes import parse_location_code_input
+
+            try:
+                parsed = parse_location_code_input(
+                    raw_code, locality_resolver=resolve_locality_reference
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({"location_code": str(exc)})
+            data["latitude"] = round(parsed.latitude, 8)
+            data["longitude"] = round(parsed.longitude, 8)
         if "plan" in data:
             instance = getattr(self, "instance", None)
             if instance:

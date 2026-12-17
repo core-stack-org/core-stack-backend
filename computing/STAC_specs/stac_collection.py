@@ -57,6 +57,41 @@ def _clean_style_url(v):
     return url if url.lower().startswith(("http://", "https://")) else ""
 
 
+def _stac_location_codes_properties(footprint, bbox, state, district, block, *, layer_name=""):
+    """Compute OLC & DIGIPIN metadata properties for a STAC Item footprint/bbox."""
+    try:
+        from shapely.geometry import box as shapely_box
+        from utilities.location_codes import build_polygon_location_codes
+
+        geom_source = footprint if footprint else (
+            shapely_box(bbox[0], bbox[1], bbox[2], bbox[3]) if bbox and len(bbox) == 4 else None
+        )
+        if geom_source is None:
+            return None
+        bundle = build_polygon_location_codes(
+            geom_source,
+            include_full_coverage=False,
+            entity_type="stac_item",
+            entity_id=f"{state}.{district}.{block}.{layer_name}".strip("."),
+            state=state,
+            district=district,
+            tehsil=block,
+        )
+        return {
+            "olc": bundle["olc"],
+            "olc_locality": bundle["olc_locality"],
+            "enclosing_olc": bundle["enclosing"]["olc"],
+            "digipin": bundle["digipin"],
+            "digipin_display": bundle["digipin_display"],
+            "enclosing_digipin": bundle["enclosing"]["digipin"],
+            "core_stack_code": bundle["core_stack_code"],
+            "human_phrase": bundle["human_phrase"],
+            "natural_coverage": bundle["natural_coverage"],
+        }
+    except Exception:
+        return None
+
+
 def _default_stac_data_dir():
     try:
         from computing import config_loader
@@ -2084,6 +2119,12 @@ class RasterSTACItemBuilder(BaseSTACItemBuilder):
                 "%Y-%m-%dT%H:%M:%SZ"
             )
 
+        loc_codes = _stac_location_codes_properties(
+            footprint, bbox, state, district, block, layer_name=layer_name
+        )
+        if loc_codes:
+            props["location_codes"] = loc_codes
+
         item = pystac.Item(
             id=self._item_id(state, district, block, layer_name, start_year),
             geometry=footprint,
@@ -2173,22 +2214,29 @@ class VectorSTACItemBuilder(BaseSTACItemBuilder):
         self._gs_layer = gs_layer
         self._columns = columns
 
+        vec_props = {
+            "title": layer_map["display_name"],
+            "description": description,
+            "start_datetime": constants.DEFAULT_START_DATE.strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "end_datetime": constants.DEFAULT_END_DATE.strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "keywords": [t for t in [layer_map["theme"]] if t],
+        }
+        loc_codes = _stac_location_codes_properties(
+            footprint, bbox, state, district, block, layer_name=layer_name
+        )
+        if loc_codes:
+            vec_props["location_codes"] = loc_codes
+
         item = pystac.Item(
             id=self._item_id(state, district, block, layer_name),
             geometry=footprint,
             bbox=bbox,
             datetime=datetime.datetime.now(datetime.timezone.utc),
-            properties={
-                "title": layer_map["display_name"],
-                "description": description,
-                "start_datetime": constants.DEFAULT_START_DATE.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ"
-                ),
-                "end_datetime": constants.DEFAULT_END_DATE.strftime(
-                    "%Y-%m-%dT%H:%M:%SZ"
-                ),
-                "keywords": [t for t in [layer_map["theme"]] if t],
-            },
+            properties=vec_props,
         )
         return item
 

@@ -519,6 +519,23 @@ def generate_mws_report(request):
             "ndvi_trend": ndvi_trend,
         }
 
+        try:
+            from public_api.location_code_service import encode_entity_location_codes
+
+            mws_lc_payload, _, _, _ = encode_entity_location_codes(
+                entity_type="mws",
+                state=state,
+                district=district,
+                tehsil=block,
+                entity_id=uid,
+                adaptive=False,
+                max_cells=16,
+            )
+            if mws_lc_payload:
+                context["location_codes"] = mws_lc_payload.get("location_codes")
+        except Exception:
+            context["location_codes"] = None
+
         # print("Api Processing End 1", datetime.now())
 
         return render(request, "mws-report.html", context)
@@ -1111,6 +1128,31 @@ def generate_village_report(request):
             mws_pattern_intensity["pattern_display_mapping"]
         ),
     }
+
+    try:
+        from public_api.location_code_service import get_tehsil_reference_point
+        from utilities.location_codes import build_polygon_location_codes
+
+        v_poly = village_data.get("village_polygon")
+        if v_poly:
+            ref = get_tehsil_reference_point(state, district, block)
+            ref_lat, ref_lon, ref_label = ref if ref else (None, None, None)
+            context["location_codes"] = build_polygon_location_codes(
+                v_poly,
+                include_full_coverage=False,
+                entity_type="village",
+                entity_id=village_id,
+                entity_name=context.get("village_name"),
+                state=state,
+                district=district,
+                tehsil=block,
+                village=context.get("village_name"),
+                ref_lat=ref_lat,
+                ref_lon=ref_lon,
+                ref_locality=ref_label,
+            )
+    except Exception:
+        context["location_codes"] = None
 
     return render(request, "village-report.html", context)
 

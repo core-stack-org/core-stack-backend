@@ -66,4 +66,29 @@ urlpatterns = [
         api.describe_basin_v2,
         name="describe_basin_v2",
     ),
+    path(
+        "location_codes/",
+        api.location_codes_v2,
+        name="location_codes_v2",
+    ),
+    path(
+        "resolve_location_code/",
+        api.resolve_location_code_v2,
+        name="resolve_location_code_v2",
+    ),
+    path(
+        "precompute_recommendations/",
+        api.precompute_recommendations_v2,
+        name="precompute_recommendations_v2",
+    ),
+    path(
+        "place_dossier/",
+        api.place_dossier_v2,
+        name="place_dossier_v2",
+    ),
+    path(
+        "data_catalog/",
+        api.data_catalog_v2,
+        name="data_catalog_v2",
+    ),
 ]

@@ -302,9 +302,27 @@ def build_pattern_maps(block_patterns):
 def build_report_context(analysis, block_patterns):
     identity = analysis["identity"]
     area_ha = identity.get("area_ha")
+    location_codes = None
+    try:
+        from public_api.location_code_service import encode_entity_location_codes
+
+        lc_payload, _, _, _ = encode_entity_location_codes(
+            entity_type="tehsil",
+            state=identity["state"],
+            district=identity["district"],
+            tehsil=identity["tehsil"],
+            adaptive=False,
+            max_cells=16,
+        )
+        if lc_payload:
+            location_codes = lc_payload.get("location_codes")
+    except Exception:
+        location_codes = None
+
     return {
         "identity": identity,
         "area_km2": area_ha / 100 if area_ha is not None else None,
+        "location_codes": location_codes,
         "intro_note": analysis.get("intro_note"),
         "mix": _build_mix(analysis["mix"]),
         "setting": _build_setting(analysis["context"]),

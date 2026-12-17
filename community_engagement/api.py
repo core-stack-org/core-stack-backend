@@ -1995,6 +1995,30 @@ def get_items_by_community(request):
                 )
             )
 
+            from utilities.location_codes import build_point_location_codes
+            from utilities.location_codes.model_mixin import (
+                extract_lat_lon_from_raw_coordinates,
+            )
+
+            eff_lat, eff_lon = lat, lon
+            if eff_lat is None or eff_lon is None:
+                eff_lat, eff_lon = extract_lat_lon_from_raw_coordinates(
+                    item.coordinates
+                )
+            item_codes = None
+            if eff_lat is not None and eff_lon is not None:
+                try:
+                    item_codes = build_point_location_codes(
+                        float(eff_lat),
+                        float(eff_lon),
+                        entity_type="commons_item",
+                        entity_id=item.id,
+                        entity_name=item.title,
+                        precise=True,
+                    )
+                except Exception:
+                    item_codes = None
+
             data.append(
                 {
                     "id": item.id,
@@ -2003,8 +2027,12 @@ def get_items_by_community(request):
                     "item_type": item.item_type,
                     "state": item.state,
                     "created_at": item.created_at.strftime("%Y-%m-%d %H:%M:%S"),
-                    "latitude": lat,
-                    "longitude": lon,
+                    "latitude": eff_lat,
+                    "longitude": eff_lon,
+                    "olc_code": item.olc_code or (item_codes["olc"] if item_codes else None),
+                    "digipin_code": item.digipin_code
+                    or (item_codes["digipin"] if item_codes else None),
+                    "location_codes": item_codes,
                     "images": images,
                     "audios": audios,
                 }
@@ -2179,6 +2207,8 @@ def get_items_status(request):
                 "title": item.title,
                 "transcription": item.transcript,
                 "status": item.state,
+                "olc_code": item.olc_code,
+                "digipin_code": item.digipin_code,
             }
             for item in items_qs
         ]
