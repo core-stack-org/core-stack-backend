@@ -332,9 +332,12 @@ class HazardClassAreaTests(unittest.TestCase):
             hca.interleaved_band_names(5, hca.RESISTANCE_RESILIENCE_METRICS, 2004)
 
     def test_missing_crs_raises(self):
-        no_crs = self.gdf.copy()
-        no_crs = no_crs.set_crs(None, allow_override=True)
-        with self.assertRaises(ValueError):
+        # Plain shapely geometries carry no CRS. set_crs(None) needs
+        # geopandas 1.0+, and environment.yml pins 0.14.
+        no_crs = gpd.GeoDataFrame(
+            self.gdf.drop(columns="geometry"), geometry=list(self.gdf.geometry)
+        )
+        with self.assertRaisesRegex(ValueError, "CRS is missing"):
             self._run(self.named_path, gdf=no_crs)
 
 
