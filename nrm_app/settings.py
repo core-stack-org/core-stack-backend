@@ -423,6 +423,12 @@ LOGGING = {
 # MARK: Report requirements
 OVERPASS_URL = env("OVERPASS_URL")
 BASE_API_URL = env("BASE_API_URL")
+# Ask CoRE Stack API, the source of the tehsil report (see API.md)
+ASK_CORESTACK_API_URL = env(
+    "ASK_CORESTACK_API_URL", default="http://localhost:8000"
+).rstrip("/")
+ASK_CORESTACK_API_KEY = env("ASK_CORESTACK_API_KEY", default="")
+ASK_CORESTACK_USER_ID = env("ASK_CORESTACK_USER_ID", default="tehsil-report")
 
 # MARK: Email Settings
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
