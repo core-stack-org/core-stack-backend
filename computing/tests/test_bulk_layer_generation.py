@@ -1,4 +1,5 @@
 from io import StringIO
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
@@ -18,7 +19,12 @@ from computing.cropping_intensity.cropping_intensity import (
     generate_gee_asset,
     _pan_india_lulc_asset_id,
 )
-from computing.layer_dependency.layer_generation_in_order import get_args, load_map_config
+from computing.layer_dependency.layer_generation_in_order import (
+    EXTERNAL_CONFIG_DIR,
+    MAP_CONFIG_FILES,
+    get_args,
+    load_map_config,
+)
 from computing.models import Dataset, Layer
 from computing.tasks import bulk_generate_layer
 from computing.zoi_layers.zoi import generate_zoi, _resolve_zoi_time_window
@@ -89,6 +95,11 @@ class BulkPipelineRegistryTests(SimpleTestCase):
         )
 
     def test_local_zoi_map_runs_after_swb_with_gee_account(self):
+        # The map is generated data under DATA_DIR (gitignored), so it only
+        # exists on machines that have built it.
+        map_path = Path(EXTERNAL_CONFIG_DIR, "local", MAP_CONFIG_FILES["local"])
+        if not map_path.is_file():
+            self.skipTest(f"{map_path} not present")
         zoi_node = next(
             node
             for node in load_map_config("dynamic_layers", compute="local")
@@ -176,7 +187,7 @@ class BulkPipelineRegistryTests(SimpleTestCase):
                 },
                 "outputs": {},
                 "publish": {
-                    "sync_to_geoserver": True,
+                    "sync_to_geoserver": False,
                     "overwrite": False,
                     "register_layers": True,
                     "use_pregenerated": False,

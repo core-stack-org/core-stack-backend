@@ -1,14 +1,25 @@
 """
-Batched lat/lon spatial lookup engine for CoRE Stack Public API v2.
+Shared per-entity lat/lon spatial lookup engine for CoRE Stack Public API v2.
 
-Resolves up to 500 coordinates in a single POST request by:
-1. Resolving SOI tehsil boundaries in bulk using a cached local ``STRtree``
-   (with batched GeoServer WFS ``MULTIPOINT`` fallback when the local SOI file
-   is unavailable).
-2. Grouping valid points by ``(state, district, tehsil)``.
-3. Loading each tehsil's MWS and/or waterbody polygon layer once into an
-   in-memory LRU-cached ``shapely.STRtree`` so hundreds of points in the same
-   tehsil resolve in milliseconds without hammering GeoServer.
+Powers ``GET`` (single-point) and ``POST`` (batch, up to 500 points) lookups on
+each entity's own endpoint:
+- ``get_admin_details_by_latlon`` (SOI State, District, Tehsil)
+- ``get_mwsid_by_latlon`` (MWS UID, watershed_code, India-WRIS basin/sub-basin)
+- ``get_villageid_by_latlon`` (village_id, village_name)
+- ``get_waterbodies_by_latlon`` (nearest surface waterbodies + geodesic distances)
+
+Key optimizations:
+1. Bulk SOI tehsil resolution via a cached local ``STRtree`` (auto-preferring
+   sibling ``.fgb`` / ``.gpkg`` if present, else ``soi_tehsil.geojson``, else
+   batched GeoServer WFS ``MULTIPOINT`` queries) with canonicalized state names.
+2. Grouping valid points by ``(state, district, tehsil)`` so each tehsil's
+   polygons are loaded at most once.
+3. Local Pan-India MWS FlatGeobuf (``Microwatershed_v2_with_details.fgb``)
+   prioritized by default on EC2 (0 GeoServer calls, avoids same-name district
+   collisions across states), with GeoServer WFS and LC ``local_layer_serving``
+   fallbacks.
+4. In-memory LRU-cached ``shapely.STRtree`` indexes for per-tehsil MWS,
+   village, and waterbody polygon layers.
 """
 
 from collections import OrderedDict, defaultdict
@@ -28,25 +39,35 @@ from computing.config_loader import (
     SOI_TEHSIL_PATH,
 )
 from utilities.gee_utils import valid_gee_text
-from utilities.openmeteo_format import BATCH_LATLON_FIELD_HINTS
+from utilities.openmeteo_format import (
+    BATCH_ADMIN_LATLON_FIELD_HINTS,
+    BATCH_MWS_LATLON_FIELD_HINTS,
+    BATCH_VILLAGE_LATLON_FIELD_HINTS,
+    BATCH_WATERBODY_LATLON_FIELD_HINTS,
+    VILLAGE_BY_LATLON_FIELD_HINTS,
+)
 from utilities.renderers import round_floats
 
 from .basin_index import _normalize_code, load_india_wris_registry
 from .views import (
     LayerNotPublished,
     UpstreamUnavailable,
+    _fetch_local_mws_geometries,
     _resolve_pan_india_mws_fgb_path,
+    _village_feature_id,
+    canonicalize_soi_state_name,
+    get_location_info_by_lat_lon,
+    get_village_geometries_data,
     wfs_get_features,
 )
 
 MAX_BATCH_POINTS = 500
-DEFAULT_INCLUDE = ("admin", "mws")
-VALID_INCLUDE_OPTIONS = ("admin", "mws", "basin", "waterbodies")
 DEFAULT_WATERBODY_LIMIT = 5
 MAX_WATERBODY_LIMIT = 50
 
 _WFS_MULTIPOINT_CHUNK = 50
 _MAX_MWS_TREE_CACHE = 128
+_MAX_VILLAGE_TREE_CACHE = 64
 _MAX_WB_TREE_CACHE = 64
 
 _SOI_LOCK = threading.Lock()
@@ -54,6 +75,9 @@ _SOI_CACHE = None  # (path_str, mtime_ns, size, STRtree, geoms, records)
 
 _MWS_LOCK = threading.Lock()
 _MWS_TREE_CACHE: OrderedDict = OrderedDict()
+
+_VILLAGE_LOCK = threading.Lock()
+_VILLAGE_TREE_CACHE: OrderedDict = OrderedDict()
 
 _WB_LOCK = threading.Lock()
 _WB_TREE_CACHE: OrderedDict = OrderedDict()
@@ -69,6 +93,8 @@ def clear_batch_lookup_caches():
         _SOI_CACHE = None
     with _MWS_LOCK:
         _MWS_TREE_CACHE.clear()
+    with _VILLAGE_LOCK:
+        _VILLAGE_TREE_CACHE.clear()
     with _WB_LOCK:
         _WB_TREE_CACHE.clear()
     with _REGISTRY_LOCK:
@@ -137,14 +163,13 @@ def _basin_dict_from_codes(bacode, sbcode):
 # ---------------------------------------------------------------------------
 
 
-def parse_batch_lookup_payload(body):
+def parse_batch_points(body) -> list[dict]:
     """
-    Validate and normalize the JSON request body for ``batch_lookup_by_latlon``.
+    Validate the ``points`` array from a batch ``POST`` JSON body.
 
-    Returns ``(parsed_points, include_set, waterbody_limit)``.
-    Raises ``ValueError`` on invalid top-level payload parameters.
-    Per-point coordinate errors are preserved on the point entry so valid points
-    in the same batch still resolve.
+    Raises ``ValueError`` if ``body`` is not a dict, ``points`` is missing/empty,
+    or ``len(points) > MAX_BATCH_POINTS``. Per-point coordinate errors are stored
+    on the point dict so valid points in the same batch still resolve.
     """
     if not isinstance(body, dict):
         raise ValueError("Request body must be a JSON object.")
@@ -157,49 +182,6 @@ def parse_batch_lookup_payload(body):
             f"Too many points ({len(raw_points)}). Maximum allowed per request is "
             f"{MAX_BATCH_POINTS}; split larger inputs into chunks of {MAX_BATCH_POINTS}."
         )
-
-    raw_include = body.get("include")
-    if raw_include is None:
-        include_list = list(DEFAULT_INCLUDE)
-    elif isinstance(raw_include, str):
-        include_list = [tok.strip().lower() for tok in raw_include.split(",") if tok.strip()]
-    elif isinstance(raw_include, list):
-        include_list = [str(tok).strip().lower() for tok in raw_include if str(tok).strip()]
-    else:
-        raise ValueError(
-            "'include' must be a list of strings from: "
-            + ", ".join(VALID_INCLUDE_OPTIONS)
-            + "."
-        )
-
-    if not include_list:
-        include_list = list(DEFAULT_INCLUDE)
-
-    invalid_inc = [x for x in include_list if x not in VALID_INCLUDE_OPTIONS]
-    if invalid_inc:
-        raise ValueError(
-            "Invalid 'include' value(s): "
-            + ", ".join(sorted(set(invalid_inc)))
-            + ". Allowed values: "
-            + ", ".join(VALID_INCLUDE_OPTIONS)
-            + "."
-        )
-    include_set = set(include_list)
-
-    wb_limit_raw = body.get("waterbody_limit", DEFAULT_WATERBODY_LIMIT)
-    if wb_limit_raw is None or str(wb_limit_raw).strip() == "":
-        wb_limit = DEFAULT_WATERBODY_LIMIT
-    else:
-        try:
-            wb_limit = int(wb_limit_raw)
-        except (TypeError, ValueError):
-            raise ValueError(
-                f"'waterbody_limit' must be an integer between 1 and {MAX_WATERBODY_LIMIT}."
-            )
-        if not (1 <= wb_limit <= MAX_WATERBODY_LIMIT):
-            raise ValueError(
-                f"'waterbody_limit' must be an integer between 1 and {MAX_WATERBODY_LIMIT}."
-            )
 
     parsed_points = []
     for idx, item in enumerate(raw_points):
@@ -250,7 +232,12 @@ def parse_batch_lookup_payload(body):
             )
             continue
 
-        if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        if not (
+            math.isfinite(lat)
+            and math.isfinite(lon)
+            and -90.0 <= lat <= 90.0
+            and -180.0 <= lon <= 180.0
+        ):
             parsed_points.append(
                 {
                     "idx": idx,
@@ -274,7 +261,26 @@ def parse_batch_lookup_payload(body):
             }
         )
 
-    return parsed_points, include_set, wb_limit
+    return parsed_points
+
+
+def _parse_waterbody_limit(body: dict) -> int:
+    wb_limit_raw = (
+        body.get("limit") if "limit" in body else body.get("waterbody_limit", DEFAULT_WATERBODY_LIMIT)
+    )
+    if wb_limit_raw is None or str(wb_limit_raw).strip() == "":
+        return DEFAULT_WATERBODY_LIMIT
+    try:
+        wb_limit = int(wb_limit_raw)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"'limit' must be an integer between 1 and {MAX_WATERBODY_LIMIT}."
+        )
+    if not (1 <= wb_limit <= MAX_WATERBODY_LIMIT):
+        raise ValueError(
+            f"'limit' must be an integer between 1 and {MAX_WATERBODY_LIMIT}."
+        )
+    return wb_limit
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +296,6 @@ def _resolve_local_soi_path():
         return str(configured) if os.path.exists(str(configured)) else None
 
     base = Path(SOI_TEHSIL_PATH)
-    # Prefer spatially indexed sibling (.fgb / .gpkg) if present alongside soi_tehsil.geojson
     for suffix in (".fgb", ".gpkg"):
         sib = base.with_suffix(suffix)
         if sib.exists():
@@ -309,7 +314,7 @@ def _extract_admin_from_props(props: dict) -> dict:
         return ""
 
     return {
-        "State": _pick("STATE", "state", "State", "state_name"),
+        "State": canonicalize_soi_state_name(_pick("STATE", "state", "State", "state_name")),
         "District": _pick("District", "DISTRICT", "district", "district_name"),
         "Tehsil": _pick("TEHSIL", "Tehsil", "tehsil", "tehsil_name", "block", "block_name"),
     }
@@ -349,13 +354,12 @@ def _load_local_soi_index(soi_path: str):
             geoms.append(geom)
             records.append(
                 {
-                    "State": str(getattr(row, st_col, "") or "").strip() if st_col else "",
+                    "State": canonicalize_soi_state_name(getattr(row, st_col, "")) if st_col else "",
                     "District": str(getattr(row, dist_col, "") or "").strip() if dist_col else "",
                     "Tehsil": str(getattr(row, teh_col, "") or "").strip() if teh_col else "",
                 }
             )
     except Exception:
-        # Pure-Python GeoJSON fallback
         with open(soi_path, "r", encoding="utf-8") as f:
             fc = json.load(f)
         for feat in (fc or {}).get("features", []):
@@ -401,10 +405,7 @@ def _query_polygon_tree(tree: STRtree, geoms: list, records: list, pt: Point):
 
 
 def _resolve_admins_via_wfs(valid_points: list[dict]) -> dict:
-    """
-    Fallback: resolve SOI tehsils via batched GeoServer WFS ``MULTIPOINT`` queries.
-    Returns ``{idx: (admin_dict_or_None, error_msg_or_None, error_code_or_None)}``.
-    """
+    """Fallback: resolve SOI tehsils via batched GeoServer WFS ``MULTIPOINT`` queries."""
     out = {}
     for start in range(0, len(valid_points), _WFS_MULTIPOINT_CHUNK):
         chunk = valid_points[start : start + _WFS_MULTIPOINT_CHUNK]
@@ -504,8 +505,38 @@ def resolve_admins_bulk(valid_points: list[dict], *, soi_path=None) -> dict:
     return _resolve_admins_via_wfs(valid_points)
 
 
+def _bucket_points_by_tehsil(parsed_points: list[dict], *, soi_path=None):
+    """Resolve admins for valid points and group them by ``(state_slug, dist_slug, tehsil_slug)``."""
+    valid_points = [p for p in parsed_points if p["error"] is None]
+    admin_results = resolve_admins_bulk(valid_points, soi_path=soi_path)
+
+    tehsil_buckets = defaultdict(list)
+    tehsil_display_names = {}
+    for p in valid_points:
+        admin_dict, err_msg, err_code = admin_results.get(
+            p["idx"],
+            (None, "Latitude and longitude is not in SOI boundary.", "UNKNOWN_LOCATION"),
+        )
+        if admin_dict is None:
+            p["error"] = err_msg
+            p["code"] = err_code
+            continue
+        p["admin"] = admin_dict
+        st_slug = valid_gee_text(admin_dict["State"].lower())
+        dist_slug = valid_gee_text(admin_dict["District"].lower())
+        teh_slug = valid_gee_text(admin_dict["Tehsil"].lower())
+        bkey = (st_slug, dist_slug, teh_slug)
+        tehsil_buckets[bkey].append(p)
+        tehsil_display_names[bkey] = (
+            admin_dict["State"],
+            admin_dict["District"],
+            admin_dict["Tehsil"],
+        )
+    return tehsil_buckets, tehsil_display_names
+
+
 # ---------------------------------------------------------------------------
-# Stage 2: Per-Tehsil MWS STRtree Lookup (LRU Cached)
+# Stage 2: MWS Spatial Lookup (Pan-India FGB by Default on EC2)
 # ---------------------------------------------------------------------------
 
 
@@ -541,12 +572,8 @@ def _build_mws_tree_from_fc(fc: dict):
     return STRtree(geoms), geoms, records
 
 
-def _get_tehsil_mws_tree(state_slug: str, district_slug: str, tehsil_slug: str):
-    """
-    Return ``(STRtree, geoms, records)`` for a tehsil's MWS polygons (LRU cached).
-    Tries local ``tehsil_mws`` first, then GeoServer WFS ``mws:mws_<dist>_<tehsil>``.
-    Returns ``None`` if neither is available.
-    """
+def _get_local_tehsil_mws_tree(state_slug: str, district_slug: str, tehsil_slug: str):
+    """Return LRU-cached ``(STRtree, geoms, records)`` if local ``tehsil_mws`` file exists."""
     local_path = (
         Path(PRECOMPUTED_TEHSIL_WATERSHED_DIR)
         / state_slug
@@ -554,41 +581,29 @@ def _get_tehsil_mws_tree(state_slug: str, district_slug: str, tehsil_slug: str):
         / tehsil_slug
         / f"filtered_mws_{district_slug}_{tehsil_slug}_uid.geojson"
     )
-    if local_path.exists():
-        sig = _file_sig(str(local_path))
-        cache_key = ("local_mws", sig)
-        cached = _lru_get(_MWS_TREE_CACHE, _MWS_LOCK, cache_key)
-        if cached is not None:
-            return cached
-        with open(local_path, "r", encoding="utf-8") as f:
-            fc = json.load(f)
-        built = _build_mws_tree_from_fc(fc)
-        if built is not None:
-            _lru_set(_MWS_TREE_CACHE, _MWS_LOCK, cache_key, built, _MAX_MWS_TREE_CACHE)
-        return built
-
-    # GeoServer WFS fallback (fetched once per tehsil, cached in LRU)
-    cache_key = ("wfs_mws", state_slug, district_slug, tehsil_slug)
+    if not local_path.exists():
+        return None
+    sig = _file_sig(str(local_path))
+    cache_key = ("local_mws", sig)
     cached = _lru_get(_MWS_TREE_CACHE, _MWS_LOCK, cache_key)
     if cached is not None:
         return cached
-
-    layer_name = f"mws:mws_{district_slug}_{tehsil_slug}"
-    fc = wfs_get_features("mws", layer_name, timeout=30)
+    with open(local_path, "r", encoding="utf-8") as f:
+        fc = json.load(f)
     built = _build_mws_tree_from_fc(fc)
     if built is not None:
         _lru_set(_MWS_TREE_CACHE, _MWS_LOCK, cache_key, built, _MAX_MWS_TREE_CACHE)
     return built
 
 
-def _lookup_mws_bucket_from_pan_india_fgb(bucket_points: list[dict]) -> dict:
+def _lookup_mws_bucket_from_pan_india_fgb(bucket_points: list[dict]) -> dict | None:
     """
-    Fallback when neither local ``tehsil_mws`` nor GeoServer WFS has the tehsil:
-    read Pan-India MWS FGB once for the bucket's combined bounding box.
+    Read Pan-India MWS FlatGeobuf once for the bucket's combined bounding box.
+    Returns ``{idx: mws_record}`` when the FGB exists, or ``None`` if absent.
     """
     fgb_path = _resolve_pan_india_mws_fgb_path()
     if not fgb_path or not os.path.exists(fgb_path):
-        raise FileNotFoundError(f"Pan-India MWS FGB not found at {fgb_path}")
+        return None
 
     import geopandas as gpd
 
@@ -639,54 +654,84 @@ def _lookup_mws_bucket_from_pan_india_fgb(bucket_points: list[dict]) -> dict:
     return out
 
 
+def _get_remote_tehsil_mws_tree(state_slug: str, district_slug: str, tehsil_slug: str):
+    """Fallback when neither local ``tehsil_mws`` nor Pan-India FGB is present on disk."""
+    cache_key = ("wfs_mws", state_slug, district_slug, tehsil_slug)
+    cached = _lru_get(_MWS_TREE_CACHE, _MWS_LOCK, cache_key)
+    if cached is not None:
+        return cached
+
+    layer_name = f"mws:mws_{district_slug}_{tehsil_slug}"
+    try:
+        fc = wfs_get_features("mws", layer_name, timeout=30)
+    except LayerNotPublished:
+        try:
+            fc = _fetch_local_mws_geometries(state_slug, district_slug, tehsil_slug)
+        except Exception:
+            raise LayerNotPublished(f"MWS layer not available: {layer_name}")
+
+    built = _build_mws_tree_from_fc(fc)
+    if built is not None:
+        _lru_set(_MWS_TREE_CACHE, _MWS_LOCK, cache_key, built, _MAX_MWS_TREE_CACHE)
+    return built
+
+
 def resolve_mws_for_bucket(
     state_slug: str, district_slug: str, tehsil_slug: str, bucket_points: list[dict]
 ) -> dict:
     """
     Resolve MWS records for all points belonging to one tehsil.
-    Returns ``{idx: (mws_record_or_None, error_msg_or_None, error_code_or_None)}``.
+
+    Lookup priority:
+    1. Local ``tehsil_mws`` GeoJSON (if present on disk — e.g. LC / local dev).
+    2. Local Pan-India ``Microwatershed_v2_with_details.fgb`` (default on EC2:
+       0 GeoServer calls, avoids same-name district collisions across states).
+    3. GeoServer WFS ``mws:mws_<dist>_<tehsil>`` -> LC signed ``local_layer_serving``.
     """
     out = {}
+
+    # 1. Local per-tehsil MWS GeoJSON (LRU-cached STRtree)
+    local_loaded = _get_local_tehsil_mws_tree(state_slug, district_slug, tehsil_slug)
+    if local_loaded is not None:
+        tree, geoms, records = local_loaded
+        for p in bucket_points:
+            rec = _query_polygon_tree(tree, geoms, records, Point(p["longitude"], p["latitude"]))
+            if rec is not None:
+                out[p["idx"]] = (rec, None, None)
+            else:
+                out[p["idx"]] = (None, "No MWS feature found for the given lat lon location.", "MWS_NOT_FOUND")
+        return out
+
+    # 2. Local Pan-India MWS FlatGeobuf (preferred default on EC2)
     try:
-        loaded = _get_tehsil_mws_tree(state_slug, district_slug, tehsil_slug)
-    except LayerNotPublished:
-        try:
-            fgb_hits = _lookup_mws_bucket_from_pan_india_fgb(bucket_points)
-        except Exception:
-            for p in bucket_points:
-                out[p["idx"]] = (
-                    None,
-                    "MWS layer is not published for the given lat lon location.",
-                    "LAYER_NOT_PUBLISHED",
-                )
-            return out
+        fgb_hits = _lookup_mws_bucket_from_pan_india_fgb(bucket_points)
+    except Exception:
+        fgb_hits = None
+
+    if fgb_hits is not None:
         for p in bucket_points:
             rec = fgb_hits.get(p["idx"])
             if rec is not None:
                 out[p["idx"]] = (rec, None, None)
             else:
-                out[p["idx"]] = (
-                    None,
-                    "No MWS feature found for the given lat lon location.",
-                    "MWS_NOT_FOUND",
-                )
+                out[p["idx"]] = (None, "No MWS feature found for the given lat lon location.", "MWS_NOT_FOUND")
+        return out
+
+    # 3. Fallback: GeoServer WFS -> LC local_layer_serving
+    try:
+        loaded = _get_remote_tehsil_mws_tree(state_slug, district_slug, tehsil_slug)
+    except LayerNotPublished:
+        for p in bucket_points:
+            out[p["idx"]] = (None, "MWS layer is not published for the given lat lon location.", "LAYER_NOT_PUBLISHED")
         return out
     except UpstreamUnavailable:
         for p in bucket_points:
-            out[p["idx"]] = (
-                None,
-                "MWS GeoServer is temporarily unavailable.",
-                "UPSTREAM_UNAVAILABLE",
-            )
+            out[p["idx"]] = (None, "MWS GeoServer is temporarily unavailable.", "UPSTREAM_UNAVAILABLE")
         return out
 
     if loaded is None:
         for p in bucket_points:
-            out[p["idx"]] = (
-                None,
-                "No MWS feature found for the given lat lon location.",
-                "MWS_NOT_FOUND",
-            )
+            out[p["idx"]] = (None, "No MWS feature found for the given lat lon location.", "MWS_NOT_FOUND")
         return out
 
     tree, geoms, records = loaded
@@ -695,23 +740,155 @@ def resolve_mws_for_bucket(
         if rec is not None:
             out[p["idx"]] = (rec, None, None)
         else:
-            out[p["idx"]] = (
-                None,
-                "No MWS feature found for the given lat lon location.",
-                "MWS_NOT_FOUND",
-            )
+            out[p["idx"]] = (None, "No MWS feature found for the given lat lon location.", "MWS_NOT_FOUND")
     return out
 
 
 # ---------------------------------------------------------------------------
-# Stage 3: Per-Tehsil Waterbody STRtree Lookup (LRU Cached)
+# Stage 3: Per-Tehsil Village STRtree Lookup (LRU Cached)
+# ---------------------------------------------------------------------------
+
+
+def _extract_village_name(props: dict):
+    for key in ("vill_name", "VILL_NAME", "village_name", "VILLAGE_NAME", "village", "name", "NAME"):
+        val = props.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return None
+
+
+def _get_tehsil_village_tree(state_slug: str, district_slug: str, tehsil_slug: str):
+    """
+    Load and LRU-cache ``(STRtree, geoms, records)`` for a tehsil's village
+    boundaries via ``get_village_geometries_data`` (GeoServer WFS + LC
+    ``local_layer_serving`` fallback).
+    """
+    cache_key = ("village", state_slug, district_slug, tehsil_slug)
+    cached = _lru_get(_VILLAGE_TREE_CACHE, _VILLAGE_LOCK, cache_key)
+    if cached is not None:
+        return cached
+
+    ok, payload = get_village_geometries_data(state_slug, district_slug, tehsil_slug)
+    if not ok:
+        raise FileNotFoundError(str(payload))
+
+    geoms = []
+    records = []
+    for feat in (payload or {}).get("features", []):
+        if not isinstance(feat, dict):
+            continue
+        raw_geom = feat.get("geometry")
+        if not raw_geom:
+            continue
+        try:
+            g = shape(raw_geom)
+        except Exception:
+            continue
+        if g.is_empty:
+            continue
+        props = feat.get("properties") or {}
+        vill_id = _village_feature_id(feat)
+        vill_name = _extract_village_name(props)
+        if vill_id is None and vill_name is None:
+            continue
+        geoms.append(g)
+        records.append(
+            {
+                "village_id": vill_id,
+                "village_name": vill_name,
+            }
+        )
+
+    built = (STRtree(geoms), geoms, records) if geoms else (None, [], [])
+    _lru_set(_VILLAGE_TREE_CACHE, _VILLAGE_LOCK, cache_key, built, _MAX_VILLAGE_TREE_CACHE)
+    return built
+
+
+def resolve_village_for_bucket(
+    state_slug: str, district_slug: str, tehsil_slug: str, bucket_points: list[dict]
+) -> dict:
+    """Resolve village_id & village_name for all points belonging to one tehsil."""
+    out = {}
+    try:
+        tree, geoms, records = _get_tehsil_village_tree(state_slug, district_slug, tehsil_slug)
+    except FileNotFoundError as exc:
+        msg = str(exc) or "Village boundary layer is not available for this tehsil."
+        code = "UPSTREAM_UNAVAILABLE" if "unavailable" in msg.lower() else "LAYER_NOT_PUBLISHED"
+        for p in bucket_points:
+            out[p["idx"]] = (None, msg, code)
+        return out
+
+    if tree is None or not geoms:
+        for p in bucket_points:
+            out[p["idx"]] = (
+                None,
+                "No village feature found for the given lat lon location.",
+                "VILLAGE_NOT_FOUND",
+            )
+        return out
+
+    for p in bucket_points:
+        rec = _query_polygon_tree(tree, geoms, records, Point(p["longitude"], p["latitude"]))
+        if rec is not None:
+            out[p["idx"]] = (rec, None, None)
+        else:
+            out[p["idx"]] = (
+                None,
+                "No village feature found for the given lat lon location.",
+                "VILLAGE_NOT_FOUND",
+            )
+    return out
+
+
+def lookup_village_by_latlon(lat: float, lon: float) -> tuple[dict | None, str | None, str | None, int]:
+    """
+    Single-point village lookup for ``GET /api/v2/get_villageid_by_latlon/``.
+    Returns ``(result_dict, error_message, error_code, http_status)``.
+    """
+    admin_info = get_location_info_by_lat_lon(lat, lon)
+    if hasattr(admin_info, "status_code"):
+        err_data = admin_info.data if hasattr(admin_info, "data") else {}
+        return (
+            None,
+            err_data.get("error") or "Unable to resolve admin boundary.",
+            err_data.get("code") or "UNKNOWN_LOCATION",
+            admin_info.status_code,
+        )
+
+    st_slug = valid_gee_text((admin_info.get("State") or "").lower())
+    dist_slug = valid_gee_text((admin_info.get("District") or "").lower())
+    teh_slug = valid_gee_text((admin_info.get("Tehsil") or "").lower())
+    pt = {"idx": 0, "latitude": lat, "longitude": lon}
+    res_map = resolve_village_for_bucket(st_slug, dist_slug, teh_slug, [pt])
+    rec, err_msg, err_code = res_map[0]
+    if rec is None:
+        http_code = 502 if err_code == "UPSTREAM_UNAVAILABLE" else 404
+        return None, err_msg, err_code, http_code
+
+    return (
+        {
+            "village_details": {
+                "State": admin_info.get("State", ""),
+                "District": admin_info.get("District", ""),
+                "Tehsil": admin_info.get("Tehsil", ""),
+                "village_id": rec["village_id"],
+                "village_name": rec["village_name"],
+            },
+            "village_field_hints": dict(VILLAGE_BY_LATLON_FIELD_HINTS),
+        },
+        None,
+        None,
+        200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Stage 4: Per-Tehsil Waterbody STRtree Lookup (LRU Cached)
 # ---------------------------------------------------------------------------
 
 
 def _get_tehsil_waterbody_tree(state_name: str, district_name: str, tehsil_name: str):
-    """
-    Load and LRU-cache ``(STRtree, geoms, records)`` for a tehsil's waterbodies.
-    """
+    """Load and LRU-cache ``(STRtree, geoms, records)`` for a tehsil's waterbodies."""
     from waterrejuvenation.utils import get_waterbody_geometries_data
 
     cache_key = (
@@ -776,10 +953,7 @@ def _get_tehsil_waterbody_tree(state_name: str, district_name: str, tehsil_name:
 def _nearest_waterbodies_from_tree(
     tree: STRtree, geoms: list, records: list, lat: float, lon: float, limit: int
 ) -> list[dict]:
-    """
-    Find exact geodesic nearest ``limit`` waterbodies using ``STRtree`` pruning
-    plus exact WGS84 ellipsoid distance (``pyproj.Geod.inv``).
-    """
+    """Find exact WGS84 geodesic nearest ``limit`` waterbodies using ``STRtree`` pruning."""
     if not geoms or tree is None:
         return []
 
@@ -799,16 +973,12 @@ def _nearest_waterbodies_from_tree(
     if n_total <= max(limit * 4, 30):
         candidate_indices = range(n_total)
     else:
-        # Step 1: exact Euclidean-nearest seed via STRtree to establish a tight geodesic radius
         k_seed = min(max(limit * 4, 25), n_total)
-        # Find nearest polygon first, then expand search box progressively until >= k_seed candidates
         nearest_idx = tree.nearest(query_pt)
         seed_indices = {int(nearest_idx)}
-        # Include any polygons directly covering/intersecting the point
         for raw_i in tree.query(query_pt):
             seed_indices.add(int(raw_i))
 
-        # Expand search box in degrees until we have enough candidates (or cover the tehsil)
         radius_deg = max(query_pt.distance(geoms[int(nearest_idx)]) * 1.5, 0.01)
         for _ in range(8):
             search_box = box(
@@ -821,8 +991,6 @@ def _nearest_waterbodies_from_tree(
                 break
             radius_deg *= 2.0
 
-        # Step 2: compute exact geodesic distance on seed set, then verify no polygon
-        # outside the seed box could beat the limit-th exact geodesic distance.
         seed_scored = []
         for i in seed_indices:
             d_m = _geodesic_dist_m(geoms[i])
@@ -831,8 +999,6 @@ def _nearest_waterbodies_from_tree(
 
         if len(seed_scored) >= limit:
             kth_dist_m = seed_scored[limit - 1][0]
-            # Conservative degree upper bound for geodesic distance at Indian latitudes
-            # (1 deg lat ~ 110.5 km; 1 deg lon ~ 111.3 * cos(lat) km)
             cos_lat = max(math.cos(math.radians(abs(lat))), 0.2)
             dlat = (kth_dist_m / 110500.0) * 1.05 + 1e-5
             dlon = (kth_dist_m / (111000.0 * cos_lat)) * 1.05 + 1e-5
@@ -862,10 +1028,7 @@ def resolve_waterbodies_for_bucket(
     *,
     limit: int = DEFAULT_WATERBODY_LIMIT,
 ) -> dict:
-    """
-    Resolve nearest waterbodies for all points belonging to one tehsil.
-    Returns ``{idx: (waterbodies_list_or_None, error_msg_or_None, error_code_or_None)}``.
-    """
+    """Resolve nearest waterbodies for all points belonging to one tehsil."""
     from waterrejuvenation.utils import (
         WaterbodyGeoServerError,
         WaterbodyLayerNotFoundError,
@@ -914,75 +1077,19 @@ def resolve_waterbodies_for_bucket(
 
 
 # ---------------------------------------------------------------------------
-# Main Batch Orchestrator
+# Per-Entity Batch Orchestrators (POST up to 500 points)
 # ---------------------------------------------------------------------------
 
 
-def execute_batch_latlon_lookup(
-    body: dict,
-    *,
-    soi_path=None,
-) -> dict:
-    """
-    Execute a unified batched lat/lon lookup for ``admin``, ``mws``, ``basin``,
-    and/or ``waterbodies``.
-    """
-    parsed_points, include_set, wb_limit = parse_batch_lookup_payload(body)
+def batch_lookup_admin_by_latlon(body: dict, *, soi_path=None) -> dict:
+    """Batch resolve SOI State/District/Tehsil for up to 500 coordinates."""
+    parsed_points = parse_batch_points(body)
+    tehsil_buckets, _ = _bucket_points_by_tehsil(parsed_points, soi_path=soi_path)
 
-    valid_points = [p for p in parsed_points if p["error"] is None]
-    admin_results = resolve_admins_bulk(valid_points, soi_path=soi_path)
-
-    # Group admin-resolved points by tehsil bucket
-    tehsil_buckets = defaultdict(list)  # (st_slug, dist_slug, teh_slug) -> [(p, admin_dict)]
-    tehsil_display_names = {}
-    for p in valid_points:
-        admin_dict, err_msg, err_code = admin_results.get(
-            p["idx"],
-            (None, "Latitude and longitude is not in SOI boundary.", "UNKNOWN_LOCATION"),
-        )
-        if admin_dict is None:
-            p["error"] = err_msg
-            p["code"] = err_code
-            continue
-        p["admin"] = admin_dict
-        st_slug = valid_gee_text(admin_dict["State"].lower())
-        dist_slug = valid_gee_text(admin_dict["District"].lower())
-        teh_slug = valid_gee_text(admin_dict["Tehsil"].lower())
-        bkey = (st_slug, dist_slug, teh_slug)
-        tehsil_buckets[bkey].append(p)
-        tehsil_display_names[bkey] = (
-            admin_dict["State"],
-            admin_dict["District"],
-            admin_dict["Tehsil"],
-        )
-
-    need_mws = "mws" in include_set or "basin" in include_set
-    need_wb = "waterbodies" in include_set
-
-    mws_by_idx = {}
-    wb_by_idx = {}
-
-    for bkey, bucket_points in tehsil_buckets.items():
-        st_slug, dist_slug, teh_slug = bkey
-        if need_mws:
-            mws_by_idx.update(
-                resolve_mws_for_bucket(st_slug, dist_slug, teh_slug, bucket_points)
-            )
-        if need_wb:
-            st_disp, dist_disp, teh_disp = tehsil_display_names[bkey]
-            wb_by_idx.update(
-                resolve_waterbodies_for_bucket(
-                    st_disp, dist_disp, teh_disp, bucket_points, limit=wb_limit
-                )
-            )
-
-    results_out = []
+    results = []
     resolved_count = 0
     error_count = 0
-    wb_units_present = set()
-
     for p in parsed_points:
-        idx = p["idx"]
         item = {
             "id": p["id"],
             "latitude": p["latitude"],
@@ -993,65 +1100,217 @@ def execute_batch_latlon_lookup(
             item["status"] = "error"
             item["code"] = p["code"]
             item["error"] = p["error"]
-            results_out.append(item)
+        else:
+            resolved_count += 1
+            item["status"] = "ok"
+            item["admin_details"] = p["admin"]
+        results.append(item)
+
+    return round_floats(
+        {
+            "total_points": len(parsed_points),
+            "resolved_count": resolved_count,
+            "error_count": error_count,
+            "tehsils_touched": len(tehsil_buckets),
+            "results": results,
+            "batch_field_hints": dict(BATCH_ADMIN_LATLON_FIELD_HINTS),
+        },
+        precision=6,
+    )
+
+
+def batch_lookup_mws_by_latlon(body: dict, *, soi_path=None) -> dict:
+    """Batch resolve MWS UID (+ watershed_code, basin/sub-basin, admin) for up to 500 points."""
+    parsed_points = parse_batch_points(body)
+    tehsil_buckets, _ = _bucket_points_by_tehsil(parsed_points, soi_path=soi_path)
+
+    mws_by_idx = {}
+    for (st_slug, dist_slug, teh_slug), bucket_points in tehsil_buckets.items():
+        mws_by_idx.update(
+            resolve_mws_for_bucket(st_slug, dist_slug, teh_slug, bucket_points)
+        )
+
+    results = []
+    resolved_count = 0
+    error_count = 0
+    for p in parsed_points:
+        item = {
+            "id": p["id"],
+            "latitude": p["latitude"],
+            "longitude": p["longitude"],
+        }
+        if p["error"] is not None:
+            error_count += 1
+            item["status"] = "error"
+            item["code"] = p["code"]
+            item["error"] = p["error"]
+            results.append(item)
             continue
 
-        partial_errors = {}
-        if "admin" in include_set:
-            item["admin"] = p["admin"]
-
-        if need_mws:
-            mws_rec, mws_err, mws_code = mws_by_idx.get(
-                idx, (None, "No MWS feature found for the given lat lon location.", "MWS_NOT_FOUND")
-            )
-            if mws_rec is not None:
-                if "mws" in include_set:
-                    item["mws_id"] = mws_rec["mws_id"]
-                    if mws_rec.get("watershed_code"):
-                        item["watershed_code"] = mws_rec["watershed_code"]
-                if "basin" in include_set:
-                    item["basin"] = _basin_dict_from_codes(
-                        mws_rec.get("bacode"), mws_rec.get("sbcode")
-                    )
-            else:
-                if "mws" in include_set:
-                    item["mws_id"] = None
-                    partial_errors["mws"] = {"code": mws_code, "error": mws_err}
-                if "basin" in include_set:
-                    item["basin"] = None
-                    partial_errors["basin"] = {"code": mws_code, "error": mws_err}
-
-        if need_wb:
-            wb_list, wb_err, wb_code = wb_by_idx.get(
-                idx, (None, "Waterbody layer is not available for this location.", "LAYER_NOT_PUBLISHED")
-            )
-            if wb_list is not None:
-                item["waterbodies"] = wb_list
-                for wb in wb_list:
-                    wb_units_present.update(wb.keys())
-            else:
-                item["waterbodies"] = None
-                partial_errors["waterbodies"] = {"code": wb_code, "error": wb_err}
-
-        if partial_errors:
-            item["status"] = "partial"
-            item["errors"] = partial_errors
-        else:
+        mws_rec, mws_err, mws_code = mws_by_idx.get(
+            p["idx"],
+            (None, "No MWS feature found for the given lat lon location.", "MWS_NOT_FOUND"),
+        )
+        if mws_rec is not None:
+            resolved_count += 1
             item["status"] = "ok"
-        resolved_count += 1
-        results_out.append(item)
+            item["admin_details"] = p["admin"]
+            item["mws_id"] = mws_rec["mws_id"]
+            if mws_rec.get("watershed_code"):
+                item["watershed_code"] = mws_rec["watershed_code"]
+            basin = _basin_dict_from_codes(mws_rec.get("bacode"), mws_rec.get("sbcode"))
+            if basin is not None:
+                item["basin"] = basin
+        else:
+            error_count += 1
+            item["status"] = "error"
+            item["admin_details"] = p["admin"]
+            item["mws_id"] = None
+            item["code"] = mws_code
+            item["error"] = mws_err
+        results.append(item)
+
+    return round_floats(
+        {
+            "total_points": len(parsed_points),
+            "resolved_count": resolved_count,
+            "error_count": error_count,
+            "tehsils_touched": len(tehsil_buckets),
+            "results": results,
+            "batch_field_hints": dict(BATCH_MWS_LATLON_FIELD_HINTS),
+        },
+        precision=6,
+    )
+
+
+def batch_lookup_village_by_latlon(body: dict, *, soi_path=None) -> dict:
+    """Batch resolve village_id & village_name (+ admin) for up to 500 points."""
+    parsed_points = parse_batch_points(body)
+    tehsil_buckets, _ = _bucket_points_by_tehsil(parsed_points, soi_path=soi_path)
+
+    village_by_idx = {}
+    for (st_slug, dist_slug, teh_slug), bucket_points in tehsil_buckets.items():
+        village_by_idx.update(
+            resolve_village_for_bucket(st_slug, dist_slug, teh_slug, bucket_points)
+        )
+
+    results = []
+    resolved_count = 0
+    error_count = 0
+    for p in parsed_points:
+        item = {
+            "id": p["id"],
+            "latitude": p["latitude"],
+            "longitude": p["longitude"],
+        }
+        if p["error"] is not None:
+            error_count += 1
+            item["status"] = "error"
+            item["code"] = p["code"]
+            item["error"] = p["error"]
+            results.append(item)
+            continue
+
+        v_rec, v_err, v_code = village_by_idx.get(
+            p["idx"],
+            (None, "No village feature found for the given lat lon location.", "VILLAGE_NOT_FOUND"),
+        )
+        if v_rec is not None:
+            resolved_count += 1
+            item["status"] = "ok"
+            item["admin_details"] = p["admin"]
+            item["village_id"] = v_rec["village_id"]
+            item["village_name"] = v_rec["village_name"]
+        else:
+            error_count += 1
+            item["status"] = "error"
+            item["admin_details"] = p["admin"]
+            item["village_id"] = None
+            item["village_name"] = None
+            item["code"] = v_code
+            item["error"] = v_err
+        results.append(item)
+
+    return round_floats(
+        {
+            "total_points": len(parsed_points),
+            "resolved_count": resolved_count,
+            "error_count": error_count,
+            "tehsils_touched": len(tehsil_buckets),
+            "results": results,
+            "batch_field_hints": dict(BATCH_VILLAGE_LATLON_FIELD_HINTS),
+        },
+        precision=6,
+    )
+
+
+def batch_lookup_waterbodies_by_latlon(body: dict, *, soi_path=None) -> dict:
+    """Batch resolve nearest surface waterbodies (+ geodesic distances) for up to 500 points."""
+    parsed_points = parse_batch_points(body)
+    wb_limit = _parse_waterbody_limit(body)
+    tehsil_buckets, tehsil_display_names = _bucket_points_by_tehsil(
+        parsed_points, soi_path=soi_path
+    )
+
+    wb_by_idx = {}
+    for bkey, bucket_points in tehsil_buckets.items():
+        st_disp, dist_disp, teh_disp = tehsil_display_names[bkey]
+        wb_by_idx.update(
+            resolve_waterbodies_for_bucket(
+                st_disp, dist_disp, teh_disp, bucket_points, limit=wb_limit
+            )
+        )
+
+    results = []
+    resolved_count = 0
+    error_count = 0
+    wb_units_present = set()
+
+    for p in parsed_points:
+        item = {
+            "id": p["id"],
+            "latitude": p["latitude"],
+            "longitude": p["longitude"],
+        }
+        if p["error"] is not None:
+            error_count += 1
+            item["status"] = "error"
+            item["code"] = p["code"]
+            item["error"] = p["error"]
+            results.append(item)
+            continue
+
+        wb_list, wb_err, wb_code = wb_by_idx.get(
+            p["idx"],
+            (None, "Waterbody layer is not available for this location.", "DATA_NOT_GENERATED"),
+        )
+        if wb_list is not None:
+            resolved_count += 1
+            item["status"] = "ok"
+            item["location"] = p["admin"]
+            item["waterbodies"] = wb_list
+            for wb in wb_list:
+                wb_units_present.update(wb.keys())
+        else:
+            error_count += 1
+            item["status"] = "error"
+            item["location"] = p["admin"]
+            item["waterbodies"] = None
+            item["code"] = wb_code
+            item["error"] = wb_err
+        results.append(item)
 
     payload = {
         "total_points": len(parsed_points),
         "resolved_count": resolved_count,
         "error_count": error_count,
         "tehsils_touched": len(tehsil_buckets),
-        "include": [k for k in VALID_INCLUDE_OPTIONS if k in include_set],
-        "results": results_out,
-        "batch_field_hints": dict(BATCH_LATLON_FIELD_HINTS),
+        "limit": wb_limit,
+        "results": results,
+        "batch_field_hints": dict(BATCH_WATERBODY_LATLON_FIELD_HINTS),
     }
 
-    if need_wb and wb_units_present:
+    if wb_units_present:
         wb_units = {}
         if "area" in wb_units_present:
             wb_units["area"] = "ha"

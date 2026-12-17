@@ -393,4 +393,25 @@ urlpatterns = [
         api.generate_forest_fringe,
         name="generate_forest_fringe",
     ),
+    # Local per-MWS yearly hazard resistance / resilience class-area endpoints.
+    path(
+        "generate_drought_rt_re/",
+        api.generate_drought_rt_re,
+        name="generate_drought_rt_re",
+    ),
+    path(
+        "generate_forest_fire_rt_re/",
+        api.generate_forest_fire_rt_re,
+        name="generate_forest_fire_rt_re",
+    ),
+    path(
+        "generate_rainfall_rt_re/",
+        api.generate_rainfall_rt_re,
+        name="generate_rainfall_rt_re",
+    ),
+    path(
+        "generate_high_wind_rt_re/",
+        api.generate_high_wind_rt_re,
+        name="generate_high_wind_rt_re",
+    ),
 ]

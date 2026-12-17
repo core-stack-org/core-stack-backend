@@ -151,6 +151,18 @@ from computing.forest_fringe.forest_fringe_local_compute import (
 from computing.tree_in_grassland.tree_in_grassland_local_compute import (
     generate_tree_in_grassland_local,
 )
+from computing.hazards.drought_sensitivity.drought_rt_re_vector_local import (
+    drought_rt_re_vector_local,
+)
+from computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local import (
+    forest_fire_rt_re_vector_local,
+)
+from computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (
+    rainfall_rt_re_vector_local,
+)
+from computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (
+    high_wind_rt_re_vector_local,
+)
 from stats_generator.utils import generate_stats_excel_file
 from utilities.gee_utils import valid_gee_text
 import os
@@ -384,6 +396,15 @@ LOCAL_TASK_REGISTRY = {
     "generate_drought_layer": calculate_drought_local,
     "drought_causality": drought_causality_local,
     "mws_drought_causality": drought_causality_local,
+    # Local per-MWS yearly hazard resistance / resilience class-area pipelines.
+    "drought_rt_re": drought_rt_re_vector_local,
+    "generate_drought_rt_re": drought_rt_re_vector_local,
+    "forest_fire_rt_re": forest_fire_rt_re_vector_local,
+    "generate_forest_fire_rt_re": forest_fire_rt_re_vector_local,
+    "rainfall_rt_re": rainfall_rt_re_vector_local,
+    "generate_rainfall_rt_re": rainfall_rt_re_vector_local,
+    "high_wind_rt_re": high_wind_rt_re_vector_local,
+    "generate_high_wind_rt_re": high_wind_rt_re_vector_local,
     # GEE-backed tasks that can be triggered from the local map
     # (nodes need "pass_gee_account_id": true).
     "ndvi_timeseries": ndvi_timeseries,

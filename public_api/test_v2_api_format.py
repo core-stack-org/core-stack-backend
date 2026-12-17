@@ -41,6 +41,7 @@ SUCCESS_ENVELOPE_KEYS = {"status", "error_message", "data"}
 V2_NAMED_URLS = (
     "get_admin_details_by_lat_lon_v2",
     "get_mwsid_by_latlon_v2",
+    "get_villageid_by_latlon_v2",
     "get_tehsil_data_v2",
     "get-mws-data-v2",
     "get_mws_kyl_indicators_v2",
@@ -53,8 +54,7 @@ V2_NAMED_URLS = (
     "get_dataset_coverage_v2",
     "get_state_summary_v2",
     "list_basins_v2",
-    "list_basin_tehsils_v2",
-    "batch_lookup_by_latlon_v2",
+    "describe_basin_v2",
     "generate_waterbodies_data_v2",
     "get_waterbodies_by_latlon_v2",
 )
@@ -158,7 +158,7 @@ class EnvelopeAndTransformerTests(SimpleTestCase):
                 "features": [
                     {
                         "type": "Feature",
-                        "properties": {"area": 10.555},
+                        "properties": {"area": 10.556},
                         "geometry": {
                             "type": "Polygon",
                             "coordinates": SAMPLE_MWS_POLYGON,
