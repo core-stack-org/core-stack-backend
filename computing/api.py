@@ -50,7 +50,7 @@ from nrm_app.settings import BASE_DIR, LOCAL_COMPUTE_API_URL
 from utilities.auth_check_decorator import api_security_check
 from utilities.constants import KML_PATH
 from utilities.gee_utils import check_gee_task_status, download_gee_layer
-from utilities.pipelines import api_request_payload
+from utilities.pipelines import api_request_payload, multilevel_api_request_payload
 from utilities.geoserver_sync_gate import parse_bool
 from utilities.layer_generation_mode import (
     require_local_tehsil_boundaries,
@@ -304,6 +304,21 @@ from .mws.mws_centroid import generate_mws_centroid_data
 from .misc.facilities.pipeline import generate_facilities_proximity_task
 from .misc.antyodaya import generate_antyodaya_layer_task
 from .misc.livestocks import generate_livestocks_layer_task
+from .misc.pm25 import generate_pm25_layer_task, run_pm25_request
+from .misc.rwi import generate_rwi_layer_task, run_rwi_request
+from .misc.viirs_nightlights import (
+    generate_viirs_nightlights_layer_task,
+    run_viirs_nightlights_request,
+)
+from .misc.vcf_forest import generate_vcf_forest_layer_task, run_vcf_forest_request
+from .misc.secc_consumption import (
+    generate_secc_consumption_layer_task,
+    run_secc_consumption_request,
+)
+from .misc.economic_census import (
+    generate_economic_census_layer_task,
+    run_economic_census_request,
+)
 from .misc.digital_elevation_model import generate_dem_layer
 from .misc.canal_layer import canal_vector
 from .STAC_specs.stac_collection import generate_stac_collection_task
@@ -3122,6 +3137,102 @@ def generate_livestocks(request):
     except Exception as e:
         logger.exception("Exception in generate_livestocks api")
         return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def _dispatch_multilevel_shrug_api(request, task_fn, run_fn, api_label):
+    logger.info("Inside %s API.", api_label)
+    try:
+        raw_body = (
+            request.data.dict()
+            if hasattr(request.data, "dict")
+            else dict(request.data)
+        )
+        payload = multilevel_api_request_payload(raw_body, overwrite=True)
+        if payload.get("return_result"):
+            result = run_fn(payload)
+            return Response(
+                {"Success": "Completed", "request": payload, "result": result},
+                status=status.HTTP_200_OK,
+            )
+        task_fn.apply_async(kwargs={"payload": payload}, queue="nrm")
+        return Response(
+            {"Success": "Successfully initiated", "request": payload},
+            status=status.HTTP_200_OK,
+        )
+    except ValueError as e:
+        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        logger.exception("Exception in %s api", api_label)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def generate_pm25(request):
+    return _dispatch_multilevel_shrug_api(
+        request, generate_pm25_layer_task, run_pm25_request, "generate_pm25"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def generate_rwi(request):
+    return _dispatch_multilevel_shrug_api(
+        request,
+        generate_rwi_layer_task,
+        run_rwi_request,
+        "generate_rwi",
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def generate_viirs_nightlights(request):
+    return _dispatch_multilevel_shrug_api(
+        request,
+        generate_viirs_nightlights_layer_task,
+        run_viirs_nightlights_request,
+        "generate_viirs_nightlights",
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def generate_vcf_forest(request):
+    return _dispatch_multilevel_shrug_api(
+        request,
+        generate_vcf_forest_layer_task,
+        run_vcf_forest_request,
+        "generate_vcf_forest",
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def generate_secc_consumption(request):
+    return _dispatch_multilevel_shrug_api(
+        request,
+        generate_secc_consumption_layer_task,
+        run_secc_consumption_request,
+        "generate_secc_consumption",
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def generate_economic_census(request):
+    return _dispatch_multilevel_shrug_api(
+        request,
+        generate_economic_census_layer_task,
+        run_economic_census_request,
+        "generate_economic_census",
+    )
 
 
 @api_view(["POST"])

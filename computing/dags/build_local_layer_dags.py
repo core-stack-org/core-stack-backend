@@ -50,6 +50,12 @@ NODE_META = {
     "aquifer_vector": ("Aquifer_Vector", "Aquifer_Vector_Asset", "Generates the aquifer vector layer from local watershed geometry."),
     "generate_livestocks": ("Livestock", "Livestock_Asset", "Generates livestock census statistics from local admin geometry."),
     "generate_antyodaya": ("Antyodaya", "Antyodaya_Asset", "Generates Mission Antyodaya statistics from local admin geometry."),
+    "generate_pm25": ("PM25_Pollution", "PM25_Asset", "Generates SHRUG PM2.5 air pollution indicators from local admin geometry."),
+    "generate_rwi": ("RWI_Population", "RWI_Asset", "Generates SHRUG Relative Wealth Index and 2021 population indicators from local admin geometry."),
+    "generate_viirs_nightlights": ("VIIRS_NightLights", "VIIRS_Asset", "Generates SHRUG VIIRS annual night-time lights indicators from local admin geometry."),
+    "generate_vcf_forest": ("VCF_Tree_Cover", "VCF_Asset", "Generates SHRUG MODIS VCF tree cover indicators from local admin geometry."),
+    "generate_secc_consumption": ("SECC_Consumption", "SECC_Consumption_Asset", "Generates SHRUG SECC consumption and poverty indicators from local admin geometry."),
+    "generate_economic_census": ("Economic_Census_2013", "EC13_Asset", "Generates SHRUG 2013 Economic Census indicators from local admin geometry."),
     "generate_density_vector": ("Drainage_Density", "Drainage_Density_Asset", "Generates the drainage density layer from local watershed geometry."),
     "generate_river_data": ("River", "River_Asset", "Generates the river vector layer from local watershed geometry."),
     "generate_canal_vector": ("Canal", "Canal_Asset", "Generates the canal vector layer from local watershed geometry."),
@@ -74,7 +80,17 @@ NODE_META = {
 
 # nodes whose implicit (no depends_on) input is admin geometry rather than
 # the precomputed watershed boundary
-ADMIN_ROOT_NODES = {"generate_livestocks", "generate_antyodaya", "generate_facilities_proximity"}
+ADMIN_ROOT_NODES = {
+    "generate_livestocks",
+    "generate_antyodaya",
+    "generate_facilities_proximity",
+    "generate_pm25",
+    "generate_rwi",
+    "generate_viirs_nightlights",
+    "generate_vcf_forest",
+    "generate_secc_consumption",
+    "generate_economic_census",
+}
 
 DEFAULT_ROOT_DATASET = "MWS_Boundaries"
 ADMIN_ROOT_DATASET = "Admin_Boundary_Asset"

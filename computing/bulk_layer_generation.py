@@ -67,6 +67,36 @@ STANDARD_PIPELINES = {
         _standard_payload,
         ("Livestock Census 2019",),
     ),
+    "pm25": PipelineSpec(
+        "computing.misc.pm25.run_pm25_request",
+        _standard_payload,
+        ("SHRUG PM2.5 Air Pollution",),
+    ),
+    "rwi": PipelineSpec(
+        "computing.misc.rwi.run_rwi_request",
+        _standard_payload,
+        ("SHRUG Relative Wealth Index and Population 2021",),
+    ),
+    "viirs_nightlights": PipelineSpec(
+        "computing.misc.viirs_nightlights.run_viirs_nightlights_request",
+        _standard_payload,
+        ("SHRUG VIIRS Night Lights",),
+    ),
+    "vcf_forest": PipelineSpec(
+        "computing.misc.vcf_forest.run_vcf_forest_request",
+        _standard_payload,
+        ("SHRUG VCF Tree Cover",),
+    ),
+    "secc_consumption": PipelineSpec(
+        "computing.misc.secc_consumption.run_secc_consumption_request",
+        _standard_payload,
+        ("SHRUG SECC Consumption and Poverty",),
+    ),
+    "economic_census": PipelineSpec(
+        "computing.misc.economic_census.run_economic_census_request",
+        _standard_payload,
+        ("SHRUG Economic Census 2013",),
+    ),
 }
 
 LOCAL_TASK_DATASETS = {
@@ -213,6 +243,24 @@ LOCAL_TASK_DATASETS = {
     "computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local.high_wind_rt_re_vector_local": (
         "High Wind Resistance Resilience",
     ),
+    "computing.misc.pm25.pipeline.generate_pm25_layer_task": (
+        "SHRUG PM2.5 Air Pollution",
+    ),
+    "computing.misc.rwi.pipeline.generate_rwi_layer_task": (
+        "SHRUG Relative Wealth Index and Population 2021",
+    ),
+    "computing.misc.viirs_nightlights.pipeline.generate_viirs_nightlights_layer_task": (
+        "SHRUG VIIRS Night Lights",
+    ),
+    "computing.misc.vcf_forest.pipeline.generate_vcf_forest_layer_task": (
+        "SHRUG VCF Tree Cover",
+    ),
+    "computing.misc.secc_consumption.pipeline.generate_secc_consumption_layer_task": (
+        "SHRUG SECC Consumption and Poverty",
+    ),
+    "computing.misc.economic_census.pipeline.generate_economic_census_layer_task": (
+        "SHRUG Economic Census 2013",
+    ),
 }
 
 # Task-to-dataset mappings used by get_layer_sync_filter when a pipeline is
@@ -239,6 +287,24 @@ SYNC_TASK_DATASETS = {
     "computing.misc.livestocks.pipeline.generate_livestocks_layer_task": (
         "Livestock Census",
         "Livestock Census 2019",
+    ),
+    "computing.misc.pm25.pipeline.generate_pm25_layer_task": (
+        "SHRUG PM2.5 Air Pollution",
+    ),
+    "computing.misc.rwi.pipeline.generate_rwi_layer_task": (
+        "SHRUG Relative Wealth Index and Population 2021",
+    ),
+    "computing.misc.viirs_nightlights.pipeline.generate_viirs_nightlights_layer_task": (
+        "SHRUG VIIRS Night Lights",
+    ),
+    "computing.misc.vcf_forest.pipeline.generate_vcf_forest_layer_task": (
+        "SHRUG VCF Tree Cover",
+    ),
+    "computing.misc.secc_consumption.pipeline.generate_secc_consumption_layer_task": (
+        "SHRUG SECC Consumption and Poverty",
+    ),
+    "computing.misc.economic_census.pipeline.generate_economic_census_layer_task": (
+        "SHRUG Economic Census 2013",
     ),
 }
 
