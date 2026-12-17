@@ -80,18 +80,25 @@ from .gen_mws_report import (
     get_ndvi_trend,
 )
 from .gen_tehsil_report import (
+    load_kyl_filter_data,
+    load_kyl_village_data,
     get_tehsil_data,
     get_pattern_intensity,
     get_agri_water_stress_data,
     get_agri_water_drought_data,
     get_agri_water_irrigation_data,
     get_agri_low_yield_data,
+    get_tehsil_siltation_data,
+    get_tehsil_water_scarcity_data,
+    get_tehsil_fodder_risk_data,
+    get_tehsil_soil_health_data,
     get_forest_degrad_data,
     get_mining_presence_data,
     get_socio_economic_caste_data,
     get_socio_economic_nrega_data,
     get_fishery_water_potential_data,
     get_agroforestry_transition_data,
+    get_water_security_safety_domestic_use_data,
 )
 from .gen_village_report import (
     load_block_sheets,
@@ -614,9 +621,20 @@ def generate_tehsil_report(request):
             result["state"], result["district"], result["block"]
         )
 
+        # ? Load KYL MWS and village indicator data once for this request
+        kyl_mws_data = load_kyl_filter_data(
+            result["state"], result["district"], result["block"]
+        )
+        kyl_village_data = load_kyl_village_data(
+            result["state"], result["district"], result["block"]
+        )
+
         # ? Pattern intensity
         mws_pattern_intensity_with_active_pattern = get_pattern_intensity(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
 
         mws_pattern_intensity = mws_pattern_intensity_with_active_pattern.get(
@@ -633,34 +651,90 @@ def generate_tehsil_report(request):
 
         # ? Agriculture data
         groundwater_stress = get_agri_water_stress_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         high_drought_incidence, weighted_drought_timeline = get_agri_water_drought_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         high_irrigation_risk, irrigation_timeline = get_agri_water_irrigation_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         low_yield, yield_sankey = get_agri_low_yield_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+        )
+        siltation = get_tehsil_siltation_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+        )
+        soil_health = get_tehsil_soil_health_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+        )
+        water_scarcity = get_tehsil_water_scarcity_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+        )
+        fodder_risk = get_tehsil_fodder_risk_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         forest_degradation, forest_sankey = get_forest_degrad_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+            kyl_village_data=kyl_village_data,
         )
         mining_presence, mining_pie = get_mining_presence_data(
             result["state"], result["district"], result["block"]
         )
         socio_caste, caste_pie = get_socio_economic_caste_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+            kyl_village_data=kyl_village_data,
         )
-        socio_nrega, nrega_pie = get_socio_economic_nrega_data(
-            result["state"], result["district"], result["block"]
+        health_data = get_water_security_safety_domestic_use_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
+        # socio_nrega, nrega_pie = get_socio_economic_nrega_data(
+        #     result["state"], result["district"], result["block"]
+        # )
         fishery_potential, fishery_timeline = get_fishery_water_potential_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         agroforestry_transition, agroforestry_sankey = get_agroforestry_transition_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
 
         # print("Active Patterns", active_pattern)
@@ -689,6 +763,10 @@ def generate_tehsil_report(request):
             "drought_timeline_json": json.dumps(weighted_drought_timeline),
             "high_irrigation_risk_json": json.dumps(high_irrigation_risk),
             "irrigation_timeline_json": json.dumps(irrigation_timeline),
+            "soil_health_json": json.dumps(soil_health),
+            "siltation_json": json.dumps(siltation),
+            "water_scarcity_json": json.dumps(water_scarcity),
+            "fodder_risk_json": json.dumps(fodder_risk),
             "low_yield_json": json.dumps(low_yield),
             "yield_sankey_json": json.dumps(yield_sankey),
             "forest_degradation_json": json.dumps(forest_degradation),
@@ -696,9 +774,10 @@ def generate_tehsil_report(request):
             "mining_presence_json": json.dumps(mining_presence),
             "mining_pie_json": json.dumps(mining_pie),
             "socio_caste_json": json.dumps(socio_caste),
+            "health_data_json": json.dumps(health_data),
             "caste_pie_json": json.dumps(caste_pie),
-            "socio_nrega_json": json.dumps(socio_nrega),
-            "nrega_pie_json": json.dumps(nrega_pie),
+            # "socio_nrega_json": json.dumps(socio_nrega),
+            # "nrega_pie_json": json.dumps(nrega_pie),
             "fishery_potential_json": json.dumps(fishery_potential),
             "fishery_timeline_json": json.dumps(fishery_timeline),
             "agroforestry_transition_json": json.dumps(agroforestry_transition),
@@ -729,9 +808,20 @@ def generate_tehsil_patterns_data(request):
             result["state"], result["district"], result["block"]
         )
 
+        # ? Load KYL MWS and village indicator data once for this request
+        kyl_mws_data = load_kyl_filter_data(
+            result["state"], result["district"], result["block"]
+        )
+        kyl_village_data = load_kyl_village_data(
+            result["state"], result["district"], result["block"]
+        )
+
         # ? Pattern intensity
         mws_pattern_intensity_with_active_pattern = get_pattern_intensity(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
 
         mws_pattern_intensity = mws_pattern_intensity_with_active_pattern.get(
@@ -748,34 +838,72 @@ def generate_tehsil_patterns_data(request):
 
         # ? Agriculture data
         groundwater_stress = get_agri_water_stress_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         high_drought_incidence, weighted_drought_timeline = get_agri_water_drought_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         high_irrigation_risk, irrigation_timeline = get_agri_water_irrigation_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         low_yield, yield_sankey = get_agri_low_yield_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+        )
+        siltation = get_tehsil_siltation_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         forest_degradation, forest_sankey = get_forest_degrad_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+            kyl_village_data=kyl_village_data,
         )
         mining_presence, mining_pie = get_mining_presence_data(
             result["state"], result["district"], result["block"]
         )
         socio_caste, caste_pie = get_socio_economic_caste_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
+            kyl_village_data=kyl_village_data,
         )
-        socio_nrega, nrega_pie = get_socio_economic_nrega_data(
-            result["state"], result["district"], result["block"]
+        health_data = get_water_security_safety_domestic_use_data(
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
+        # socio_nrega, nrega_pie = get_socio_economic_nrega_data(
+        #     result["state"], result["district"], result["block"]
+        # )
         fishery_potential, fishery_timeline = get_fishery_water_potential_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
         agroforestry_transition, agroforestry_sankey = get_agroforestry_transition_data(
-            result["state"], result["district"], result["block"]
+            result["state"],
+            result["district"],
+            result["block"],
+            kyl_mws_data=kyl_mws_data,
         )
 
         # print("Active Patterns", active_pattern)
@@ -811,9 +939,10 @@ def generate_tehsil_patterns_data(request):
             "mining_presence_json": json.dumps(mining_presence),
             "mining_pie_json": json.dumps(mining_pie),
             "socio_caste_json": json.dumps(socio_caste),
+            "health_data_json": json.dumps(health_data),
             "caste_pie_json": json.dumps(caste_pie),
-            "socio_nrega_json": json.dumps(socio_nrega),
-            "nrega_pie_json": json.dumps(nrega_pie),
+            # "socio_nrega_json": json.dumps(socio_nrega),
+            # "nrega_pie_json": json.dumps(nrega_pie),
             "fishery_potential_json": json.dumps(fishery_potential),
             "fishery_timeline_json": json.dumps(fishery_timeline),
             "agroforestry_transition_json": json.dumps(agroforestry_transition),
