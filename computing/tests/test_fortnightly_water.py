@@ -8,6 +8,7 @@ from computing.fortnightly_water.water import (
     DATASET_NAME,
     GEOSERVER_STYLE,
     GEOSERVER_WORKSPACE,
+    _latest_lulc_years,
     _resolve_time_window,
     generate_fortnightly_water,
 )
@@ -32,6 +33,21 @@ class FortnightlyWaterTests(SimpleTestCase):
         )
         with self.assertRaises(ValueError):
             _resolve_time_window(start_date="2024-05-31", end_date="2023-06-01")
+
+    def test_latest_lulc_years_uses_end_year_reference(self):
+        existing = {2020, 2021, 2022, 2023, 2024}
+        with patch(
+            "computing.fortnightly_water.water.is_gee_asset_exists",
+            side_effect=lambda path: any(f"_{y}_{y + 1}" in path for y in existing),
+        ):
+            self.assertEqual(
+                _latest_lulc_years(end_year=2023, n=3), [2021, 2022, 2023]
+            )
+            self.assertEqual(
+                _latest_lulc_years(end_year=2025, n=3), [2022, 2023, 2024]
+            )
+        with self.assertRaises(ValueError):
+            _latest_lulc_years(end_year=None, n=3)
 
     def test_registered_in_gee_task_registry(self):
         self.assertIs(
@@ -67,14 +83,16 @@ class FortnightlyWaterTests(SimpleTestCase):
         "computing.fortnightly_water.water.get_gee_dir_path",
         return_value="projects/ee-test/assets/apps/mws/west_bengal/jalpaiguri/mal/",
     )
+    @patch("computing.fortnightly_water.water.lulc_water_mask")
     @patch("computing.fortnightly_water.water.water")
     @patch("computing.fortnightly_water.water.ee_initialize")
     @patch("computing.fortnightly_water.water.ee")
-    def test_tehsil_pipeline_exports_and_syncs(
+    def test_tehsil_pipeline_exports_and_syncs_with_lulc_mask(
         self,
         mock_ee,
         mock_ee_init,
         mock_water,
+        mock_lulc_mask,
         _mock_dir_path,
         _mock_exists,
         mock_export,
@@ -87,6 +105,8 @@ class FortnightlyWaterTests(SimpleTestCase):
         mock_sync_geoserver,
         mock_update_sync,
     ):
+        fake_mask = MagicMock()
+        mock_lulc_mask.return_value = (fake_mask, [2022, 2023, 2024])
         fake_img = MagicMock()
         fake_img.set.return_value = fake_img
         mock_water.return_value = fake_img
@@ -103,7 +123,12 @@ class FortnightlyWaterTests(SimpleTestCase):
 
         self.assertTrue(result)
         mock_ee_init.assert_called_once_with(7)
-        expected_name = "fortnightly_water_jalpaiguri_mal_both_20230701_20240630"
+        mock_lulc_mask.assert_called_once()
+        self.assertEqual(mock_lulc_mask.call_args.kwargs["end_year"], 2023)
+        self.assertIs(mock_water.call_args.kwargs["water_mask"], fake_mask)
+        expected_name = (
+            "fortnightly_water_jalpaiguri_mal_lulc_mask_both_20230701_20240630"
+        )
         expected_asset = (
             f"projects/ee-test/assets/apps/mws/west_bengal/jalpaiguri/mal/{expected_name}"
         )
@@ -113,6 +138,10 @@ class FortnightlyWaterTests(SimpleTestCase):
         mock_make_public.assert_called_once_with(expected_asset)
         mock_save_db.assert_called_once()
         self.assertEqual(mock_save_db.call_args.kwargs["dataset_name"], DATASET_NAME)
+        self.assertEqual(
+            mock_save_db.call_args.kwargs["misc"]["lulc_mask_years"],
+            ["2022_2023", "2023_2024", "2024_2025"],
+        )
         mock_sync_gcs.assert_called_once()
         mock_sync_geoserver.assert_called_once_with(
             GEOSERVER_WORKSPACE,
@@ -149,6 +178,7 @@ class FortnightlyWaterTests(SimpleTestCase):
             self.assertEqual(kwargs["layer"], "both")
             self.assertIs(kwargs["weeks_only"], False)
             self.assertIs(kwargs["built_up_rule"], True)
+            self.assertIs(kwargs["use_lulc_water_mask"], True)
             self.assertIs(kwargs["overwrite"], True)
 
     def test_api_rejects_local_compute_and_missing_dates(self):

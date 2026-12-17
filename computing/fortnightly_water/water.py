@@ -40,7 +40,12 @@ from computing.models import Dataset, LayerType
 from computing.utils import save_layer_info_to_db, update_layer_sync_status
 from gee_computing.models import GEEAccount
 from nrm_app.celery import app
-from utilities.constants import AEZ, GEE_PATHS
+from utilities.constants import (
+    AEZ,
+    GEE_PATHS,
+    LulcClass,
+    PAN_INDIA_LULC_V4_DATASET,
+)
 from utilities.gee_utils import (
     check_task_status,
     ee_initialize,
@@ -91,6 +96,15 @@ WORLDCOVER = (
 )
 GAUL = "FAO/GAUL/2015/level2"  # district boundaries
 SMALL_KM2 = 25  # below this the GeoTIFF downloads straight away
+
+LULC_START_YEAR = 2017
+LULC_MASK_YEARS_COUNT = 3
+LULC_WATER_CLASSES = (
+    int(LulcClass.KHARIF_WATER),
+    int(LulcClass.KHARIF_RABI_WATER),
+    int(LulcClass.KHARIF_RABI_ZAID_WATER),
+)
+NEIGHBOURHOOD_BUFFER_M = 30  # covers the 20 m (5x5) kernel in with_means with grid-shift margin
 
 
 # ----------------------------- setup -----------------------------
@@ -266,9 +280,13 @@ def _water(img, entry):
     return out
 
 
-def water_band(ee, region, slot, model, built_up_rule=False):
+def water_band(
+    ee, region, slot, model, built_up_rule=False, mask=None, feature_mask=None
+):
     """One fortnight: 1 water, 0 not, 255 nothing to go on."""
     img, has_opt, has_sar = features(ee, region, *slot)
+    if feature_mask is not None:
+        img = img.updateMask(feature_mask)
     img = with_means(
         ee,
         img,
@@ -289,7 +307,8 @@ def water_band(ee, region, slot, model, built_up_rule=False):
         built_up_rule
     ):  # optional: WorldCover built-up is never water (cleaner towns, one more input)
         verdict = verdict.where(ee.Image(WORLDCOVER).select("Map").eq(50).unmask(0), 0)
-    return verdict.where(sar.Not().And(opt.Not()), NODATA).toUint8()
+    out = verdict.where(sar.Not().And(opt.Not()), NODATA).toUint8()
+    return out.updateMask(mask) if mask is not None else out
 
 
 # ----------------------------- the series -----------------------------
@@ -317,7 +336,75 @@ def correct(bands, window=WINDOW):
     return out
 
 
-def where_layer(ee, start, end, layer="both"):
+def _latest_lulc_years(end_year, n=LULC_MASK_YEARS_COUNT):
+    """Return the latest `n` available Pan-India LULC v4 agricultural start-years up to `end_year`."""
+    if end_year is None:
+        raise ValueError(
+            "end_year is required to resolve the latest LULC water-mask years."
+        )
+    upper = int(end_year)
+    found = []
+    for y in range(upper, LULC_START_YEAR - 1, -1):
+        asset_id = f"{PAN_INDIA_LULC_V4_DATASET}{y}_{y + 1}"
+        if is_gee_asset_exists(asset_id):
+            found.append(y)
+            if len(found) == n:
+                break
+    if not found:
+        raise ValueError(
+            f"No Pan-India LULC v4 assets found at or before {upper}_{upper + 1} "
+            f"under {PAN_INDIA_LULC_V4_DATASET}<year>_<year+1>."
+        )
+    return sorted(found)
+
+
+def lulc_water_mask(
+    ee, region=None, end_year=None, years=None, n_years=LULC_MASK_YEARS_COUNT
+):
+    """Self-masked binary water mask from the mode of the latest `n_years` Pan-India LULC v4 maps up to `end_year`.
+
+    Each year is remapped to binary water (classes 2, 3, 4 -> 1, else 0) before taking
+    the mode across years so multi-class ties cannot average into false water classes.
+    """
+    selected_years = (
+        sorted(int(y) for y in years)
+        if years is not None
+        else _latest_lulc_years(end_year=end_year, n=n_years)
+    )
+    print(
+        "Using Pan-India LULC v4 years for water mask:",
+        [f"{y}_{y + 1}" for y in selected_years],
+    )
+    first_proj = (
+        ee.Image(
+            f"{PAN_INDIA_LULC_V4_DATASET}{selected_years[0]}_{selected_years[0] + 1}"
+        )
+        .select("predicted_label")
+        .projection()
+    )
+    water_classes = list(LULC_WATER_CLASSES)
+    water_ones = [1] * len(water_classes)
+    yearly_binary = [
+        ee.Image(f"{PAN_INDIA_LULC_V4_DATASET}{y}_{y + 1}")
+        .select("predicted_label")
+        .unmask(0)
+        .remap(water_classes, water_ones, 0)
+        .toByte()
+        .rename("water_mask")
+        for y in selected_years
+    ]
+    mode_img = (
+        ee.ImageCollection(yearly_binary)
+        .reduce(ee.Reducer.mode())
+        .setDefaultProjection(first_proj)
+        .eq(1)
+    )
+    if region is not None:
+        mode_img = mode_img.clip(region)
+    return mode_img.selfMask(), selected_years
+
+
+def where_layer(ee, start, end, layer="both", region=None):
     """Where water may be: Dynamic World water in any scene and/or IndiaSAT water, over the range and the
     4 years before it, and no more than 20 m above the nearest stream."""
     start, end = _d(start), _d(end)
@@ -328,9 +415,11 @@ def where_layer(ee, start, end, layer="both"):
     )
     parts = []
     if layer in ("dw", "both"):
+        dw_col = ee.ImageCollection(DW)
+        if region is not None:
+            dw_col = dw_col.filterBounds(region)
         parts.append(
-            ee.ImageCollection(DW)
-            .filterDate(str(first), str(end + timedelta(days=1)))
+            dw_col.filterDate(str(first), str(end + timedelta(days=1)))
             .select("label")
             .map(lambda i: i.eq(0).toByte().rename("where"))
             .merge(ee.ImageCollection([ee.Image.constant(0).toByte().rename("where")]))
@@ -358,29 +447,60 @@ def where_layer(ee, start, end, layer="both"):
 
 
 def water(
-    ee, region, start, end, layer="none", model=None, window=WINDOW, built_up_rule=False
+    ee,
+    region,
+    start,
+    end,
+    layer="none",
+    model=None,
+    window=WINDOW,
+    built_up_rule=False,
+    water_mask=None,
 ):
     """The fortnight stack for one region and range: one band per asked slot, named by its dates.
-    window=None skips the correction."""
+    window=None skips the correction. `water_mask` restricts computation and output to masked water pixels."""
     model = model or load_model()
     pad = PAD if window else 0
+    feature_mask = (
+        water_mask.unmask(0)
+        .focal_max(
+            radius=NEIGHBOURHOOD_BUFFER_M,
+            kernelType="square",
+            units="meters",
+        )
+        .selfMask()
+        if water_mask is not None
+        else None
+    )
     raw = [
-        water_band(ee, region, sl, model, built_up_rule)
+        water_band(
+            ee,
+            region,
+            sl,
+            model,
+            built_up_rule=built_up_rule,
+            mask=water_mask,
+            feature_mask=feature_mask,
+        )
         for sl in padded(start, end, pad)
     ]
     bands = correct(raw, window) if window else raw
     bands = bands[pad : len(bands) - pad] if pad else bands
     if layer != "none":
-        where = where_layer(ee, start, end, layer)
+        where = where_layer(ee, start, end, layer, region=region)
         bands = [b.where(where.Not().And(b.neq(NODATA)), 0) for b in bands]
-    return ee.Image.cat(
+    stack = ee.Image.cat(
         [b.rename(label(s, e)) for b, (s, e, _) in zip(bands, slots(start, end))]
-    ).clip(region)
+    )
+    if water_mask is not None:
+        stack = stack.updateMask(water_mask)
+    return stack.clip(region)
 
 
 def weeks_of_water(stack):
     """Weeks of water (2 per wet fortnight) and weeks observed, per pixel."""
     stack = stack.select("f.*")
+    mask = stack.select(0).mask()
     return (
         stack.eq(1)
         .reduce("sum")
@@ -388,6 +508,7 @@ def weeks_of_water(stack):
         .rename("water_weeks")
         .addBands(stack.neq(NODATA).reduce("sum").multiply(2).rename("observed_weeks"))
         .toUint8()
+        .updateMask(mask)
     )
 
 
@@ -526,8 +647,11 @@ def fortnightly_water_for_AEZ(
     layer="none",
     weeks_only=False,
     built_up_rule=False,
+    use_lulc_water_mask=True,
+    lulc_mask_years=None,
     gee_account_id=7,
     overwrite=False,
+    wait_for_export=True,
 ):
     """Run the fortnightly water GEE export for an Agro-Ecological Zone (GEE asset only)."""
     ee_initialize(gee_account_id)
@@ -544,11 +668,14 @@ def fortnightly_water_for_AEZ(
         layer=layer,
         weeks_only=weeks_only,
         built_up_rule=built_up_rule,
+        use_lulc_water_mask=use_lulc_water_mask,
+        lulc_mask_years=lulc_mask_years,
         app_type="fortnightly_water",
         gee_account_id=gee_account_id,
         sync_to_db=False,
         sync_to_geoserver=False,
         overwrite=overwrite,
+        wait_for_export=wait_for_export,
     )
 
 
@@ -574,11 +701,14 @@ def generate_fortnightly_water(
     model=MODEL,
     weeks_only=False,
     built_up_rule=False,
+    use_lulc_water_mask=True,
+    lulc_mask_years=None,
     app_type="MWS",
     gee_account_id=None,
     sync_to_db=True,
     sync_to_geoserver=True,
     overwrite=False,
+    wait_for_export=True,
 ):
     """Generate fortnightly water raster at 10 m on GEE and sync to DB, GCS, and GeoServer."""
     if layer not in LAYERS:
@@ -636,10 +766,11 @@ def generate_fortnightly_water(
         asset_path = f"projects/{gee_obj.name}/assets/"
 
     prefix = "fortnightly_water_weeks" if weeks_only else "fortnightly_water"
+    mask_tag = "_lulc_mask" if use_lulc_water_mask else ""
     layer_tag = f"_{layer}" if layer != "none" else ""
     start_tag = start_str.replace("-", "")
     end_tag = end_str.replace("-", "")
-    description = f"{prefix}_{asset_suffix}{layer_tag}_{start_tag}_{end_tag}"
+    description = f"{prefix}_{asset_suffix}{mask_tag}{layer_tag}_{start_tag}_{end_tag}"
     layer_name = description
     asset_id = get_gee_dir_path(asset_folder_list, asset_path=asset_path) + description
 
@@ -657,7 +788,17 @@ def generate_fortnightly_water(
         time.sleep(2)
         asset_exists = False
 
+    mask_years_used = []
     if not asset_exists:
+        mask_img = None
+        if use_lulc_water_mask:
+            mask_img, mask_years_used = lulc_water_mask(
+                ee,
+                region=region_geom,
+                end_year=resolved_end_year,
+                years=lulc_mask_years,
+            )
+
         loaded_model = model if isinstance(model, dict) else load_model(model or MODEL)
         img = water(
             ee,
@@ -667,6 +808,7 @@ def generate_fortnightly_water(
             layer=layer,
             model=loaded_model,
             built_up_rule=built_up_rule,
+            water_mask=mask_img,
         )
         if weeks_only:
             img = weeks_of_water(img)
@@ -677,6 +819,10 @@ def generate_fortnightly_water(
                 "layer": layer,
                 "weeks_only": int(bool(weeks_only)),
                 "built_up_rule": int(bool(built_up_rule)),
+                "use_lulc_water_mask": int(bool(use_lulc_water_mask)),
+                "lulc_mask_years": ",".join(
+                    f"{y}_{y + 1}" for y in mask_years_used
+                ),
                 "band_names": ",".join(band_names),
             }
         )
@@ -689,6 +835,8 @@ def generate_fortnightly_water(
             region=region_geom,
             crs="EPSG:4326",
         )
+        if not wait_for_export and not sync_to_geoserver and not sync_to_db:
+            return task_id, asset_id
         if task_id:
             check_task_status([task_id])
             print("Fortnightly Water raster exported to GEE.")
@@ -704,6 +852,8 @@ def generate_fortnightly_water(
         layer=layer,
         weeks_only=weeks_only,
         built_up_rule=built_up_rule,
+        use_lulc_water_mask=use_lulc_water_mask,
+        lulc_mask_years=mask_years_used,
         band_names=band_names,
         state=state,
         district=district,
@@ -725,6 +875,8 @@ def _save_to_db_and_sync_to_geoserver(
     layer="none",
     weeks_only=False,
     built_up_rule=False,
+    use_lulc_water_mask=True,
+    lulc_mask_years=None,
     band_names=None,
     state=None,
     district=None,
@@ -759,6 +911,8 @@ def _save_to_db_and_sync_to_geoserver(
                 "layer": layer,
                 "weeks_only": bool(weeks_only),
                 "built_up_rule": bool(built_up_rule),
+                "use_lulc_water_mask": bool(use_lulc_water_mask),
+                "lulc_mask_years": [f"{y}_{y + 1}" for y in (lulc_mask_years or [])],
                 "bands": band_names or [],
             },
             is_override=bool(overwrite),
