@@ -12,10 +12,12 @@ from .views import (
     LoginView,
     LogoutView,
     RegisterView,
+    ResendVerificationEmailView,
     ResetPasswordView,
     TokenRefreshView,
     UserProjectGroupViewSet,
     UserViewSet,
+    VerifyEmailView,
 )
 
 router = DefaultRouter()
@@ -41,6 +43,8 @@ urlpatterns = [
     path("auth/logout/", LogoutView.as_view(), name="logout"),
     path("auth/forgot-password/", ForgotPasswordView.as_view(), name="forgot-password"),
     path("auth/reset-password/<uidb64>/<token>/", ResetPasswordView.as_view(), name="reset-password"),
+    path("auth/verify-email/<uidb64>/<token>/", VerifyEmailView.as_view(), name="verify-email"),
+    path("auth/resend-verification/", ResendVerificationEmailView.as_view(), name="resend-verification"),
     path("", include(router.urls)),
     path("", include(projects_user_router.urls)),
 ]

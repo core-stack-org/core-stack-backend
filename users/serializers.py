@@ -1,5 +1,7 @@
 from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from rest_framework import serializers
 
@@ -30,6 +32,7 @@ class UserSerializer(serializers.ModelSerializer):
             "organization",
             "organization_name",
             "is_active",
+            "is_email_verified",
             "groups",
             "project_details",
             "is_superadmin",
@@ -39,7 +42,7 @@ class UserSerializer(serializers.ModelSerializer):
             "profile_picture",
             "account_type",
         ]
-        read_only_fields = ["id", "is_active"]
+        read_only_fields = ["id", "is_active", "is_email_verified"]
 
     def get_groups(self, obj):
         """Get simplified groups list."""
@@ -113,6 +116,24 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
                 {"password": "Password fields didn't match."}
             )
 
+        if self.context.get("source") == "dashboard":
+            raw_email = (attrs.get("email") or "").strip().lower()
+            if not raw_email:
+                raise serializers.ValidationError(
+                    {"email": "A valid email address is required."}
+                )
+            try:
+                validate_email(raw_email)
+            except DjangoValidationError:
+                raise serializers.ValidationError(
+                    {"email": "Enter a valid email address."}
+                )
+            if User.objects.filter(email__iexact=raw_email).exists():
+                raise serializers.ValidationError(
+                    {"email": "A user with this email already exists."}
+                )
+            attrs["email"] = raw_email
+
         organization_input = attrs.get("organization")
         if organization_input:
             import uuid
@@ -160,7 +181,9 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         new_org_name = validated_data.pop("_new_org_name", None)
         validated_data.pop("password_confirm")
 
-    # Create the user first
+        is_dashboard = self.context.get("source") == "dashboard"
+
+        # Create the user first
         with transaction.atomic():
             user = User.objects.create_user(
                 username=validated_data["username"],
@@ -175,6 +198,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
                 profile_picture=validated_data.get("profile_picture"),
                 account_type=validated_data.get("account_type"),
                 user_consent=validated_data.get("user_consent", False),
+                is_email_verified=not is_dashboard,
             )
 
             if org_obj:
@@ -228,6 +252,22 @@ class UserProjectGroupSerializer(serializers.ModelSerializer):
 
 class ForgotPasswordSerializer(serializers.Serializer):
     username = serializers.CharField(required=True)
+
+
+class ResendVerificationEmailSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=False, allow_blank=True)
+    username = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        email = (attrs.get("email") or "").strip().lower()
+        username = (attrs.get("username") or "").strip()
+        if not email and not username:
+            raise serializers.ValidationError(
+                "Please provide an email address or username."
+            )
+        attrs["email"] = email
+        attrs["username"] = username
+        return attrs
     email = serializers.EmailField(required=False)
 
 

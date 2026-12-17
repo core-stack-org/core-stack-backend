@@ -39,6 +39,7 @@ class User(AbstractUser):
         upload_to="profile_pictures/", blank=True, null=True
     )
     user_consent = models.BooleanField(default=False, blank=True, null=True)
+    is_email_verified = models.BooleanField(default=True)
 
     groups = models.ManyToManyField(
         Group,
