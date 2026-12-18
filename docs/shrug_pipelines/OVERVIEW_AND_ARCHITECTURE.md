@@ -2,7 +2,7 @@
 
 This guide explains the six new local-first, multilevel SHRUG v2.2 ("Pakora") pipelines added to `core-stack-backend`. Every file in this guide uses Simplified Technical English (`ASD-STE100`) and links directly to the working source code.
 
-## Document Map (10 Markdown Files Total)
+## Document Map (11 Markdown Files Total)
 
 | Document | Purpose |
 | :--- | :--- |
@@ -16,6 +16,7 @@ This guide explains the six new local-first, multilevel SHRUG v2.2 ("Pakora") pi
 | [VCF Forest Cover README](../../computing/misc/vcf_forest/README.md) | MODIS VCF historical tree canopy cover (`2001-2020`, `percent`). |
 | [SECC Consumption README](../../computing/misc/secc_consumption/README.md) | SECC 2012 rural and urban consumption and poverty (`INR/year`, `percent`). |
 | [Economic Census README](../../computing/misc/economic_census/README.md) | Sixth Economic Census 2013 non-farm enterprises and workers (`count`, `percent`). |
+| [PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md](../fuzzy_search/PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md) | Pan-India Indic fuzzy, phonetic, alias, location-code, ID, and radial geospatial search architecture. |
 
 ## Core Design Principles
 
@@ -74,5 +75,7 @@ OutputBundle + STAC / GeoServer / DB       [utilities/pipelines/tabular_runner.p
 - **Base resource builder (archives -> SQLite sidecars)**: [utilities/scripts/prepare_shrug_base_resources.py](../../utilities/scripts/prepare_shrug_base_resources.py)
 - **STAC metadata and unit registrar**: [utilities/scripts/register_shrug_stac_metadata.py](../../utilities/scripts/register_shrug_stac_metadata.py)
 - **API & URL routing**: [computing/api.py](../../computing/api.py), [computing/urls.py](../../computing/urls.py)
+- **Pan-India Fuzzy & Geospatial Search**: [utilities/fuzzy_search/](../../utilities/fuzzy_search/), [docs/fuzzy_search/PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md](../fuzzy_search/PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md), [utilities/scripts/build_pan_india_fuzzy_gazetteer.py](../../utilities/scripts/build_pan_india_fuzzy_gazetteer.py)
 - **Universal Location Codes & Zero-MCP Dossier**: [utilities/location_codes/](../../utilities/location_codes/), [public_api/place_dossier.py](../../public_api/place_dossier.py), [public_api/llms_txt.py](../../public_api/llms_txt.py), [utilities/corestack_cli.py](../../utilities/corestack_cli.py)
+- **Pan-India Indic Fuzzy & Geospatial Search**: [utilities/fuzzy_search/](../../utilities/fuzzy_search/__init__.py), [PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md](../fuzzy_search/PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md)
 - **Config & registries**: [computing/config.yaml](../../computing/config.yaml), [computing/config_loader.py](../../computing/config_loader.py), [computing/bulk_layer_generation.py](../../computing/bulk_layer_generation.py), [computing/layer_dependency/layer_generation_in_order.py](../../computing/layer_dependency/layer_generation_in_order.py), [computing/dags/build_local_layer_dags.py](../../computing/dags/build_local_layer_dags.py), [computing/pending_geoserver_sync.py](../../computing/pending_geoserver_sync.py), [computing/geoserver_cleanup.py](../../computing/geoserver_cleanup.py), [computing/pan_india_stac.py](../../computing/pan_india_stac.py), [utilities/constants.py](../../utilities/constants.py)
