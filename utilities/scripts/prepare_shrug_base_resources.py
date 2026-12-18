@@ -726,7 +726,7 @@ def main() -> int:
     parser.add_argument(
         "--raw-dir",
         type=Path,
-        default=Path("/mnt/d/corestack_shrug_data/raw_zips"),
+        default=REPO_ROOT / "data" / "base_resources" / "shrug_raw_zips",
         help="Directory for downloaded SHRUG v2.2 zip archives.",
     )
     parser.add_argument(

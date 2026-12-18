@@ -71,13 +71,18 @@ def strict_offline_socket_guard():
 def _setup_django_and_paths(tmp_root: Path) -> None:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "nrm_app.settings")
     os.environ.setdefault("CORESTACK_LOCAL_MODE", "1")
+    from utilities.pipelines.data_paths import resolve_data_path
+
+    base_res = str(resolve_data_path("data/base_resources").resolve())
+    shrug_res = str(resolve_data_path("data/base_resources/shrug").resolve())
+    forge_res = str(resolve_data_path("data/forge3d").resolve())
     storage_map_file = tmp_root / "storage_map.json"
     storage_map_file.write_text(
         json.dumps(
             {
-                "data/base_resources": str(REPO_ROOT / "data" / "base_resources"),
-                "data/base_resources/shrug": "/mnt/d/corestack_shrug_data/shrug",
-                "data/forge3d": str(REPO_ROOT / "data" / "forge3d"),
+                "data/base_resources": base_res,
+                "data/base_resources/shrug": shrug_res,
+                "data/forge3d": forge_res,
             }
         ),
         encoding="utf-8",

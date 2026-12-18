@@ -89,17 +89,22 @@ SPARSE_GPS: list[tuple[str, str, str, str, str]] = [
 class ShrugMultilevelApiVerificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from utilities.pipelines.data_paths import resolve_data_path
+
         cls.factory = APIRequestFactory()
         cls.tmp_dir = tempfile.TemporaryDirectory(prefix="shrug_api_40plus_")
         cls.tmp_root = Path(cls.tmp_dir.name)
         # Keep test layer outputs in isolated temp DATA_DIR while reading real base resources
+        base_res = str(resolve_data_path("data/base_resources").resolve())
+        shrug_res = str(resolve_data_path("data/base_resources/shrug").resolve())
+        forge_res = str(resolve_data_path("data/forge3d").resolve())
         cls.storage_map_file = cls.tmp_root / "storage_map.json"
         cls.storage_map_file.write_text(
             json.dumps(
                 {
-                    "data/base_resources": str(REPO_ROOT / "data" / "base_resources"),
-                    "data/base_resources/shrug": "/mnt/d/corestack_shrug_data/shrug",
-                    "data/forge3d": str(REPO_ROOT / "data" / "forge3d"),
+                    "data/base_resources": base_res,
+                    "data/base_resources/shrug": shrug_res,
+                    "data/forge3d": forge_res,
                 }
             ),
             encoding="utf-8",

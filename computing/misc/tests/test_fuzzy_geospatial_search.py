@@ -53,16 +53,21 @@ SHRUG_ENDPOINTS = {
 class FuzzyGeospatialSearchAndShrugTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from utilities.pipelines.data_paths import resolve_data_path
+
         cls.factory = APIRequestFactory()
         cls.tmp_dir = tempfile.TemporaryDirectory(prefix="fuzzy_shrug_")
         cls.tmp_root = Path(cls.tmp_dir.name)
+        base_res = str(resolve_data_path("data/base_resources").resolve())
+        shrug_res = str(resolve_data_path("data/base_resources/shrug").resolve())
+        forge_res = str(resolve_data_path("data/forge3d").resolve())
         cls.storage_map_file = cls.tmp_root / "storage_map.json"
         cls.storage_map_file.write_text(
             json.dumps(
                 {
-                    "data/base_resources": str(REPO_ROOT / "data" / "base_resources"),
-                    "data/base_resources/shrug": "/mnt/d/corestack_shrug_data/shrug",
-                    "data/forge3d": str(REPO_ROOT / "data" / "forge3d"),
+                    "data/base_resources": base_res,
+                    "data/base_resources/shrug": shrug_res,
+                    "data/forge3d": forge_res,
                 }
             ),
             encoding="utf-8",

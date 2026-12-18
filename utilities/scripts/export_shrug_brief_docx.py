@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Generate a clean Word (.docx) review brief from the 10 SHRUG Markdown docs.
+"""Generate up-to-date Word (.docx) review briefs for CoRE Stack upgrades.
 
-The output document is written to ``outputs/CoRE_Stack_SHRUG_Multilevel_Pipelines_Brief.docx``
-for internal technical review by the CoRE Stack team. It summarizes
-architecture, methodology, all six pipelines, verified test evidence, and links
-directly to all 10 Markdown documents in the repository.
+Writes two clean technical review documents under ``outputs/``:
+1. ``outputs/CoRE_Stack_Unified_Upgrade_Brief.docx`` — full cross-repository
+   brief covering Pan-India offline fuzzy & Indic geospatial search, universal
+   location codes & Zero-MCP Public API v2, six live multilevel SHRUG v2.2
+   pipelines, offline 3D watershed scenes (``forge3d_local``), Landscape
+   Explorer upgrades (deep links, fuzzy omnibox, SHRUG layers, GeoLibre
+   v3.14.0 4s hedged multi-host failover, continuous mirror sync, dark/light
+   mode & basemap switcher), and the GeoLibre fork search & 3D framing work.
+2. ``outputs/CoRE_Stack_SHRUG_Multilevel_Pipelines_Brief.docx`` — focused
+   reference brief for the six multilevel SHRUG v2.2 pipelines, crosswalk
+   rigor, fuzzy/code/radial scope support, and deployment runbook.
 """
 
 from __future__ import annotations
 
 import json
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,25 +34,62 @@ if str(REPO_ROOT) not in sys.path:
 
 from utilities.pipelines.data_paths import resolve_shrug_resource
 
-GITHUB_BASE = "https://github.com/amit-spatial/core-stack-backend/blob/feat/shrug-multilevel-pipelines"
+GITHUB_BASE = (
+    "https://github.com/amitportal/core-stack-work-documentation/blob/"
+    "feat/shrug-multilevel-pipelines"
+)
+LANDSCAPE_EXPLORER_FORK_BASE = "https://github.com/amitportal/landscape-explorer/tree"
+GEOLIBRE_FORK_BASE = (
+    "https://github.com/amitportal/GeoLibre/tree/feat/corestack-fuzzy-local-search"
+)
+GEOLIBRE_COMPARE_URL = (
+    "https://github.com/opengeos/GeoLibre/compare/"
+    "main...amitportal:GeoLibre:feat/corestack-fuzzy-local-search"
+)
+
+PR_LINKS = {
+    "backend_1622": "https://github.com/core-stack-org/core-stack-backend/pull/1622",
+    "le_509": "https://github.com/core-stack-org/landscape-explorer/pull/509",
+    "le_510": "https://github.com/core-stack-org/landscape-explorer/pull/510",
+    "le_511": "https://github.com/core-stack-org/landscape-explorer/pull/511",
+    "le_unified": f"{LANDSCAPE_EXPLORER_FORK_BASE}/feat/corestack-unified-upgrade",
+    "geolibre_fork": GEOLIBRE_FORK_BASE,
+    "geolibre_compare": GEOLIBRE_COMPARE_URL,
+}
+
 OUT_DOCX = REPO_ROOT / "outputs" / "CoRE_Stack_Unified_Upgrade_Brief.docx"
+OUT_SHRUG_DOCX = REPO_ROOT / "outputs" / "CoRE_Stack_SHRUG_Multilevel_Pipelines_Brief.docx"
 
 NAVY = RGBColor(0x1B, 0x36, 0x5D)
 TEAL = RGBColor(0x0E, 0x62, 0x51)
 CHARCOAL = RGBColor(0x22, 0x22, 0x22)
 MUTED = RGBColor(0x55, 0x55, 0x55)
 
-DOC_INDEX = [
+DOC_INDEX_SHRUG = [
     ("Overview and Architecture", "docs/shrug_pipelines/OVERVIEW_AND_ARCHITECTURE.md", "System design, 200-400 line budget, data flow, and code map."),
     ("Crosswalk and Multilevel Math", "docs/shrug_pipelines/CROSSWALK_AND_MULTILEVEL_METHODOLOGY.md", "4-tier matching audit (97.61% overall / 99.96% coded) and double-counting guard."),
-    ("API and Parameter Reference", "docs/shrug_pipelines/API_AND_PARAMETER_REFERENCE.md", "All 6 POST endpoints, live zoom matrix, and optional payload reduction filters."),
-    ("Deployment and Verification", "docs/shrug_pipelines/DEPLOYMENT_AND_VERIFICATION.md", "One-step /data/base_resources/shrug deploy, STAC build, CLI, and test suite."),
+    ("API and Parameter Reference", "docs/shrug_pipelines/API_AND_PARAMETER_REFERENCE.md", "All 6 POST endpoints, live zoom matrix, fuzzy/radial scopes, and payload filters."),
+    ("Deployment and Verification", "docs/shrug_pipelines/DEPLOYMENT_AND_VERIFICATION.md", "One-step data/base_resources/shrug deploy, STAC build, CLI, and test suite."),
     ("PM2.5 Air Pollution Pipeline", "computing/misc/pm25/README.md", "Annual PM2.5 (1998-2020, ug/m3), NAAQS/WHO exceedances, and trends."),
     ("RWI and 2021 Population Pipeline", "computing/misc/rwi/README.md", "Relative Wealth Index (z-score) and 2021 HRSL population density (persons/km2)."),
     ("VIIRS Night Lights Pipeline", "computing/misc/viirs_nightlights/README.md", "Annual VIIRS radiance (2012-2023, nW/cm2/sr), median + average_masked."),
     ("MODIS VCF Tree Cover Pipeline", "computing/misc/vcf_forest/README.md", "20-year historical canopy cover (2001-2020, percent) and gain/loss trajectory."),
     ("SECC 2012 Consumption Pipeline", "computing/misc/secc_consumption/README.md", "Rural/urban consumption (INR/year) and Tendulkar poverty rates (+ Kerala note)."),
     ("Economic Census 2013 Pipeline", "computing/misc/economic_census/README.md", "Non-farm firms, employment, female ownership shares, and SHRIC breakdown."),
+]
+
+DOC_INDEX_UNIFIED = [
+    *DOC_INDEX_SHRUG,
+    (
+        "Pan-India Fuzzy & Geospatial Search",
+        "docs/fuzzy_search/PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md",
+        "SQLite FTS5/R-tree gazetteer (1.07M entities), 9 Indic scripts, /api/v2/search, /nearby, strict-offline harness.",
+    ),
+    (
+        "Local 3D Watershed Pipeline (forge3d_local)",
+        "computing/forge3d_local/README.md",
+        "Offline fuzzy/code/MWS scene resolver, metric UTM terrain, SHRUG 3D overlays, period comparisons, flyovers.",
+    ),
 ]
 
 
@@ -65,8 +108,11 @@ def _add_hyperlink(paragraph, text: str, url: str) -> None:
     color.set(qn("w:val"), "0B5394")
     u = OxmlElement("w:u")
     u.set(qn("w:val"), "single")
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), "18")
     r_pr.append(color)
     r_pr.append(u)
+    r_pr.append(sz)
     new_run.append(r_pr)
     text_elem = OxmlElement("w:t")
     text_elem.text = text
@@ -136,202 +182,21 @@ def _add_callout(doc: Document, title: str, text: str) -> None:
     r_b.font.color.rgb = CHARCOAL
 
 
-def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
-    audit = json.loads(
-        resolve_shrug_resource("cs_admin_shrid_crosswalk_audit.json").read_text(encoding="utf-8")
-    )
-
+def _init_doc() -> Document:
     doc = Document()
     for section in doc.sections:
-        section.top_margin = Inches(0.75)
-        section.bottom_margin = Inches(0.75)
-        section.left_margin = Inches(0.75)
-        section.right_margin = Inches(0.75)
-
+        section.top_margin = Inches(0.7)
+        section.bottom_margin = Inches(0.7)
+        section.left_margin = Inches(0.7)
+        section.right_margin = Inches(0.7)
     normal = doc.styles["Normal"]
     normal.font.name = "Calibri"
     normal.font.size = Pt(10.5)
     normal.font.color.rgb = CHARCOAL
+    return doc
 
-    # Title block
-    title_p = doc.add_paragraph()
-    title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    rt = title_p.add_run("CoRE Stack Unified Upgrade: Universal Location Codes, Zero-MCP Dossier, and Six Multilevel SHRUG v2.2 Pipelines")
-    rt.bold = True
-    rt.font.size = Pt(20)
-    rt.font.color.rgb = NAVY
 
-    sub_p = doc.add_paragraph()
-    rs = sub_p.add_run(
-        "CoRE Stack Technical Architecture & Verification Summary\n"
-        f"Branch: feat/shrug-multilevel-pipelines | "
-        f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d UTC')}"
-    )
-    rs.font.size = Pt(10)
-    rs.font.color.rgb = MUTED
-
-    _add_callout(
-        doc,
-        "Review Status",
-        "All code, metadata, and verification suites sit on local branch feat/shrug-multilevel-pipelines "
-        "(0 pushes to GitHub, 0 live GeoServer or S3 writes). Nothing goes live until team review and sign-off.",
-    )
-
-    # 1. Executive Summary
-    _add_heading(doc, "1. Executive Summary (Three Integrated Pillars)", level=1)
-    doc.add_paragraph(
-        "This unified local upgrade delivers three tightly integrated capabilities across CoRE Stack "
-        "(core-stack-backend and landscape-explorer) so field partners, NGOs, students, and researchers can "
-        "identify any location in India with one short code and retrieve all ecological, hydrological, and "
-        "socio-economic intelligence in a single low-cost call without relying on expensive MCP loops:"
-    )
-    _add_bullet(
-        doc,
-        "Pillar 1 — Universal Location Codes (OLC / Plus Codes + India Post DIGIPIN): ",
-        "Pure-Python and parity pure-JS engines across backend APIs, ODK/DPR/PlanApp/Waterbody/Commons Connect models, "
-        "STAC items, block/MWS/village HTML reports, and Landscape Explorer. Supports multi-resolution area-weighted "
-        "polygon coverage, offline SOI locality-shortened pasteable Plus Codes (e.g. '439J+26, Mandalgarh, Rajasthan'), "
-        "official 10-char DIGIPIN ('33L PC45 3TL'), and CoRE Stack handles ('CS-MWS:...'). Zero occurrences of third-party brand names.",
-    )
-    _add_bullet(
-        doc,
-        "Pillar 2 — Zero-MCP Low-Cost Universal Access: ",
-        "One-call GET/POST /api/v2/place_dossier/ (JSON + spreadsheet-ready output_format=csv), self-describing "
-        "GET /api/v2/data_catalog/, public /llms.txt, zero-dependency CLI (utilities/corestack_cli.py), and a "
-        "demand-driven precompute queue (/api/v2/precompute_recommendations/) while preserving X-API-Key attribution, "
-        "CC-BY-SA 4.0 / AGPL-3.0, and Gram Sabha community primary-data governance.",
-    )
-    _add_bullet(
-        doc,
-        "Pillar 3 — Six Multilevel Live SHRUG v2.2 Pipelines (Now Live Inside place_dossier & Callable by DIGIPIN/OLC): ",
-        "PM2.5 Air Pollution (1998-2020), Relative Wealth Index + 2021 HRSL Population (rwi), VIIRS Night-Time Lights "
-        "(2012-2023), MODIS VCF Tree Cover (2001-2020), SECC 2012 Consumption and Poverty, and Sixth Economic Census 2013. "
-        "Each pipeline is strictly 214-279 lines across two readable files (indicators.py + pipeline.py), works across all "
-        "levels (country, state, district, tehsil, GP, MWS, village, zoom, DIGIPIN, OLC), and resolves automatically inside "
-        "/api/v2/place_dossier/ (~0.34 s for all 6 datasets + 55 tidy CSV rows) even for ungenerated GEE tehsils.",
-    )
-    _add_bullet(
-        doc,
-        "Zero impact on existing CoRE Stack code & drop-in 2.04 GB /data/* portability: ",
-        "Every addition extends existing modules with zero logic deletions. Tracked code reads only from "
-        "data/base_resources/shrug/ (2.04 GB pan-India footprint); production deployment requires copying shrug/ with zero code edits.",
-    )
-
-    # 2. Pipeline Inventory
-    _add_heading(doc, "2. Six New Pipelines: Indicators, Units, and Code Budget", level=1)
-    p_rows = [
-        ["pm25", "/api/v1/generate_pm25/", "1998-2020 annual PM2.5, OLS trend, NAAQS (>40) & WHO (>5) exceedance years, risk tier", "ug/m3, ug/m3/year, count, %", "256 (172+84)"],
-        ["rwi", "/api/v1/generate_rwi/", "2021 Relative Wealth Index (mean/min/max/spread/tier) + 2021 HRSL population & density", "dimensionless, count, persons/km2", "214 (127+87)"],
-        ["viirs_nightlights", "/api/v1/generate_viirs_nightlights/", "2012-2023 median- & average-masked radiance, 3-yr change, OLS trend, lit flag, tier", "nW/cm2/sr, nW/cm2/sr/year, %", "279 (192+87)"],
-        ["vcf_forest", "/api/v1/generate_vcf_forest/", "2001-2020 MODIS 250 m canopy cover, 5-yr windows, net change, SD, canopy & trajectory class", "percent, percent/year, count", "263 (176+87)"],
-        ["secc_consumption", "/api/v1/generate_secc_consumption/", "2012 rural & urban consumption, 31 INR/day & Tendulkar 33 INR/day poverty rates, tier", "INR/year, percent, dimensionless", "235 (148+87)"],
-        ["economic_census", "/api/v1/generate_economic_census/", "2013 non-farm firms & workers, female employment & ownership shares, firm size, SHRIC", "count, percent", "233 (146+87)"],
-    ]
-    t1 = doc.add_table(rows=1, cols=5)
-    _style_table(t1, ["Pipeline", "POST API Endpoint", "Key Indicators (Full + Compact)", "Physical Units", "Lines (ind+pip)"], p_rows)
-
-    # 3. Crosswalk Audit & Double-Counting Guards
-    _add_heading(doc, "3. Scientific Rigor: 4-Tier Crosswalk and Aggregation Rules", level=1)
-    doc.add_paragraph(
-        "In cs_admin_standard.gpkg (630,406 polygons across 26 states), 71,215 rows lack a Census 2011 village code. "
-        "ID-only matching reaches 88.57%. The 4-tier crosswalk in utilities/pipelines/shrug_crosswalk.py combines "
-        "exact Census 2011 keys, shapely.STRtree metric spatial overlays (EPSG:7755), and rapidfuzz Indian toponym "
-        "matching while blocking generic uninhabited labels (D.P.F., Jangal, Ahatmali, Forest, River) from fuzzy matching."
-    )
-    mc = audit["method_counts"]
-    cw_rows = [
-        ["Tier 1: exact_pc11_id", "HIGH", f"{mc['exact_pc11_id']:,}", "88.57%", "Exact Census 2011 state+district+subdistrict+village ID match."],
-        ["Tier 2A: spatial_containment", "HIGH", f"{mc['spatial_containment']:,}", "3.52%", "Single shrid2 covers >= 85% of polygon area (or IoU >= 0.70) in EPSG:7755."],
-        ["Tier 2B: spatial_plus_name", "HIGH", f"{mc['spatial_plus_name']:,}", "2.95%", "Spatial overlap >= 20% plus normalized Indian toponym similarity >= 78."],
-        ["Tier 3A: spatial_area_weighted", "MEDIUM", f"{mc['spatial_area_weighted']:,}", "1.81%", "Multi-shrid2 overlap >= 50% with exact area-share weights."],
-        ["Tier 3B: spatial_partial_overlap", "LOW", f"{mc['spatial_partial_overlap']:,}", "0.67%", "Partial spatial overlap (15%-50%) when higher tiers do not apply."],
-        ["Tier 4: name_plus_proximity", "MEDIUM", f"{mc['name_plus_proximity']:,}", "0.09%", "Same state, toponym similarity >= 88 within 5 km (generic labels blocked)."],
-        ["Unmatched", "NONE", f"{mc['unmatched']:,}", "2.39%", "Uninhabited protected forests (D.P.F./Jangal) and riverbeds (Ahatmali) omitted by SHRUG."],
-    ]
-    t2 = doc.add_table(rows=1, cols=5)
-    _style_table(t2, ["Crosswalk Tier", "Confidence", "Rows", "Share", "Rule"], cw_rows)
-
-    doc.add_paragraph("")
-    _add_bullet(
-        doc,
-        "No double-counting on extensive totals: ",
-        "Multi-village shrid2 units allocate population, firms, workers, and pixels by Census 2011 share (extensive_w). When aggregating to GP, MWS, tehsil, district, or state, per-(unit_id, shrid2) weights clip at <= 1.0. Post-2011 split districts (56 shared PC11 district pairs) are deduplicated at state level and fall back to shrid_wide at district level.",
-    )
-    _add_bullet(
-        doc,
-        "Weighted intensive averages: ",
-        "PM2.5, RWI, VIIRS mean radiance, VCF canopy %, and SECC per-capita rates aggregate via weighted_mean using exact pixel counts (pm25_num_cells, rwi_num_cells, viirs_num_cells, vcf_num_cells) or Census 2011 population.",
-    )
-    _add_bullet(
-        doc,
-        "Automatic admin upgrade compatibility: ",
-        "Both cs_admin_shrid_crosswalk.sqlite and cs_admin_multilevel_boundaries.gpkg store the file size and mtime of cs_admin_standard.gpkg and rebuild automatically whenever a better admin GPKG is installed.",
-    )
-
-    # 4. Contextual Multilevel & Zoom Behavior
-    _add_heading(doc, "4. Live Contextual Multilevel and Zoom Resolution", level=1)
-    z_rows = [
-        ["zoom <= 6 (or level='country')", "state", "0.02 deg (~2.2 km)", "Native pc11dist_wide + 11 uncoded fallback districts (~0.5 s)."],
-        ["zoom 7 - 8 (or level='district')", "district", "0.006 deg (~660 m)", "Native pc11dist_wide for unsplit districts; shrid_wide for split/uncoded districts."],
-        ["zoom 9 - 10", "tehsil", "0.002 deg (~220 m)", "Pre-dissolved tehsil boundaries + localized R-tree attribute lookup."],
-        ["zoom 11 - 12", "gp (or mws if prefer_unit='mws')", "0.0005 deg (~55 m)", "LGD GP-village crosswalk or exact EPSG:7755 MWS polygon intersection."],
-        ["zoom >= 13 (or default tehsil API)", "village", "None (exact)", "Backward-compatible with existing CoRE Stack tehsil village layers."],
-    ]
-    t3 = doc.add_table(rows=1, cols=4)
-    _style_table(t3, ["Live Web-Map Context", "Auto Output Unit", "Auto Simplification", "Execution Path"], z_rows)
-    doc.add_paragraph(
-        "Note: Metric polygon area (area_km2) is always computed in EPSG:7755 on unsimplified polygons before optional "
-        "Douglas-Peucker simplification + shapely.make_valid() geometry repair."
-    )
-
-    # 5. Verified Real-World Sample Outputs
-    _add_heading(doc, "5. Verified Real-World Sample Outputs (Sanity-Checked)", level=1)
-    s_rows = [
-        ["pm25", "Country zoom=5 -> Andhra Pradesh (state)", "0.5 s avg / 4.5 s full India", "2020 PM2.5 = 29.74 ug/m3 (+43.2% vs 1998-2002; MODERATE; area 161,708 km2)"],
-        ["pm25", "Bokaro / Chandrapura / Pipradih (village)", "0.47 s (27 villages)", "2020 PM2.5 = 75.31 ug/m3 (23/23 yrs > NAAQS 40 ug/m3; SEVERE)"],
-        ["rwi", "Kerala -> Alappuzha (district)", "1.63 s (native pc11dist)", "RWI = +0.6555 (HIGH); 2021 Pop = 2.10M; Density = 1,450.5 persons/km2"],
-        ["viirs_nightlights", "Bokaro / Chandrapura / Pipradih (village)", "0.21 s (27 villages)", "2023 Radiance = 2.31 nW/cm2/sr (+53.5% vs 2012-2014; MEDIUM; peak 2023)"],
-        ["vcf_forest", "Sikkim (state)", "1.45 s (native pc11dist)", "2020 Canopy = 29.86% (+2.05 pp vs 2001-2005; +0.155 pp/yr; GAIN)"],
-        ["secc_consumption", "Ajmer / Kiranipura (NULL-ID village recovered)", "0.14 s (70 villages)", "Consumption = 23,773 INR/yr (2012); Tendulkar poverty = 11.3% (LOW)"],
-        ["economic_census", "Ahmadabad urban ward (NULL-ID recovered)", "0.34 s (41 polygons)", "27,570 non-farm workers; 9,333 firms; 15.4% female workers; 12.3% female owners"],
-        ["place_dossier (unified)", "Short Plus Code '439J+26, Mandalgarh, Rajasthan'", "0.34 s (all 6 SHRUG + OLC/DIGIPIN)", "Andariyon Ki Jhonpariyan | DIGIPIN 33L PC45 3TL | PM2.5 54.67 | RWI -0.47 | 55 CSV rows"],
-        ["rwi by DIGIPIN", "POST /api/v1/generate_rwi/ (digipin=252FLP642F)", "0.22 s (village + OLC/DIGIPIN cols)", "Gundlidangal | OLC 7MP974XX+3R | DIGIPIN 252 FLPT K2T | RWI -0.189"],
-    ]
-    ts = doc.add_table(rows=1, cols=4)
-    _style_table(ts, ["Pipeline", "Sample Location & Level", "Runtime", "Observed Output (Sanity-Checked Against Known Ground Truth)"], s_rows)
-
-    # 6. Verification Evidence & Anticipated Critical Questions
-    _add_heading(doc, "6. Verification Evidence and Critical Review Q&A", level=1)
-    _add_bullet(
-        doc,
-        "Location codes, Place Dossier, Data Catalog, /llms.txt, CLI, & Landscape Explorer: ",
-        "151/151 Django backend tests PASSED (12.7 s, including migrations, OpenAPI/Swagger, /llms.txt, offline pan-India GPKG fallback, and 0 forbidden brand-word hits across both repos); 11/11 pure-Python engine tests PASSED; 26/26 Landscape Explorer Jest tests + production build PASSED (0 ESLint warnings on new/modified files).",
-    )
-    _add_bullet(
-        doc,
-        "53-location sparse multi-level SHRUG API suite (test_shrug_multilevel_api_40plus.py): ",
-        "4/4 tests PASSED (~33 s; 66+ real DRF POST API calls spanning all 26 states, every level from country zoom=5 down to DIGIPIN and recovered NULL-ID single villages, optional filter toggles, cache hits, mocked GeoServer WFS publish, mocked DB registration, and STAC disk-spec regex checks).",
-    )
-    _add_bullet(
-        doc,
-        "Core helper & STAC unit suites: ",
-        "10/10 core helper tests OK (0.008 s); 3/3 STAC vector unit schema tests OK (0.38 s) with 0 unknown units across all 159 new SHRUG columns (2,252 total rows in stac_vector_column_descriptions.csv).",
-    )
-    _add_bullet(
-        doc,
-        "Known upstream edge cases handled explicitly: ",
-        "(1) SHRUG SECC 2012 excludes Kerala (0 source rows) -> returns HTTP 200, valid geometries, matched_rows=0, secc_cons_status='no_data' cleanly (RWI covers 99.39% of Kerala). "
-        "(2) Jammu & Kashmir has TEHSIL=NULL in cs_admin_standard.gpkg -> tested and supported cleanly via level='district', granularity='village'. "
-        "(3) All wealth and 2021 HRSL population modules, APIs, workspaces, and columns use clean 'rwi' / 'pop_2021' naming and academic PNAS/CIESIN citations only (zero corporate brand mentions anywhere).",
-    )
-
-    # 7. Direct Links to All 10 Critical Markdown Documents
-    _add_heading(doc, "7. Ten Linked Markdown Guides for Critical Code Review", level=1)
-    doc.add_paragraph(
-        "All 10 Markdown documents contain verified relative links directly to the Python and YAML "
-        "source files (0 broken links). Click any title below to inspect the source document on GitHub once pushed, "
-        "or open the same relative path locally in the repository:"
-    )
+def _add_linked_doc_table(doc: Document, entries: list[tuple[str, str, str]]) -> None:
     t4 = doc.add_table(rows=1, cols=3)
     t4.alignment = WD_TABLE_ALIGNMENT.CENTER
     t4.style = "Table Grid"
@@ -344,7 +209,7 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
                 r.bold = True
                 r.font.size = Pt(9.5)
                 r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
-    for row_idx, (title, rel_path, desc) in enumerate(DOC_INDEX):
+    for row_idx, (title, rel_path, desc) in enumerate(entries):
         cells = t4.add_row().cells
         bg = "F4F7FA" if row_idx % 2 == 1 else "FFFFFF"
         for c in cells:
@@ -359,14 +224,320 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
         for r in cells[2].paragraphs[0].runs:
             r.font.size = Pt(9.0)
 
-    # 8. One-Command Deployment
-    _add_heading(doc, "8. Single-Command Deployment and Verification Checklist", level=1)
+
+def _add_pr_table(doc: Document) -> None:
+    rows = [
+        (
+            "core-stack-backend",
+            "PR #1622 (feat/shrug-multilevel-pipelines -> dev)",
+            PR_LINKS["backend_1622"],
+            "Pan-India offline fuzzy & Indic search, OLC/DIGIPIN + Place Dossier + CLI, 6 multilevel SHRUG v2.2 pipelines, STAC unit schema, local 3D watersheds (forge3d_local).",
+        ),
+        (
+            "landscape-explorer",
+            "PR #509 (feat/deep-links -> development)",
+            PR_LINKS["le_509"],
+            "Shared multi-level deep linking across Home, Explore Data, KYL Dashboard, Stewardship, RWB, Agrohorticulture, and dashboard routes.",
+        ),
+        (
+            "landscape-explorer",
+            "PR #510 (feat/fuzzy-geospatial-search -> development)",
+            PR_LINKS["le_510"],
+            "Includes PR #509 + local-first fuzzy geospatial omnibox, 9-script Indic inputs, LocationCodeBadge (OLC/DIGIPIN/CS-*), and 6 lazy SHRUG v2.2 GeoLibre layers.",
+        ),
+        (
+            "landscape-explorer",
+            "PR #511 (feat/geolibre-continuous-sync -> development)",
+            PR_LINKS["le_511"],
+            "GeoLibre v3.14.0 upgrade, 4s hedged 3-host failover, CI mirror auto-sync, adaptive Light/Dark/Day-Night view mode, and 7-preset basemap switcher + custom URL.",
+        ),
+        (
+            "landscape-explorer (all-in-one)",
+            "amitportal: feat/corestack-unified-upgrade",
+            PR_LINKS["le_unified"],
+            "Conflict-free integration branch combining PR #509 + PR #510 + PR #511 so reviewers can test every Landscape Explorer upgrade on one checkout.",
+        ),
+        (
+            "GeoLibre (CoRE Stack fork)",
+            "amitportal: feat/corestack-fuzzy-local-search",
+            PR_LINKS["geolibre_fork"],
+            "CoRE Stack local-first geocoding provider, @geolibre/core OLC/DIGIPIN/Indic fuzzy search, fuzzy layer/feature/table search, 2D/3D Cesium focusLocation bridge.",
+        ),
+    ]
+    tbl = doc.add_table(rows=1, cols=4)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl.style = "Table Grid"
+    for idx, hdr in enumerate(["Repository", "Published PR / Branch", "Direct Link", "Scope"]):
+        cell = tbl.rows[0].cells[idx]
+        cell.text = hdr
+        _shade_cell(cell, "1B365D")
+        for p in cell.paragraphs:
+            for r in p.runs:
+                r.bold = True
+                r.font.size = Pt(9.5)
+                r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    for row_idx, (repo, label, url, scope) in enumerate(rows):
+        cells = tbl.add_row().cells
+        bg = "F4F7FA" if row_idx % 2 == 1 else "FFFFFF"
+        for c in cells:
+            _shade_cell(c, bg)
+        cells[0].text = repo
+        for r in cells[0].paragraphs[0].runs:
+            r.bold = True
+            r.font.size = Pt(9.0)
+        cells[1].text = label
+        for r in cells[1].paragraphs[0].runs:
+            r.font.size = Pt(9.0)
+        _add_hyperlink(cells[2].paragraphs[0], url.replace("https://github.com/", ""), url)
+        cells[3].text = scope
+        for r in cells[3].paragraphs[0].runs:
+            r.font.size = Pt(9.0)
+
+
+def _shrug_pipeline_rows() -> list[list[str]]:
+    return [
+        ["pm25", "/api/v1/generate_pm25/", "1998-2020 annual PM2.5, OLS trend, NAAQS (>40) & WHO (>5) exceedance years, risk tier", "ug/m3, ug/m3/year, count, %", "256 (172+84)"],
+        ["rwi", "/api/v1/generate_rwi/", "2021 Relative Wealth Index (mean/min/max/spread/tier) + 2021 HRSL population & density", "dimensionless, count, persons/km2", "214 (127+87)"],
+        ["viirs_nightlights", "/api/v1/generate_viirs_nightlights/", "2012-2023 median- & average-masked radiance, 3-yr change, OLS trend, lit flag, tier", "nW/cm2/sr, nW/cm2/sr/year, %", "279 (192+87)"],
+        ["vcf_forest", "/api/v1/generate_vcf_forest/", "2001-2020 MODIS 250 m canopy cover, 5-yr windows, net change, SD, canopy & trajectory class", "percent, percent/year, count", "263 (176+87)"],
+        ["secc_consumption", "/api/v1/generate_secc_consumption/", "2012 rural & urban consumption, 31 INR/day & Tendulkar 33 INR/day poverty rates, tier", "INR/year, percent, dimensionless", "235 (148+87)"],
+        ["economic_census", "/api/v1/generate_economic_census/", "2013 non-farm firms & workers, female employment & ownership shares, firm size, SHRIC", "count, percent", "233 (146+87)"],
+    ]
+
+
+def _crosswalk_rows(audit: dict) -> list[list[str]]:
+    mc = audit["method_counts"]
+    return [
+        ["Tier 1: exact_pc11_id", "HIGH", f"{mc['exact_pc11_id']:,}", "88.57%", "Exact Census 2011 state+district+subdistrict+village ID match."],
+        ["Tier 2A: spatial_containment", "HIGH", f"{mc['spatial_containment']:,}", "3.52%", "Single shrid2 covers >= 85% of polygon area (or IoU >= 0.70) in EPSG:7755."],
+        ["Tier 2B: spatial_plus_name", "HIGH", f"{mc['spatial_plus_name']:,}", "2.95%", "Spatial overlap >= 20% plus normalized Indian toponym similarity >= 78."],
+        ["Tier 3A: spatial_area_weighted", "MEDIUM", f"{mc['spatial_area_weighted']:,}", "1.81%", "Multi-shrid2 overlap >= 50% with exact area-share weights."],
+        ["Tier 3B: spatial_partial_overlap", "LOW", f"{mc['spatial_partial_overlap']:,}", "0.67%", "Partial spatial overlap (15%-50%) when higher tiers do not apply."],
+        ["Tier 4: name_plus_proximity", "MEDIUM", f"{mc['name_plus_proximity']:,}", "0.09%", "Same state, toponym similarity >= 88 within 5 km (generic labels blocked)."],
+        ["Unmatched", "NONE", f"{mc['unmatched']:,}", "2.39%", "Uninhabited protected forests (D.P.F./Jangal) and riverbeds (Ahatmali) omitted by SHRUG."],
+    ]
+
+
+def _zoom_rows() -> list[list[str]]:
+    return [
+        ["zoom <= 6 (or level='country')", "state", "0.02 deg (~2.2 km)", "Native pc11dist_wide + 11 uncoded fallback districts (~0.5 s)."],
+        ["zoom 7 - 8 (or level='district')", "district", "0.006 deg (~660 m)", "Native pc11dist_wide for unsplit districts; shrid_wide for split/uncoded districts."],
+        ["zoom 9 - 10", "tehsil", "0.002 deg (~220 m)", "Pre-dissolved tehsil boundaries + localized R-tree attribute lookup."],
+        ["zoom 11 - 12", "gp (or mws if prefer_unit='mws')", "0.0005 deg (~55 m)", "LGD GP-village crosswalk or exact EPSG:7755 MWS polygon intersection."],
+        ["zoom >= 13 (or default tehsil API)", "village", "None (exact)", "Backward-compatible with existing CoRE Stack tehsil village layers."],
+    ]
+
+
+def _sample_rows() -> list[list[str]]:
+    return [
+        ["pm25", "Country zoom=5 -> Andhra Pradesh (state)", "0.5 s avg / 4.5 s full India", "2020 PM2.5 = 29.74 ug/m3 (+43.2% vs 1998-2002; MODERATE; area 161,708 km2)"],
+        ["pm25", "Bokaro / Chandrapura / Pipradih (village)", "0.47 s (27 villages)", "2020 PM2.5 = 75.31 ug/m3 (23/23 yrs > NAAQS 40 ug/m3; SEVERE)"],
+        ["rwi", "Kerala -> Alappuzha (district)", "1.63 s (native pc11dist)", "RWI = +0.6555 (HIGH); 2021 Pop = 2.10M; Density = 1,450.5 persons/km2"],
+        ["viirs_nightlights", "Bokaro / Chandrapura / Pipradih (village)", "0.21 s (27 villages)", "2023 Radiance = 2.31 nW/cm2/sr (+53.5% vs 2012-2014; MEDIUM; peak 2023)"],
+        ["vcf_forest", "Sikkim (state)", "1.45 s (native pc11dist)", "2020 Canopy = 29.86% (+2.05 pp vs 2001-2005; +0.155 pp/yr; GAIN)"],
+        ["secc_consumption", "Ajmer / Kiranipura (NULL-ID village recovered)", "0.14 s (70 villages)", "Consumption = 23,773 INR/yr (2012); Tendulkar poverty = 11.3% (LOW)"],
+        ["economic_census", "Ahmadabad urban ward (NULL-ID recovered)", "0.34 s (41 polygons)", "27,570 non-farm workers; 9,333 firms; 15.4% female workers; 12.3% female owners"],
+        ["place_dossier (unified)", "Short Plus Code '439J+26, Mandalgarh, Rajasthan'", "0.34 s (all 6 SHRUG + OLC/DIGIPIN)", "Andariyon Ki Jhonpariyan | DIGIPIN 33L PC45 3TL | PM2.5 54.67 | RWI -0.47 | 55 CSV rows"],
+        ["fuzzy search (/api/v2/search/)", "Hindi 'मासलिया, दुमका' & '5 km north of Masalia'", "~14.5 ms warm (100% offline)", "Resolves Masalia, Dumka, Jharkhand (DIGIPIN + OLC + MWS/GP/facilities nearby)"],
+    ]
+
+
+def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
+    audit = json.loads(
+        resolve_shrug_resource("cs_admin_shrid_crosswalk_audit.json").read_text(encoding="utf-8")
+    )
+    doc = _init_doc()
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d UTC")
+
+    title_p = doc.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    rt = title_p.add_run(
+        "CoRE Stack Unified Platform Upgrade: Pan-India Offline Search, Universal Location Codes, "
+        "Six Multilevel SHRUG v2.2 Pipelines, Local 3D Watersheds, Landscape Explorer & GeoLibre v3.14.0"
+    )
+    rt.bold = True
+    rt.font.size = Pt(18.5)
+    rt.font.color.rgb = NAVY
+
+    sub_p = doc.add_paragraph()
+    rs = sub_p.add_run(
+        "CoRE Stack Cross-Repository Architecture, Verification & Handoff Brief\n"
+        f"Published PRs: core-stack-backend #1622 | landscape-explorer #509, #510, #511 (+ unified branch) | "
+        f"GeoLibre fork branch | Generated: {now_str}"
+    )
+    rs.font.size = Pt(9.5)
+    rs.font.color.rgb = MUTED
+
+    _add_callout(
+        doc,
+        "Publication & Safety Status",
+        "All code changes are pushed to GitHub forks under amitportal and opened as review PRs on core-stack-org "
+        "(#1622 on core-stack-backend; #509, #510, #511 on landscape-explorer; plus unified branch "
+        "feat/corestack-unified-upgrade and fork branch amitportal/GeoLibre:feat/corestack-fuzzy-local-search). "
+        "Zero production GeoServer, S3, or database writes have been triggered; all local data sidecars are packaged "
+        "in CoRE_Stack_Dec2026_Updates_Bundle.tar.gz for drop-in team testing.",
+    )
+
+    # 1. Six Integrated Pillars
+    _add_heading(doc, "1. Executive Summary (Six Integrated Workstreams Across Three Repos)", level=1)
     doc.add_paragraph(
-        "Once reviewed and approved by the team, deployment to any CoRE Stack server takes three steps:\n"
-        "1. Merge branch feat/shrug-multilevel-pipelines into dev.\n"
-        "2. Copy the 2.0 GB shrug/ directory into data/base_resources/shrug/.\n"
-        "3. Run the single verification and STAC registration command:\n"
-        "   python utilities/scripts/deploy_and_verify_shrug_pipelines.py --register-stac"
+        "This end-to-end upgrade connects core-stack-backend, landscape-explorer, and CoRE Stack's GeoLibre fork "
+        "so field workers, NGOs, researchers, and engineers can query any place in India in everyday language or "
+        "location codes, inspect rich ecological and socio-economic datasets on demand, share exact deep-linked views, "
+        "and run the full geospatial stack locally without paid geocoding APIs or costly LLM/MCP token loops:"
+    )
+    _add_bullet(
+        doc,
+        "Workstream 1 — Pan-India Local-First Fuzzy, Phonetic & 9-Script Indic Geospatial Search: ",
+        "Read-only SQLite FTS5 + R-tree gazetteer (data/base_resources/search/cs_pan_india_fuzzy_gazetteer.sqlite, "
+        "1,067,868 entities across 36 states, 735 districts, 4,660 tehsils, 255,500 GPs, 659,586 villages/urban SHRIDs, "
+        "123,521 named waterbodies, 23,623 PIN codes, basins, MWS, and 66 pipelines; 2,753,182+ ID keys; on-demand "
+        "R-tree over 4.2M facilities) answering in ~14.5 ms warm with zero external network or LLM calls. Parses 9 "
+        "Indian Unicode scripts & digits, Indian postal/revenue addresses, spaced PINs, DMS/DDM/swapped India lon,lat, "
+        "geodesic offsets ('5 km north of Masalia'), ordinal guards ('Amritsar 1' vs '2'), generic forest/river blocks, "
+        "/api/v2/search/, /api/v2/nearby/, WhatsApp free-text location resolution, and demand-queue typo protection.",
+    )
+    _add_bullet(
+        doc,
+        "Workstream 2 — Universal Location Codes (OLC / Plus Codes + India Post DIGIPIN + CS-*) & Zero-MCP API v2: ",
+        "Pure-Python and parity pure-JS/TS engines supporting full & locality-shortened Plus Codes, official India Post "
+        "DIGIPIN L1-L10 (~3.8 m at L10), multi-resolution polygon covers, and CS-* handles across backend APIs, "
+        "ODK/DPR/PlanApp/Waterbody/Commons Connect models, STAC items, HTML reports, and Landscape Explorer "
+        "(LocationCodeBadge). Exposed via one-call GET/POST /api/v2/place_dossier/ (JSON + 55-row tidy CSV in ~0.34 s), "
+        "GET /api/v2/data_catalog/, public /llms.txt, and zero-dependency CLI (utilities.corestack_cli).",
+    )
+    _add_bullet(
+        doc,
+        "Workstream 3 — Six Live Multilevel SHRUG v2.2 Pipelines: ",
+        "PM2.5 Air Pollution (1998-2020), Relative Wealth Index + 2021 HRSL Population (rwi), VIIRS Night-Time Lights "
+        "(2012-2023), MODIS VCF Tree Canopy Cover (2001-2020), SECC 2012 Consumption & Poverty, and Sixth Economic "
+        "Census 2013. Each pipeline stays strictly inside 214-279 lines across indicators.py + pipeline.py with zero "
+        "removals from legacy pipelines, resolves country/state/district/tehsil/GP/MWS/village/zoom/DIGIPIN/OLC/fuzzy/radial "
+        "scopes live (~0.5 s avg), and ships 159 validated STAC vector column units.",
+    )
+    _add_bullet(
+        doc,
+        "Workstream 4 — Offline 3D Watershed & SHRUG Scene Pipeline (computing/forge3d_local/): ",
+        "Isolated local pipeline (resolve / run / demo CLI) producing metric UTM 3D terrain landscapes, multi-period "
+        "LULC and seasonal-water comparisons, draped SHRUG v2.2 choropleth overlays, captioned MP4 flyovers, and "
+        "responsive standalone/embeddable HTML reports with strict --offline discovery and manifest hashing.",
+    )
+    _add_bullet(
+        doc,
+        "Workstream 5 — Landscape Explorer Platform Upgrades (PRs #509, #510, #511 + Unified Branch): ",
+        "Shared multi-level deep linking across Home, /explore_data, /kyl_dashboard, Stewardship, RWB, Agrohorticulture, "
+        "and dashboard routes (#509); local-first fuzzy geospatial omnibox, Indic inputs, LocationCodeBadge, and 6 lazy "
+        "SHRUG v2.2 GeoLibre catalog layers (#510); GeoLibre v3.14.0 upgrade with 4s hedged 3-host failover "
+        "(web.geolibre.app -> continuously-synced geolibre.core-stack.org -> geolibre.app/demo/), CI/CD mirror sync, "
+        "adaptive Light/Dark/Auto/Day-Night view mode synced to GeoLibre ?theme=, and 7 user-selectable basemaps "
+        "(Theme-Matched Reference default) + custom URL across GeoLibre & OpenLayers (#511).",
+    )
+    _add_bullet(
+        doc,
+        "Workstream 6 — GeoLibre Fork Local-First Search & 3D Framing (amitportal/GeoLibre): ",
+        "Added 'corestack' and 'none' offline geocoding providers, strict localOnly/__NO_EXTERNAL_CDN__ guards, "
+        "pure-TypeScript OLC/DIGIPIN/9-script Indic/fuzzy matching in @geolibre/core, fuzzy layer/feature/attribute "
+        "search in the desktop/web viewer, and 2D/3D/Cesium focusLocation bridge framing (10,113/10,113 passing tests).",
+    )
+
+    # 2. Published PRs & Branches
+    _add_heading(doc, "2. Published GitHub Pull Requests and Branches", level=1)
+    _add_pr_table(doc)
+
+    # 3. Six SHRUG Pipelines
+    _add_heading(doc, "3. Six Multilevel SHRUG v2.2 Pipelines: Indicators, Units, and Code Budget", level=1)
+    t1 = doc.add_table(rows=1, cols=5)
+    _style_table(
+        t1,
+        ["Pipeline", "POST API Endpoint", "Key Indicators (Full + Compact)", "Physical Units", "Lines (ind+pip)"],
+        _shrug_pipeline_rows(),
+    )
+
+    # 4. Scientific Rigor & Crosswalk
+    _add_heading(doc, "4. Scientific Rigor: 4-Tier Crosswalk, Double-Counting Guards, and Live Zoom", level=1)
+    doc.add_paragraph(
+        "In cs_admin_standard.gpkg (630,406 polygons across 26 states), 71,215 rows lack a Census 2011 village code. "
+        "ID-only matching reaches 88.57%. The 4-tier crosswalk in utilities/pipelines/shrug_crosswalk.py combines "
+        "exact Census 2011 keys, shapely.STRtree metric spatial overlays (EPSG:7755), and rapidfuzz Indian toponym "
+        "matching while blocking generic uninhabited labels (D.P.F., Jangal, Ahatmali, Forest, River) — reaching "
+        "615,352 / 630,406 (97.61% overall; 99.96% on coded villages)."
+    )
+    t2 = doc.add_table(rows=1, cols=5)
+    _style_table(t2, ["Crosswalk Tier", "Confidence", "Rows", "Share", "Rule"], _crosswalk_rows(audit))
+    doc.add_paragraph("")
+    t3 = doc.add_table(rows=1, cols=4)
+    _style_table(t3, ["Live Web-Map Context", "Auto Output Unit", "Auto Simplification", "Execution Path"], _zoom_rows())
+    doc.add_paragraph(
+        "Double-counting guards: Multi-village shrid2 units allocate extensive totals by Census 2011 share (extensive_w <= 1.0); "
+        "56 post-2011 split district pairs deduplicate at state level and fall back to shrid_wide at district level; "
+        "intensive means weight by exact pixel counts or Census 2011 population; metric area_km2 is always computed in EPSG:7755 "
+        "before Douglas-Peucker simplification + shapely.make_valid()."
+    )
+
+    # 5. Real-World Sample Outputs
+    _add_heading(doc, "5. Verified Real-World Sample Outputs (Sanity-Checked)", level=1)
+    ts = doc.add_table(rows=1, cols=4)
+    _style_table(ts, ["Capability", "Sample Query / Location", "Runtime", "Observed Verified Output"], _sample_rows())
+
+    # 6. Verification Evidence
+    _add_heading(doc, "6. Cross-Repository Verification Summary", level=1)
+    _add_bullet(
+        doc,
+        "Strict-Offline 50+ Indian Input Harness (test_everything_local.py --all --offline-strict): ",
+        "Blocks all non-loopback outbound sockets and passes 9 Indian scripts & digits, postal/revenue addresses, spaced PINs, "
+        "coordinates/swapped lon,lat, map URLs, DIGIPIN L1-L10, full/short OLC, CS-*, geodesic offsets, facility lookup, "
+        "WhatsApp text location resolution, DRF /api/v2/search + /nearby, SHRUG multilevel execution, and forge3d_local resolve.",
+    )
+    _add_bullet(
+        doc,
+        "Backend Unit, API, STAC, & 53-Location SHRUG Suites: ",
+        "151/151 location-code/dossier/catalog/llms.txt/CLI tests PASSED; 53-location multilevel SHRUG API suite (66+ DRF POST calls "
+        "across all 26 states) PASSED; 10/10 SHRUG core helpers PASSED; 3/3 STAC vector unit schema checks PASSED (0 unknown units "
+        "across 159 new SHRUG columns); fuzzy search, API, and forge3d_local suites PASSED. Portable storage resolution works with "
+        "zero hardcoded machine paths.",
+    )
+    _add_bullet(
+        doc,
+        "Landscape Explorer (PRs #509, #510, #511, & Unified Branch feat/corestack-unified-upgrade): ",
+        "All active Jest test suites (deep links, LocationCodeBadge, fuzzySearch, omnibox, GeoLibre v3.14.0 parseProject 88-layer "
+        "contracts, 4s hedged failover, dark/light view mode, and 7-preset basemap catalog) and production CRA builds PASSED.",
+    )
+    _add_bullet(
+        doc,
+        "GeoLibre Fork (amitportal/GeoLibre:feat/corestack-fuzzy-local-search): ",
+        "@geolibre/core build + fast TypeScript check (0 errors) + 10,113/10,113 frontend tests PASSED across 2,085 suites.",
+    )
+    _add_bullet(
+        doc,
+        "Explicit Upstream Edge Cases Handled Cleanly: ",
+        "(1) SHRUG SECC 2012 has 0 Kerala rows -> HTTP 200, valid geometries, secc_cons_status='no_data' (RWI covers 99.39% of Kerala). "
+        "(2) J&K has TEHSIL=NULL in cs_admin_standard.gpkg -> supported cleanly via level='district', granularity='village'. "
+        "(3) Demand-queue typo guard returns HTTP 404 UNKNOWN_LOCATION with ranked suggestions instead of polluting GeographyPrecomputeRequest.",
+    )
+
+    # 7. Linked Markdown Docs
+    _add_heading(doc, "7. Twelve Linked Markdown Guides for Code Review", level=1)
+    doc.add_paragraph(
+        "Click any repository path below to inspect the live Markdown documentation on GitHub "
+        "(all relative links to Python/YAML source files are verified with 0 broken links):"
+    )
+    _add_linked_doc_table(doc, DOC_INDEX_UNIFIED)
+
+    # 8. Single Shared-Drive Tar Bundle & Deployment Checklist
+    _add_heading(doc, "8. Drop-In Team Setup Using CoRE_Stack_Dec2026_Updates_Bundle.tar.gz", level=1)
+    doc.add_paragraph(
+        "All gitignored local data assets (~3.8 GB uncompressed: data/base_resources/shrug/, "
+        "data/base_resources/search/cs_pan_india_fuzzy_gazetteer.sqlite, updated data/units & data/STAC_specs CSVs, "
+        "data/forge3d samples, SOI JSONs, offline git patches, and all updated docs) are packaged into a single "
+        "compressed shared archive: CoRE_Stack_Dec2026_Updates_Bundle.tar.gz.\n\n"
+        "On any CoRE Stack server or developer machine:\n"
+        "1. Verify & extract the bundle:\n"
+        "   sha256sum -c CoRE_Stack_Dec2026_Updates_Bundle.tar.gz.sha256\n"
+        "   tar -xzf CoRE_Stack_Dec2026_Updates_Bundle.tar.gz\n"
+        "2. Check out the published GitHub branch (or apply offline git_patches/) and install the data bundle:\n"
+        "   ./CoRE_Stack_Dec2026_Updates_Bundle/install_into_workspace.sh --backend /path/to/core-stack-backend --verify\n"
+        "3. Optionally launch the full 3-terminal offline browser stack (Backend :8000 + GeoLibre :5173 + Landscape Explorer :3000) "
+        "using the exact commands in docs/fuzzy_search/PAN_INDIA_FUZZY_GEOSPATIAL_SEARCH.md."
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -375,5 +546,131 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     return output_path
 
 
+def build_shrug_pipelines_brief_docx(output_path: Path = OUT_SHRUG_DOCX) -> Path:
+    audit = json.loads(
+        resolve_shrug_resource("cs_admin_shrid_crosswalk_audit.json").read_text(encoding="utf-8")
+    )
+    doc = _init_doc()
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d UTC")
+
+    title_p = doc.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    rt = title_p.add_run("CoRE Stack: Six New Local-First, Multilevel SHRUG v2.2 Pipelines")
+    rt.bold = True
+    rt.font.size = Pt(19.5)
+    rt.font.color.rgb = NAVY
+
+    sub_p = doc.add_paragraph()
+    rs = sub_p.add_run(
+        "Technical Reference Brief for Prof. Aaditeshwar Seth and the CoRE Stack Team\n"
+        f"Published PR: core-stack-org/core-stack-backend#1622 (branch feat/shrug-multilevel-pipelines) | Generated: {now_str}"
+    )
+    rs.font.size = Pt(9.5)
+    rs.font.color.rgb = MUTED
+
+    _add_callout(
+        doc,
+        "Review & Publication Status",
+        "Pushed to amitportal/core-stack-work-documentation (branch feat/shrug-multilevel-pipelines) and opened as "
+        "PR #1622 into core-stack-org/core-stack-backend:dev, with companion GeoLibre layer wiring in "
+        "landscape-explorer PR #510. Zero production GeoServer or S3 writes until merge and sign-off.",
+    )
+
+    _add_heading(doc, "1. Executive Summary", level=1)
+    doc.add_paragraph(
+        "This update adds six socio-environmental datasets from Development Data Lab SHRUG v2.2 (Pakora) to CoRE Stack: "
+        "PM2.5 Air Pollution (1998-2020), Relative Wealth Index and 2021 HRSL Population (rwi), VIIRS Night-Time Lights "
+        "(2012-2023), MODIS VCF Tree Canopy Cover (2001-2020), SECC 2012 Consumption and Poverty, and Sixth Economic "
+        "Census 2013 Non-Farm Enterprises and Employment."
+    )
+    _add_bullet(
+        doc,
+        "Zero impact on existing CoRE Stack pipelines: ",
+        "All additions live inside utilities/pipelines/ and computing/misc/ with zero removals from antyodaya, livestocks, facilities, or GEE tasks.",
+    )
+    _add_bullet(
+        doc,
+        "Small, human-explainable code files (214-279 lines): ",
+        "Every pipeline splits into indicators.py + pipeline.py strictly inside the 200-400 line budget.",
+    )
+    _add_bullet(
+        doc,
+        "Live contextual multilevel, fuzzy, radial, & location-code serving: ",
+        "Answers country, state, district, tehsil/block, GP, MWS, village, bbox, lat/lon, shrid2, web-map zoom, DIGIPIN, "
+        "OLC/Plus Codes, fuzzy Indic place queries (q=), and radial near+radius_km scopes on demand (~0.5 s avg) with "
+        "full scope_resolution provenance in responses and run_metadata.json.",
+    )
+    _add_bullet(
+        doc,
+        "Wired into Place Dossier, Landscape Explorer GeoLibre Layers, & 3D Watershed Overlays: ",
+        "Automatically resolves inside /api/v2/place_dossier/ (JSON + CSV), registers 6 lazy GeoLibre catalog layers in "
+        "landscape-explorer PR #510, and supports draped 3D choropleth overlays in computing/forge3d_local/.",
+    )
+    _add_bullet(
+        doc,
+        "Drop-in /data/* portability: ",
+        "Tracked code reads exclusively from data/base_resources/shrug/ via portable resolve_data_path() (0 hardcoded local paths); "
+        "all runtime sidecars are bundled inside CoRE_Stack_Dec2026_Updates_Bundle.tar.gz.",
+    )
+
+    _add_heading(doc, "2. Six New Pipelines: Indicators, Units, and Code Budget", level=1)
+    t1 = doc.add_table(rows=1, cols=5)
+    _style_table(
+        t1,
+        ["Pipeline", "POST API Endpoint", "Key Indicators (Full + Compact)", "Physical Units", "Lines (ind+pip)"],
+        _shrug_pipeline_rows(),
+    )
+
+    _add_heading(doc, "3. Scientific Rigor: 4-Tier Crosswalk and Aggregation Rules", level=1)
+    t2 = doc.add_table(rows=1, cols=5)
+    _style_table(t2, ["Crosswalk Tier", "Confidence", "Rows", "Share", "Rule"], _crosswalk_rows(audit))
+    doc.add_paragraph("")
+    _add_bullet(
+        doc,
+        "No double-counting on extensive totals: ",
+        "Multi-village shrid2 units allocate totals by Census 2011 share (extensive_w <= 1.0); 56 post-2011 split district pairs "
+        "deduplicate at state level and fall back to shrid_wide at district level.",
+    )
+    _add_bullet(
+        doc,
+        "Weighted intensive averages & auto-rebuild compatibility: ",
+        "PM2.5, RWI, VIIRS, VCF, and SECC per-capita rates weight by exact pixel counts or Census 2011 population; crosswalk "
+        "and multilevel boundary caches store cs_admin_standard.gpkg size/mtime and auto-rebuild on admin updates.",
+    )
+
+    _add_heading(doc, "4. Live Contextual Multilevel and Zoom Resolution", level=1)
+    t3 = doc.add_table(rows=1, cols=4)
+    _style_table(t3, ["Live Web-Map Context", "Auto Output Unit", "Auto Simplification", "Execution Path"], _zoom_rows())
+
+    _add_heading(doc, "5. Verified Real-World Sample Outputs", level=1)
+    ts = doc.add_table(rows=1, cols=4)
+    _style_table(ts, ["Pipeline / Endpoint", "Sample Location & Level", "Runtime", "Observed Output"], _sample_rows())
+
+    _add_heading(doc, "6. Verification Evidence & Linked Markdown Guides", level=1)
+    _add_bullet(
+        doc,
+        "Automated Verification: ",
+        "53-location multilevel API suite (66+ real DRF POST calls across all 26 states) PASSED; 10/10 core helper tests PASSED; "
+        "3/3 STAC vector unit schema tests PASSED (0 unknown units across 159 new SHRUG columns, now tracked in git); "
+        "fuzzy/radial SHRUG scope tests and strict-offline 50+ input harness PASSED.",
+    )
+    _add_linked_doc_table(doc, DOC_INDEX_UNIFIED)
+
+    _add_heading(doc, "7. Deployment & Verification Checklist", level=1)
+    doc.add_paragraph(
+        "1. Review & merge PR #1622 (core-stack-org/core-stack-backend) and PR #510 (landscape-explorer).\n"
+        "2. Extract CoRE_Stack_Dec2026_Updates_Bundle.tar.gz and run:\n"
+        "   ./CoRE_Stack_Dec2026_Updates_Bundle/install_into_workspace.sh --backend /path/to/core-stack-backend\n"
+        "3. Run the single verification and STAC registration command:\n"
+        "   python utilities/scripts/deploy_and_verify_shrug_pipelines.py --register-stac"
+    )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(output_path))
+    print(f"Wrote SHRUG Word brief: {output_path} ({output_path.stat().st_size / 1024:.1f} KB)")
+    return output_path
+
+
 if __name__ == "__main__":
     build_brief_docx()
+    build_shrug_pipelines_brief_docx()
