@@ -54,6 +54,7 @@ from computing.local_compute_helper import (
 )
 from computing.ndvi_timeseries.common import (
     DATASET_NAME,
+    DEFAULT_DRIVE_FOLDER_PREFIX,
     DEFAULT_TEHSIL_WATERSHED_DIR,
     GEOSERVER_WORKSPACE,
     LOCAL_ALGORITHM,
@@ -65,6 +66,7 @@ from computing.ndvi_timeseries.common import (
     RASTER_CRS,
     VEG_CLASS_CODES,
     VEG_TYPES,
+    aez_drive_folder_name,
     aez_image_name,
     fortnight_dates,
     local_aez_raster_path,
@@ -177,13 +179,17 @@ def _resolve_aez_rasters_for_year(
         stem = aez_image_name(code, year)
         yk = year_key(year)
         aez_sub = root / f"AEZ_{int(code)}"
+        drive_sub = root / aez_drive_folder_name(code, prefix=DEFAULT_DRIVE_FOLDER_PREFIX)
         matched_for_aez: List[Path] = []
 
-        # 1. Fast exact path lookup (`AEZ_<n>/ndvi_AEZ_<n>_<y>_<y+1>[.vrt|.tif|-*.tif]`)
+        # 1. Fast exact path lookup (`AEZ_<n>/` or `ndvi_timeseries_AEZ_<n>/`)
         candidate_folders = (
             aez_sub,
+            drive_sub,
             aez_sub / stem,
+            drive_sub / stem,
             aez_sub / yk,
+            drive_sub / yk,
             aez_sub / f"ndvi_{yk}",
             root / yk,
             root / f"ndvi_{yk}",

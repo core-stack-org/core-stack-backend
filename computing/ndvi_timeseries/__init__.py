@@ -3,7 +3,7 @@ Two-stage AEZ-wise continuous fortnightly NDVI pipeline (`gee` + `local`).
 
 Uses PEP 562 lazy attribute loading (`__getattr__`) so importing
 `computing.ndvi_timeseries.local` on an offline local-compute worker does not
-import `ee` or Google Cloud Storage clients from `gee.py`.
+import `ee` from `gee.py`.
 """
 
 from computing.ndvi_timeseries.common import fortnight_dates, local_aez_raster_path
@@ -13,8 +13,9 @@ __all__ = [
     "local_aez_raster_path",
     "get_padded_ndvi_timeseries",
     "quantize_ndvi_to_int16",
+    "initialize_gee_and_drive",
+    "export_aez_raster_to_drive",
     "generate_aez_ndvi_rasters_on_gee",
-    "generate_aez_ndvi_rasters_on_gee_task",
     "generate_tehsil_ndvi_vectors_local",
     "generate_tehsil_ndvi_vectors_local_task",
 ]
@@ -26,8 +27,9 @@ def __getattr__(name: str):
 
         return getattr(hls_interpolated_ndvi, name)
     if name in {
+        "initialize_gee_and_drive",
+        "export_aez_raster_to_drive",
         "generate_aez_ndvi_rasters_on_gee",
-        "generate_aez_ndvi_rasters_on_gee_task",
     }:
         from computing.ndvi_timeseries import gee
 

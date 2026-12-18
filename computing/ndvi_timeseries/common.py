@@ -79,8 +79,8 @@ VEG_CLASS_CODES: Dict[str, Tuple[int, ...]] = {
 NDVI_BASE_DIR ="/storage/hdd20tb-01/ndvi"#: Path = DATA_DIR / "base_layers" / "on_demand" / "ndvi_timeseries"
 NDVI_AEZ_RASTER_DIR: Path = NDVI_BASE_DIR + "/aez_rasters"
 NDVI_VECTOR_OUTPUT_DIR: Path = DATA_DIR / "ndvi_timeseries_local"
-DEFAULT_GEE_FOLDER_SUBPATH = "datasets/ndvi_timeseries_aez"
-DEFAULT_COLLECTION_SUBPATH = DEFAULT_GEE_FOLDER_SUBPATH
+DEFAULT_GEE_DRIVE_PROJECT = "corestack-datasets"
+DEFAULT_DRIVE_FOLDER_PREFIX = "ndvi_timeseries_AEZ"
 DEFAULT_TEHSIL_WATERSHED_DIR: Path = PRECOMPUTED_TEHSIL_WATERSHED_DIR
 
 
@@ -160,9 +160,11 @@ def padded_fortnight_dates(
     return before + target + after, target
 
 
-def year_collection_name(year: int) -> str:
-    """Canonical GEE `ee.ImageCollection` name for one hydrological year (`ndvi_2017_2018`)."""
-    return f"ndvi_{year_key(year)}"
+def aez_drive_folder_name(
+    aez_no: int, prefix: str = DEFAULT_DRIVE_FOLDER_PREFIX
+) -> str:
+    """Default Google Drive folder name for one AEZ (`ndvi_timeseries_AEZ_2`)."""
+    return f"{prefix}_{int(aez_no)}"
 
 
 def aez_image_name(aez_no: int, year: int) -> str:
