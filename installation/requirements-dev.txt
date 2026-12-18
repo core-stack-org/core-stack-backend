@@ -1,0 +1,9 @@
+# Tools for tests and type checking. Not in environment.yml, because production does not need them.
+# Install into an existing environment:  pip install -r installation/requirements-dev.txt
+# Minimums are the versions the hydrology_gpu property tests were written against.
+pytest>=9.1
+pytest-django>=4.14
+hypothesis>=6.169
+typeguard>=4.6
+coverage>=7.16
+pyrefly>=1.3

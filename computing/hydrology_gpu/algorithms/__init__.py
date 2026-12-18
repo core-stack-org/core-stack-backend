@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Any, Callable, Dict
 from time import perf_counter
 from .. import config as cfg
 from .. import utils
@@ -6,7 +6,7 @@ from .. import utils
 from ..utils import GeoTIFFHandler
 
 
-def format_elapsed(seconds):
+def format_elapsed(seconds: float) -> str:
     if seconds < 60:
         return f"{seconds:.2f}s"
     minutes, seconds = divmod(seconds, 60)
@@ -22,16 +22,16 @@ class GenericAlgorithm:
         self.tif_handler = tif_handler
         self.logger = tif_handler.logger
 
-    def load_inputs(self):
+    def load_inputs(self) -> None:
         pass
 
-    def main(self):
+    def main(self) -> Any:
         pass
 
-    def save_outputs(self):
+    def save_outputs(self) -> None:
         pass
 
-    def run_timed(self, name, fn):
+    def run_timed(self, name: str, fn: Callable[[], Any]) -> Any:
         start_time = perf_counter()
         self.logger.info("Starting %s", name)
         try:
@@ -43,7 +43,7 @@ class GenericAlgorithm:
             self.logger.info("Finished %s in %s", name, format_elapsed(perf_counter() - start_time))
             return result
 
-    def run(self):
+    def run(self) -> None:
         self.run_timed("loading inputs", self.load_inputs)
         self.run_timed("main algorithm", self.main)
         self.run_timed("saving outputs", self.save_outputs)

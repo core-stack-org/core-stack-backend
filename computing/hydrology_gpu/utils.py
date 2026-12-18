@@ -4,6 +4,7 @@ from shapely.geometry import shape
 import rasterio
 from rasterio.coords import BoundingBox
 from rasterio import features
+from shapely.geometry.base import BaseGeometry
 from rasterio.windows import Window, bounds as window_bounds, from_bounds, transform as window_transform
 import os
 import logging
@@ -11,20 +12,22 @@ import numpy.typing as nptypes
 import cupy as cp
 import numpy as np
 from tqdm import tqdm
-from typing import Any, List
+from typing import Any, Iterable, Iterator, List
 import xarray as xr
 import rioxarray
 from rasterio.enums import Resampling
 from rasterio.vrt import WarpedVRT
 
-def load_tif_image(file_path) -> nptypes.NDArray[Any]:
+def load_tif_image(file_path: str | Path) -> nptypes.NDArray[Any]:
     """Load a .tif image efficiently and return a NumPy array (float32)."""
     with rasterio.open(file_path) as src:
         image = src.read(1)  # Read only the first band
         print(f"Loaded Raster - Shape: {image.shape}, Dtype: {image.dtype}")
         return image  # Kept as NumPy array for easier slicing
 
-def make_logger(file_name, gpu_mem_usage=False, level=logging.INFO):
+def make_logger(
+    file_name: str, gpu_mem_usage: bool = False, level: int = logging.INFO
+) -> logging.Logger | logging.LoggerAdapter:
     os.makedirs("logs", exist_ok=True)
 
     # Create logger
@@ -54,7 +57,7 @@ def make_logger(file_name, gpu_mem_usage=False, level=logging.INFO):
 
     if gpu_mem_usage:
         class GPUMemUsageAdapter(logging.LoggerAdapter):
-            def __init__(self, logger, extra) -> None:
+            def __init__(self, logger: logging.Logger, extra: dict[str, Any]) -> None:
                 super().__init__(logger, extra)
                 # pynvml.nvmlInit()
                 # Get handle for the first GPU (device 0)
@@ -63,7 +66,7 @@ def make_logger(file_name, gpu_mem_usage=False, level=logging.INFO):
                 self.mempool = cp.get_default_memory_pool()
                 # logger.info(f"pynvml initialized {self.GPU_HANDLE}")
 
-            def process(self, msg, kwargs):
+            def process(self, msg: str, kwargs: Any) -> tuple[str, Any]:
                 # mem_info = pynvml.nvmlDeviceGetMemoryInfo(self.GPU_HANDLE)
                 used_bytes = self.mempool.used_bytes()
                 # cp.cuda.runtime.memGetInfo() returns (free, total) bytes
@@ -81,7 +84,7 @@ class GeoTIFFHandler:
         Saves tiff file with correct crs and transforms.
     """
 
-    def __init__(self, tiff_path: str, logger: logging.Logger):
+    def __init__(self, tiff_path: str, logger: logging.Logger) -> None:
         """
         Initialize by loading an existing GeoTIFF file and storing its properties.
         """
@@ -102,10 +105,10 @@ class GeoTIFFHandler:
         logger.info(f"Loaded TIFF: {tiff_path}")
         logger.info(f"CRS: {self.crs}, Transform: {self.transform}, Size: {self.width}x{self.height}, Type: {self.dtype}, Window: {self.window}")
 
-    def _window_from_bounds(self, left, bottom, right, top):
+    def _window_from_bounds(self, left: float, bottom: float, right: float, top: float) -> Window:
         return from_bounds(left, bottom, right, top, transform=self.transform)
 
-    def iter_windows(self, tile_size: int):
+    def iter_windows(self, tile_size: int) -> Iterator[Window]:
         if tile_size <= 0:
             raise ValueError("tile_size must be positive")
 
@@ -115,7 +118,7 @@ class GeoTIFFHandler:
                 width = min(tile_size, self.width - col_off)
                 yield Window(col_off, row_off, width, height)
 
-    def for_window(self, window):
+    def for_window(self, window: Window) -> "GeoTIFFHandler":
         window = self._clipped_window(window, self.width, self.height)
         if window is None:
             raise ValueError("Window does not overlap the parent raster")
@@ -133,7 +136,7 @@ class GeoTIFFHandler:
         return child
 
     @staticmethod
-    def _raster_paths(src_path):
+    def _raster_paths(src_path: str | Path) -> list[Path]:
         path = Path(src_path)
         if path.is_dir():
             paths = sorted(
@@ -146,7 +149,7 @@ class GeoTIFFHandler:
         return [path]
 
     @staticmethod
-    def _rounded_window(window):
+    def _rounded_window(window: Window) -> Window | None:
         col_off = int(np.floor(window.col_off))
         row_off = int(np.floor(window.row_off))
         col_stop = int(np.ceil(window.col_off + window.width))
@@ -158,7 +161,7 @@ class GeoTIFFHandler:
         return Window(col_off, row_off, col_stop - col_off, row_stop - row_off)
 
     @staticmethod
-    def _clipped_window(window, width, height):
+    def _clipped_window(window: Window, width: int, height: int) -> Window | None:
         window = GeoTIFFHandler._rounded_window(window)
         if window is None:
             return None
@@ -173,7 +176,7 @@ class GeoTIFFHandler:
 
         return Window(col_off, row_off, col_stop - col_off, row_stop - row_off)
 
-    def _load_raster_path_into(self, src_path, padded, fill_value):
+    def _load_raster_path_into(self, src_path: str | Path, padded: np.ndarray, fill_value: float) -> bool:
         with rasterio.open(src_path) as src:
             if src.crs != self.crs:
                 raise ValueError(f"CRS mismatch for {src_path}; reproject first.")
@@ -203,7 +206,7 @@ class GeoTIFFHandler:
             padded[valid] = data.filled(fill_value)[valid]
             return True
 
-    def save_tiff(self, new_data, output_path: str):
+    def save_tiff(self, new_data: np.ndarray, output_path: str) -> None:
             """
             Save a new TIFF file using the stored properties but with new data.
 
@@ -243,7 +246,7 @@ class GeoTIFFHandler:
 
             self.logger.info(f"Saved new TIFF to {output_path}")
 
-    def save_geozarr(self, new_data: np.ndarray, output_path: str, name:str="data"):
+    def save_geozarr(self, new_data: np.ndarray, output_path: str, name: str = "data") -> None:
         if new_data.shape != (self.height, self.width):
             raise ValueError(f"Data shape {new_data.shape} does not match shape ({self.height}, {self.width})")
 
@@ -268,7 +271,7 @@ class GeoTIFFHandler:
         # 4. Save to Zarr (Creates a directory at output_path)
         da.to_dataset().to_zarr(output_path, mode="w", zarr_format=2)
 
-    def save_geozarr_time(self, new_data: np.ndarray, time, output_path: str, name:str="data"):
+    def save_geozarr_time(self, new_data: np.ndarray, time: str, output_path: str, name: str = "data") -> None:
         if new_data.shape != (self.height, self.width):
             raise ValueError(f"Data shape {new_data.shape} does not match shape ({self.height}, {self.width})")
 
@@ -297,7 +300,9 @@ class GeoTIFFHandler:
         else:
             da.to_dataset().to_zarr(output_path, mode="a", zarr_format=2, append_dim="time")
 
-    def save_multiband_tiff(self, output_path:str, data_arrays: list[nptypes.NDArray[Any]], compression="LZW"):
+    def save_multiband_tiff(
+        self, output_path: str, data_arrays: list[nptypes.NDArray[Any]], compression: str = "LZW"
+    ) -> None:
         """
         Save multiple 2D NumPy arrays as bands in a single GeoTIFF.
         data_arrays: list or tuple of 2D numpy arrays with identical shape.
@@ -322,7 +327,9 @@ class GeoTIFFHandler:
 
         self.logger.info("Done writing to " + output_path)
 
-    def load_with_padding_inner(self, crs, data: np.ndarray, src_bounds, fill_value=0):
+    def load_with_padding_inner(
+        self, crs: Any, data: np.ndarray, src_bounds: tuple[float, float, float, float], fill_value: float = 0
+    ) -> np.ndarray:
         if crs != self.crs:
             raise ValueError("CRS mismatch")
 
@@ -349,7 +356,7 @@ class GeoTIFFHandler:
 
         return padded
 
-    def load_with_padding(self, src_path, fill_value=0):
+    def load_with_padding(self, src_path: str | Path, fill_value: float = 0) -> np.ndarray:
         paths = self._raster_paths(src_path)
 
         with rasterio.open(paths[0]) as first:
@@ -367,7 +374,7 @@ class GeoTIFFHandler:
         return padded
 
 
-    def rasterize_by_id(self, shapes, fill_value=0):
+    def rasterize_by_id(self, shapes: Iterable[tuple[BaseGeometry, int]], fill_value: int = 0) -> np.ndarray:
         """
         Rasterizes GeoJSON features using their 'id' property as the pixel value.
         Not generic enough, i think.

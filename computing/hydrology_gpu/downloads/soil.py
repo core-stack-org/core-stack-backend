@@ -4,7 +4,7 @@ from . import GenericDownloader, ee
 import geemap
 
 class Downloader(GenericDownloader):
-    def main(self):
+    def main(self) -> None:
         region = self.load_region()
 
         hsg_image = ee.Image('projects/ee-dharmisha-siddharth/assets/HYSOGs250m')
