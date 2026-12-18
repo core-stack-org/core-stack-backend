@@ -131,12 +131,12 @@ def normalize_digipin(code: str, *, allow_prefix: bool = True) -> str:
 
     Accepts canonical continuous strings ('4T396F42L7'), official 3-4-3 spaced
     display strings ('4T3 96F4 2L7'), legacy hyphenated strings ('4T3-96F-42L7'),
-    and optional 'DIGIPIN ' prefixes.
+    dotted strings ('4T3.96F4.2L7'), and optional 'DIGIPIN ' prefixes.
     """
     if not isinstance(code, str):
         raise ValueError("DIGIPIN must be a string.")
     raw = _PREFIX_LABEL_RE.sub("", code.strip())
-    cleaned = re.sub(r"[\s\-]+", "", raw).upper()
+    cleaned = re.sub(r"[\s\-\.]+", "", raw).upper()
     if not cleaned:
         raise ValueError("DIGIPIN cannot be empty.")
     if allow_prefix:

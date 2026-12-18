@@ -92,6 +92,7 @@ dependencies:
       - geemap==0.34.5
       - geetools==1.15.0
       - unidecode
+      - rapidfuzz>=3.0.0
       - drf-nested-routers
       - pydantic
       - pymannkendall
