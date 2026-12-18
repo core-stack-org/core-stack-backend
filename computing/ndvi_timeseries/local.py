@@ -804,6 +804,29 @@ def generate_tehsil_ndvi_vectors_local(
                 pd.DataFrame(means[veg], columns=dates, dtype="float64")
             )
 
+    has_any_valid = any(
+        bool(np.any(np.isfinite(df.to_numpy())))
+        for frames in yearly_frames.values()
+        for df in frames
+    )
+    if not has_any_valid and len(watersheds_gdf) > 0:
+        actual_hint = ""
+        try:
+            actual_aezs = resolve_overlapping_aez_codes(
+                watersheds_gdf, aez_vector_path=aez_vector_path
+            )
+            actual_hint = (
+                f" This ROI actually belongs to AEZ {actual_aezs} "
+                f"(was run with aez_nos={overlapping_aezs or 'custom raster_paths'})."
+            )
+        except Exception:
+            pass
+        raise ValueError(
+            f"All extracted NDVI values for '{suffix}' are NULL across crop, tree, and shrub.{actual_hint} "
+            "Pixels outside an AEZ's polygon boundary inside its rectangular GeoTIFF bounding box "
+            "are NoData (-32768); verify that the local AEZ raster matches this tehsil's AEZ."
+        )
+
     sorted_dates = sorted(set(all_dates))
     first_date = sorted_dates[0] if sorted_dates else f"{sy}-07-01"
     last_date = sorted_dates[-1] if sorted_dates else f"{ey + 1}-06-30"
