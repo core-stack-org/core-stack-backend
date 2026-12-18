@@ -181,6 +181,24 @@ def local_aez_raster_path(
     return Path(raster_dir) / f"AEZ_{int(aez_no)}" / f"{aez_image_name(aez_no, year)}.tif"
 
 
+_AEZ_GDF_CACHE: Dict[Tuple[str, int], gpd.GeoDataFrame] = {}
+
+
+def _load_cached_aez_gdf(aez_vector_path: Union[str, Path]) -> gpd.GeoDataFrame:
+    """Cache the Pan-India AEZ boundary GeoDataFrame in memory across tehsil runs."""
+    aez_path = resolve_indexed_vector_path(Path(aez_vector_path))
+    ensure_file_exists(aez_path, "AEZ vector boundary")
+    cache_key = (str(aez_path), aez_path.stat().st_mtime_ns)
+    cached = _AEZ_GDF_CACHE.get(cache_key)
+    if cached is None:
+        cached = read_validated_vector_file(
+            aez_path, f"AEZ vector has no valid geometries: {aez_path}"
+        )
+        _AEZ_GDF_CACHE.clear()
+        _AEZ_GDF_CACHE[cache_key] = cached
+    return cached
+
+
 def resolve_overlapping_aez_codes(
     watersheds_gdf: gpd.GeoDataFrame,
     aez_vector_path: Union[str, Path] = AEZ_VECTOR_PATH,
@@ -194,11 +212,7 @@ def resolve_overlapping_aez_codes(
     AEZ codes (while filtering <0.1% digitization slivers) ensures MWS polygons
     in minority zones get valid NDVI pixels rather than NoData.
     """
-    aez_path = resolve_indexed_vector_path(Path(aez_vector_path))
-    ensure_file_exists(aez_path, "AEZ vector boundary")
-    aez_gdf = read_validated_vector_file(
-        aez_path, f"AEZ vector has no valid geometries: {aez_path}"
-    )
+    aez_gdf = _load_cached_aez_gdf(aez_vector_path)
 
     study = watersheds_gdf[["geometry"]].copy()
     study = study.set_crs(RASTER_CRS) if study.crs is None else study
