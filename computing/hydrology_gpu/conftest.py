@@ -15,10 +15,13 @@ What the stand-in does and does not cover:
   * `cp.RawKernel` (the `transfer_flow` CUDA kernel in algorithms/runoff.py, built when that module is
     imported) is replaced by a placeholder that raises if it is CALLED. Importing works; running it does not.
   * It does NOT model the GPU's memory, streams or float rounding: everything is NumPy on the host. Tests should
-    turn results into plain NumPy with `as_numpy` below, which works with either backend.
+    turn results into plain NumPy with `as_numpy` below, which works with either backend. The other direction
+    matters on a GPU: the real code calls cupy functions that reject NumPy arrays, so tests wrap inputs they build
+    with NumPy or Hypothesis in `to_device` below before passing them to it.
+  * With a working GPU the Hypothesis profile "gpu" (no per-example deadline) is loaded, for the kernel-compile time.
 
 Two more things make the real modules importable without a GPU or Earth Engine:
-  * `cucim` (CUDA-only, imported by downloads/rainfall.py) is replaced by a mock if it is missing.
+  * `cucim` (CUDA-only, imported by downloads/rainfall.py) is replaced by a mock if it is missing, on any machine.
   * `ee.Initialize` is replaced by a no-op, because importing downloads/__init__.py calls it. Without this the
     import would try to reach Earth Engine on a machine that has credentials.
 
@@ -116,11 +119,23 @@ USING_REAL_CUPY = _cupy_can_run()
 if not USING_REAL_CUPY:
     sys.modules["cupy"] = _NumpyAsCupy("cupy")
 
+# Not inside the `if` above: a GPU machine can have cupy without cucim, and rainfall.py needs the name to import.
+try:
+    import cucim  # noqa: F401
+except ImportError:
+    for _name in ("cucim", "cucim.skimage", "cucim.skimage.transform"):
+        sys.modules[_name] = MagicMock()
+
+# On a GPU the first call to each cupy function compiles a kernel, which takes seconds and would trip Hypothesis's
+# default 200 ms per-example deadline. Tests that set their own `settings(...)` are not affected.
+if USING_REAL_CUPY:
     try:
-        import cucim  # noqa: F401
+        from hypothesis import settings
+
+        settings.register_profile("gpu", deadline=None)
+        settings.load_profile("gpu")
     except ImportError:
-        for _name in ("cucim", "cucim.skimage", "cucim.skimage.transform"):
-            sys.modules[_name] = MagicMock()
+        pass
 
 try:
     import ee
@@ -153,3 +168,14 @@ def _let_upstream_tests_use_stub_loggers(request):
 def as_numpy(array):
     """A NumPy copy of `array`, whether it is a cupy array (on a GPU) or already NumPy (the stand-in)."""
     return array.get() if hasattr(array, "get") else numpy.asarray(array)
+
+
+def to_device(array):
+    """`array` as the backend's own array: a cupy array on a GPU, the same NumPy array on the stand-in.
+
+    Use it on every array a test builds with NumPy or Hypothesis before passing it to the real code, which calls
+    cupy functions that reject NumPy arrays. It is the counterpart of `as_numpy`.
+    """
+    import cupy
+
+    return cupy.asarray(array)

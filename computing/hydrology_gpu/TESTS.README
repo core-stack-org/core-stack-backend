@@ -204,13 +204,16 @@ pytest before the tests in this folder) therefore, when there is no usable GPU:
     per_watershed_avg, per_watershed_sum_count and the rainfall loaders, which all call .get(), run on a Mac.
     cp.get_default_memory_pool() is a stand-in with free_all_blocks();
   - replaces the CUDA kernel (cp.RawKernel) with a placeholder that raises if CALLED (importing is fine);
-  - replaces cucim with a mock;
+  - replaces cucim with a mock when it is not installed (on any machine; a GPU machine can have cupy without cucim);
   - turns ee.Initialize into a no-op, so importing the downloads package never contacts Earth Engine.
 On a machine with a working GPU nothing is replaced, and the same tests run against the real cupy. The replacements
 last for the whole pytest session.
 
 The stand-in does not model the GPU's memory, streams or float rounding: it is NumPy on the host.
-Use `as_numpy` from conftest.py to turn a result into plain NumPy whichever backend produced it.
+Use `as_numpy` from conftest.py to turn a result into plain NumPy whichever backend produced it, and `to_device` to turn
+an array a test built with NumPy or Hypothesis into the backend's own array before passing it to the real code: real
+cupy functions reject NumPy arrays. With a working GPU, conftest.py also loads a Hypothesis profile without the
+per-example deadline, because the first call of each cupy function compiles a kernel.
 
 
 Known limits

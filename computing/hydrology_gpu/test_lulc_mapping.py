@@ -18,7 +18,7 @@ from hypothesis import assume, given, strategies as st
 from hypothesis.extra.numpy import array_shapes, arrays
 
 from computing.hydrology_gpu import lulc_mapping
-from computing.hydrology_gpu.conftest import as_numpy
+from computing.hydrology_gpu.conftest import as_numpy, to_device
 from computing.hydrology_gpu.lulc_mapping import (
     LULC_SOURCE_DYNAMICWORLD,
     LULC_SOURCE_INDIASATV3,
@@ -189,7 +189,7 @@ def test_the_output_is_a_dynamic_world_raster_of_the_same_shape(raw, season):
     """`map_indiasatv3_to_dynamic_world(raw, season)` has the same shape as `raw`, dtype uint8, and every
     value in it is in MAPPED_DW_CLASSES, including where `raw` holds an unknown code (14-20).
     """
-    out = as_numpy(map_indiasatv3_to_dynamic_world(raw, season))
+    out = as_numpy(map_indiasatv3_to_dynamic_world(to_device(raw), season))
     assert out.shape == raw.shape
     assert out.dtype == np.uint8
     assert set(np.unique(out)) <= MAPPED_DW_CLASSES
@@ -199,7 +199,7 @@ def test_the_output_is_a_dynamic_world_raster_of_the_same_shape(raw, season):
 def test_dynamic_world_input_passes_through_unchanged(raw, moment):
     """With source "dynamicworld", `map_lulc_to_dynamic_world` returns the raster unchanged, whatever the date.
     """
-    assert np.array_equal(as_numpy(map_lulc_to_dynamic_world(raw, LULC_SOURCE_DYNAMICWORLD, moment)), raw)
+    assert np.array_equal(as_numpy(map_lulc_to_dynamic_world(to_device(raw), LULC_SOURCE_DYNAMICWORLD, moment)), raw)
 
 
 @given(case=raster_with_one_pixel_changed(), season=st.sampled_from(SEASONS))
@@ -207,8 +207,8 @@ def test_each_pixel_is_mapped_on_its_own(case, season):
     """Changing one input pixel changes at most that one output pixel: no pixel looks at its neighbours.
     """
     raster, changed, (row, col) = case
-    before = as_numpy(map_indiasatv3_to_dynamic_world(raster, season))
-    after = as_numpy(map_indiasatv3_to_dynamic_world(changed, season))
+    before = as_numpy(map_indiasatv3_to_dynamic_world(to_device(raster), season))
+    after = as_numpy(map_indiasatv3_to_dynamic_world(to_device(changed), season))
     elsewhere = np.ones(raster.shape, dtype=bool)
     elsewhere[row, col] = False
     assert np.array_equal(before[elsewhere], after[elsewhere])
@@ -236,7 +236,7 @@ def test_crop_classes_are_cropland_only_in_their_seasons(season, shape):
         LulcClass.TRIPLE_ANNUAL_PERENNIAL: set(SEASONS),
     }
     for code, seasons in cropped_in.items():
-        out = as_numpy(map_indiasatv3_to_dynamic_world(np.full(shape, code, dtype=np.uint8), season))
+        out = as_numpy(map_indiasatv3_to_dynamic_world(to_device(np.full(shape, code, dtype=np.uint8)), season))
         expected = DW_CROPS if season in seasons else DW_SHRUB_AND_SCRUB
         assert (out == expected).all(), (code, season)
 
@@ -265,7 +265,7 @@ def test_only_classes_without_a_better_match_become_shrub_and_scrub(code, season
     }
     may_be_shrub = {(c, s) for c in (LulcClass.BACKGROUND, LulcClass.SHRUBS_SCRUBS) for s in SEASONS}
     may_be_shrub |= {(c, s) for c, seasons in cropped_in.items() for s in SEASONS if s not in seasons}
-    out = as_numpy(map_indiasatv3_to_dynamic_world(np.full((1, 1), code, dtype=np.uint8), season))
+    out = as_numpy(map_indiasatv3_to_dynamic_world(to_device(np.full((1, 1), code, dtype=np.uint8)), season))
     assert out[0, 0] != DW_SHRUB_AND_SCRUB or (code, season) in may_be_shrub, (code, season)
 
 
@@ -287,7 +287,7 @@ def test_the_no_data_value_maps_to_shrub_and_scrub(source, moment, shape):
     sources and any date. (The runoff code fills pixels outside the land-use raster with that value.)
     """
     raster = np.full(shape, nodata_lulc_value_for_source(source), dtype=np.uint8)
-    out = as_numpy(map_lulc_to_dynamic_world(raster, source, moment))
+    out = as_numpy(map_lulc_to_dynamic_world(to_device(raster), source, moment))
     assert (out == DW_SHRUB_AND_SCRUB).all()
 
 
@@ -303,6 +303,6 @@ def test_dates_with_the_same_cache_key_get_the_same_mapping(raw, first, second):
     """
     for source in LULC_SOURCES:
         if lulc_cache_key_for_timestamp(source, first) == lulc_cache_key_for_timestamp(source, second):
-            mapped_first = as_numpy(map_lulc_to_dynamic_world(raw, source, first))
-            mapped_second = as_numpy(map_lulc_to_dynamic_world(raw, source, second))
+            mapped_first = as_numpy(map_lulc_to_dynamic_world(to_device(raw), source, first))
+            mapped_second = as_numpy(map_lulc_to_dynamic_world(to_device(raw), source, second))
             assert np.array_equal(mapped_first, mapped_second), source
