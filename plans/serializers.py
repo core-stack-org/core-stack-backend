@@ -99,6 +99,45 @@ class PlanAppSerializer(serializers.ModelSerializer):
         )
 
 
+def _resolve_plan_location_input(raw_code):
+    """Resolve OLC, DIGIPIN (incl. dotted), coords, map URL, PIN, Hindi/fuzzy name, or postal address."""
+    from public_api.location_code_service import resolve_locality_reference
+    from utilities.fuzzy_search import search_anything
+
+    text = str(raw_code or "").strip()
+    if not text:
+        return None
+
+    res = search_anything(
+        text,
+        limit=5,
+        include_codes=False,
+        include_nearby=False,
+    )
+    pq = res.get("parsed_query") or {}
+    if pq.get("query_kind") == "short_map_url":
+        warns = pq.get("warnings") or ["Shortened map URLs cannot be expanded offline."]
+        raise ValueError(warns[0])
+    if pq.get("lat") is not None and pq.get("lon") is not None:
+        return (round(float(pq["lat"]), 8), round(float(pq["lon"]), 8))
+
+    for hit in res.get("results") or []:
+        if hit.get("entity_type") == "pipeline":
+            continue
+        cent = hit.get("centroid") or {}
+        mm = hit.get("match_meta") or {}
+        if cent.get("lat") is not None and cent.get("lon") is not None:
+            if mm.get("confidence") in {"exact", "high"} or pq.get("query_kind") == "domain_id":
+                return (round(float(cent["lat"]), 8), round(float(cent["lon"]), 8))
+
+    from utilities.location_codes import parse_location_code_input
+
+    parsed = parse_location_code_input(
+        text, locality_resolver=resolve_locality_reference
+    )
+    return (round(parsed.latitude, 8), round(parsed.longitude, 8))
+
+
 class PlanCreateSerializer(serializers.ModelSerializer):
     """
     Serializer for creating watershed plans
@@ -134,17 +173,15 @@ class PlanCreateSerializer(serializers.ModelSerializer):
         """
         raw_code = data.pop("location_code", None)
         if raw_code and (data.get("latitude") is None or data.get("longitude") is None):
-            from public_api.location_code_service import resolve_locality_reference
-            from utilities.location_codes import parse_location_code_input
-
             try:
-                parsed = parse_location_code_input(
-                    raw_code, locality_resolver=resolve_locality_reference
-                )
+                coords = _resolve_plan_location_input(raw_code)
             except ValueError as exc:
                 raise serializers.ValidationError({"location_code": str(exc)})
-            data["latitude"] = round(parsed.latitude, 8)
-            data["longitude"] = round(parsed.longitude, 8)
+            if coords is None:
+                raise serializers.ValidationError(
+                    {"location_code": f"Could not resolve location input: {raw_code!r}"}
+                )
+            data["latitude"], data["longitude"] = coords
         required_fields = [
             "plan",
             "state_soi",
@@ -220,17 +257,15 @@ class PlanUpdateSerializer(serializers.ModelSerializer):
     def validate(self, data):
         raw_code = data.pop("location_code", None)
         if raw_code and (data.get("latitude") is None or data.get("longitude") is None):
-            from public_api.location_code_service import resolve_locality_reference
-            from utilities.location_codes import parse_location_code_input
-
             try:
-                parsed = parse_location_code_input(
-                    raw_code, locality_resolver=resolve_locality_reference
-                )
+                coords = _resolve_plan_location_input(raw_code)
             except ValueError as exc:
                 raise serializers.ValidationError({"location_code": str(exc)})
-            data["latitude"] = round(parsed.latitude, 8)
-            data["longitude"] = round(parsed.longitude, 8)
+            if coords is None:
+                raise serializers.ValidationError(
+                    {"location_code": f"Could not resolve location input: {raw_code!r}"}
+                )
+            data["latitude"], data["longitude"] = coords
         if "plan" in data:
             instance = getattr(self, "instance", None)
             if instance:

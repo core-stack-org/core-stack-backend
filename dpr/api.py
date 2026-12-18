@@ -178,6 +178,51 @@ authorization_param = openapi.Parameter(
 logger = setup_logger(__name__)
 
 
+def _canonicalize_dpr_admin(params, *, slugify=False):
+    """Canonicalize state/district/block from explicit names or q=/code= via fuzzy_search."""
+    q_val = (params.get("q") or params.get("code") or "").strip()
+    state = (params.get("state") or "").strip()
+    district = (params.get("district") or "").strip()
+    block = (params.get("block") or params.get("tehsil") or "").strip()
+
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        if q_val and not (state and district and block):
+            res = resolve_admin_hierarchy_fuzzy(
+                q=q_val,
+                state=state or None,
+                district=district or None,
+                tehsil=block or None,
+                source="soi",
+            )
+            if res.get("resolved"):
+                state = state or res.get("state") or ""
+                district = district or res.get("district") or ""
+                block = block or res.get("tehsil") or ""
+        elif state or district or block:
+            res = resolve_admin_hierarchy_fuzzy(
+                state=state or None,
+                district=district or None,
+                tehsil=block or None,
+                source="soi",
+            )
+            if res.get("resolved"):
+                state = res.get("state") or state
+                district = res.get("district") or district
+                block = res.get("tehsil") or block
+    except Exception:
+        pass
+
+    if slugify:
+        return (
+            valid_gee_text(state.lower()) if state else "",
+            valid_gee_text(district.lower()) if district else "",
+            valid_gee_text(block.lower()) if block else "",
+        )
+    return state, district, block
+
+
 # MARK: Generate DPR
 @api_view(["POST"])
 @schema(None)
@@ -221,7 +266,7 @@ def generate_dpr(request):
 
     except Exception as e:
         logger.exception("Exception in generate_dpr api :: ", e)
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @swagger_auto_schema(
@@ -259,11 +304,9 @@ def generate_mws_report(request):
         for key, value in params.items():
             result[key] = value
 
-        # Transform district, block, and state
-        district = valid_gee_text(result["district"])
-        block = valid_gee_text(result["block"])
-        state = valid_gee_text(result["state"])
-        uid = result["uid"]
+        # Transform district, block, and state (with fuzzy + q=/code= resolution)
+        state, district, block = _canonicalize_dpr_admin(result, slugify=True)
+        uid = result.get("uid", "")
 
         # print("Api Processing End 1", datetime.now())
 
@@ -557,9 +600,10 @@ def generate_resource_report(request):
         for key, value in params.items():
             result[key] = value
 
+        _st, dt_c, bl_c = _canonicalize_dpr_admin(result, slugify=True)
         context = {
-            "district": valid_gee_text(result["district"]),
-            "block": valid_gee_text(result["block"]),
+            "district": dt_c or valid_gee_text(result.get("district", "")),
+            "block": bl_c or valid_gee_text(result.get("block", "")),
             "plan_id": result["plan_id"],
             "plan_name": result["plan_name"],
         }
@@ -625,9 +669,10 @@ def generate_tehsil_report(request):
     still downloading the tehsil's data, renders a page that polls
     `tehsil_report_status` and reloads this URL once the data is ready.
     """
-    names = [request.GET.get(key, "").strip() for key in ("state", "district", "block")]
+    st_c, dt_c, bl_c = _canonicalize_dpr_admin(request.GET, slugify=False)
+    names = [st_c, dt_c, bl_c]
     if not all(names):
-        return HttpResponseBadRequest("'state', 'district' and 'block' are required")
+        return HttpResponseBadRequest("'state', 'district' and 'block' (or 'q'/'code') are required")
 
     try:
         location = tehsil_report.resolve_location(*names)
@@ -709,6 +754,11 @@ def generate_tehsil_patterns_data(request):
 
         for key, value in params.items():
             result[key] = value
+
+        st_val, dt_val, bl_val = _canonicalize_dpr_admin(result, slugify=False)
+        result["state"] = st_val
+        result["district"] = dt_val
+        result["block"] = bl_val
 
         # ? OSM description generation
         parameter_block = get_tehsil_data(
@@ -810,7 +860,7 @@ def generate_tehsil_patterns_data(request):
 
     except Exception as e:
         logger.exception("Exception in generate_tehsil_patterns_data api :: ", e)
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
@@ -820,9 +870,7 @@ def generate_village_report(request):
     """
     Generate comprehensive village report with all sections.
     """
-    state = request.GET.get("state")
-    district = request.GET.get("district")
-    block = request.GET.get("block")
+    state, district, block = _canonicalize_dpr_admin(request.GET, slugify=False)
     village_id = request.GET.get("villageId")
 
     if village_id == "0":
@@ -1456,20 +1504,48 @@ def dpr_update_demand_status(request, plan_id):
 @schema(None)
 def export_yuktdhara(request):
     gp_id = request.query_params.get("gp_id")
+    gp_name_q = (
+        request.query_params.get("gp_name")
+        or request.query_params.get("q")
+        or ""
+    ).strip()
 
-    if not gp_id:
+    if not gp_id and not gp_name_q:
         return Response(
             {
                 "success": False,
-                "message": "gp_id is required",
+                "message": "gp_id (or gp_name) is required",
             },
             status=400,
         )
 
-    try:
-        gp = GramPanchayat.objects.get(gram_panchayat_code=gp_id)
+    gp = None
+    if gp_id:
+        gp = GramPanchayat.objects.filter(gram_panchayat_code=gp_id).first()
 
-    except GramPanchayat.DoesNotExist:
+    if gp is None and gp_name_q:
+        try:
+            from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+            fres = resolve_admin_hierarchy_fuzzy(
+                state=(request.query_params.get("state") or "").strip() or None,
+                district=(request.query_params.get("district") or "").strip() or None,
+                tehsil=(request.query_params.get("tehsil") or request.query_params.get("block") or "").strip() or None,
+                gp=gp_name_q,
+                source="soi",
+            )
+            if fres.get("resolved") and fres.get("gp_id"):
+                gp = GramPanchayat.objects.filter(gram_panchayat_code=fres["gp_id"]).first()
+        except Exception:
+            pass
+        if gp is None:
+            gp_qs = GramPanchayat.objects.filter(gram_panchayat_name__icontains=gp_name_q)
+            tehsil_f = (request.query_params.get("tehsil") or request.query_params.get("block") or "").strip()
+            if tehsil_f:
+                gp_qs = gp_qs.filter(tehsil__tehsil_name__icontains=tehsil_f)
+            gp = gp_qs.first()
+
+    if gp is None:
         return Response(
             {
                 "success": False,
@@ -1477,6 +1553,7 @@ def export_yuktdhara(request):
             },
             status=404,
         )
+    gp_id = gp.gram_panchayat_code
 
     plans_exists = PlanApp.objects.filter(
         gp_id=gp_id,

@@ -439,15 +439,55 @@ PAN_INDIA_PAYLOAD_FIELDS = ("pan_india", "pan-india", "panIndia")
 PAN_INDIA_LOCATION_FIELDS = ("state", "district", "block", "tehsil", "year")
 
 
+def _resolve_computing_admin_names(
+    state=None,
+    district=None,
+    block=None,
+    *,
+    source="soi",
+    lowercase=False,
+):
+    """Canonicalize fuzzy/misspelled admin names or infer missing parents via fuzzy_search."""
+    st = str(state).strip() if state is not None and str(state).strip() else None
+    dt = str(district).strip() if district is not None and str(district).strip() else None
+    bl = str(block).strip() if block is not None and str(block).strip() else None
+    if st or dt or bl:
+        try:
+            from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+            res = resolve_admin_hierarchy_fuzzy(
+                state=st,
+                district=dt,
+                tehsil=bl,
+                source=source,
+            )
+            if res.get("resolved"):
+                st = res.get("state") or st
+                dt = res.get("district") or dt
+                bl = res.get("tehsil") or bl
+        except Exception:
+            pass
+    if lowercase:
+        return (
+            st.lower() if st else st,
+            dt.lower() if dt else dt,
+            bl.lower() if bl else bl,
+        )
+    return st, dt, bl
+
+
 @api_security_check(allowed_methods="POST")
 @schema(None)
 @sync_layer_generation_if_enabled
 def generate_admin_boundary(request):
     logger.info("Inside generate_block_layer API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         generate_tehsil_shape_file_data.apply_async(
             args=[state, district, block, gee_account_id], queue="nrm"
@@ -457,7 +497,7 @@ def generate_admin_boundary(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_block_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(allowed_methods="POST")
@@ -467,9 +507,12 @@ def generate_admin_boundary(request):
 def generate_nrega_layer(request):
     logger.info("Inside generate_nrega_layer API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -491,7 +534,7 @@ def generate_nrega_layer(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_nrega_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -501,9 +544,12 @@ def generate_nrega_layer(request):
 def generate_drainage_layer(request):
     logger.info("Inside generate_drainage_layer API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -528,7 +574,7 @@ def generate_drainage_layer(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_drainage_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -544,7 +590,7 @@ def create_workspace(request):
         return Response({"Success": response}, status=status.HTTP_201_CREATED)
     except Exception as e:
         logger.exception("Exception in create_workspace api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -560,7 +606,7 @@ def delete_layer(request):
         return Response({"Success": response}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in delete_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 # Lowercased SOI names, e.g. "k.v.v.b. puram", "atmakur(m)", "lahul & spiti",
@@ -606,7 +652,7 @@ def upload_kml(request):
         )
     except Exception as e:
         logger.exception("Exception in upload_kml api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(allowed_methods="POST")
@@ -615,9 +661,11 @@ def upload_kml(request):
 def generate_mws_layer(request):
     logger.info("Inside generate_mws_layer")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+        )
         gee_account_id = request.data.get("gee_account_id")
         mws_layer.apply_async(
             args=[state, district, block, gee_account_id], queue="nrm"
@@ -627,7 +675,7 @@ def generate_mws_layer(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_mws_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(allowed_methods="POST")
@@ -677,9 +725,11 @@ def _generate_tehsil_hydrology(request, is_annual):
             "/api/v1/pan-india/hydrology_annual/ for Pan-India generation."
         )
 
-    state = request.data.get("state")
-    district = request.data.get("district")
-    block = request.data.get("block")
+    state, district, block = _resolve_computing_admin_names(
+        request.data.get("state"),
+        request.data.get("district"),
+        request.data.get("block") or request.data.get("tehsil"),
+    )
     if not all([state, district, block]):
         raise ValueError("state, district, and block are required")
 
@@ -914,13 +964,18 @@ def generate_runoff_gpu(request):
         if compute != "local":
             raise ValueError("runoff_gpu currently supports compute='local' only")
 
-        tehsil = request.data.get("tehsil") or request.data.get("block")
+        state_r, district_r, tehsil_r = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("tehsil") or request.data.get("block"),
+            lowercase=False,
+        )
         pan_india = _get_pan_india_flag(request)
         overwrite = parse_bool(request.data.get("overwrite", False))
         request_kwargs = {
-            "state": request.data.get("state"),
-            "district": request.data.get("district"),
-            "tehsil": tehsil,
+            "state": state_r,
+            "district": district_r,
+            "tehsil": tehsil_r,
             "pan_india": pan_india,
             "start_date": request.data.get("start_date"),
             "end_date": request.data.get("end_date"),
@@ -1014,9 +1069,12 @@ def et_download(request):
 def lulc_for_tehsil(request):
     logger.info("Inside lulc_v3 api.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -1041,7 +1099,7 @@ def lulc_for_tehsil(request):
             )
     except Exception as e:
         logger.exception("Exception in lulc_for_tehsil api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1069,7 +1127,7 @@ def lulc_v2_river_basin(request):
         return Response({"Success": "lulc_v2_river_basin"}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in lulc_v2_river_basin api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1098,7 +1156,7 @@ def lulc_v3_river_basin(request):
         return Response({"Success": "lulc_v3_river_basin"}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in lulc_v3_river_basin api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1108,9 +1166,12 @@ def lulc_v3_river_basin(request):
 def lulc_clip(request):
     logger.info("Inside lulc_clip api.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -1132,7 +1193,7 @@ def lulc_clip(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in lulc_clip api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1142,9 +1203,12 @@ def lulc_clip(request):
 def lulc_vector(request):
     logger.info("Inside lulc_vector")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -1167,7 +1231,7 @@ def lulc_vector(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in lulc_vector api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1175,15 +1239,18 @@ def lulc_vector(request):
 def get_gee_layer(request):
     logger.info("Inside get_gee_layer")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         response = download_gee_layer(state, district, block)
 
         return Response({"Success": response}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in get_gee_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1193,9 +1260,11 @@ def get_gee_layer(request):
 def generate_ci_layer(request):
     logger.info("Inside generate_cropping_intensity_layer")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -1227,7 +1296,7 @@ def generate_ci_layer(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_cropping_intensity_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1237,9 +1306,11 @@ def generate_ci_layer(request):
 def generate_swb(request):
     logger.info("Inside generate_swf")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+        )
         roi = request.data.get("roi")
         roi_path = request.data.get("roi_path")
         asset_suffix = request.data.get("asset_suffix")
@@ -1277,7 +1348,7 @@ def generate_swb(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_swf api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1287,9 +1358,11 @@ def generate_swb(request):
 def generate_drought_layer(request):
     logger.info("Inside generate_drought_layer")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -1326,7 +1399,7 @@ def generate_drought_layer(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_drought_layer api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 def _payload_list(value):
@@ -1672,9 +1745,12 @@ def generate_pan_india_lulc_temporal_correction_incremental(request):
 def generate_terrain_descriptor(request):
     logger.info("Inside generate_terrain_descriptor")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -1692,7 +1768,7 @@ def generate_terrain_descriptor(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_terrain_descriptor api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1701,9 +1777,12 @@ def generate_terrain_descriptor(request):
 def generate_terrain_compute_all(request):
     logger.info("Inside generate_terrain_compute_all")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         if block is None or str(block).strip().lower() in {"", "null", "none"}:
             raise ValueError(
                 "block is null. Please provide a block value for terrain compute-all."
@@ -1724,7 +1803,7 @@ def generate_terrain_compute_all(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_terrain_compute_all api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1734,9 +1813,12 @@ def generate_terrain_compute_all(request):
 def generate_terrain_raster(request):
     logger.info("Inside generate_terrain_raster")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -1763,7 +1845,7 @@ def generate_terrain_raster(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_terrain_raster api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1773,9 +1855,12 @@ def generate_terrain_raster(request):
 def terrain_lulc_slope_cluster(request):
     logger.info("Inside terrain_lulc_slope_cluster")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         start_year = int(request.data.get("start_year"))
         end_year = int(request.data.get("end_year"))
         gee_account_id = request.data.get("gee_account_id")
@@ -1798,7 +1883,7 @@ def terrain_lulc_slope_cluster(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in terrain_lulc_slope_cluster api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1808,9 +1893,12 @@ def terrain_lulc_slope_cluster(request):
 def terrain_lulc_plain_cluster(request):
     logger.info("Inside terrain_lulc_plain_cluster")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         start_year = int(request.data.get("start_year"))
         end_year = int(request.data.get("end_year"))
         gee_account_id = request.data.get("gee_account_id")
@@ -1833,7 +1921,7 @@ def terrain_lulc_plain_cluster(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in terrain_lulc_plain_cluster api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1842,9 +1930,12 @@ def terrain_lulc_plain_cluster(request):
 def generate_clart(request):
     logger.info("Inside generate_clart")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         generate_clart_layer.apply_async(
             args=[state, district, block, gee_account_id], queue="nrm"
@@ -1855,7 +1946,7 @@ def generate_clart(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_clart api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1865,9 +1956,12 @@ def generate_clart(request):
 def change_detection(request):
     logger.info("Inside change_detection")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = int(request.data.get("start_year"))
         end_year = int(request.data.get("end_year"))
         gee_account_id = request.data.get("gee_account_id")
@@ -1890,7 +1984,7 @@ def change_detection(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in change_detection api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1900,9 +1994,12 @@ def change_detection(request):
 def change_detection_vector(request):
     logger.info("Inside change_detection_vector")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = int(request.data.get("start_year"))
         end_year = int(request.data.get("end_year"))
         gee_account_id = request.data.get("gee_account_id")
@@ -1926,7 +2023,7 @@ def change_detection_vector(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in change_detection_vector api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1935,9 +2032,12 @@ def change_detection_vector(request):
 def crop_grid(request):
     logger.info("Inside crop_grid api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         create_crop_grids.apply_async(
             args=[state, district, block, gee_account_id], queue="nrm"
@@ -1948,7 +2048,7 @@ def crop_grid(request):
         )
     except Exception as e:
         logger.exception("Exception in crop_grid api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -1960,9 +2060,12 @@ def mws_drought_causality(request):
     the tehsil out of the pan-India MWS drought layers, which hold drought causality."""
     logger.info("Inside Drought Causality API")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         if not all([state, district, block]):
             raise ValueError("state, district, and block are required")
         state, district, block = (str(v).strip().lower() for v in (state, district, block))
@@ -2018,9 +2121,12 @@ def mws_drought_causality(request):
 def tree_health_raster(request):
     logger.info("Inside tree_health_change API")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -2075,7 +2181,7 @@ def tree_health_raster(request):
         )
     except Exception as e:
         logger.exception("Exception in change_detection api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(allowed_methods="POST")
@@ -2085,9 +2191,12 @@ def tree_health_raster(request):
 def tree_health_vector(request):
     logger.info("Inside Overall_change_vector")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -2158,7 +2267,7 @@ def tree_health_vector(request):
         )
     except Exception as e:
         logger.exception("Exception in Overall_change_vector api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2171,7 +2280,7 @@ def gee_task_status(request):
         return Response({"Response": response}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in gee_task_status api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2181,9 +2290,12 @@ def gee_task_status(request):
 def stream_order(request):
     logger.info("Inside stream_order_vector api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2219,9 +2331,12 @@ def stream_order(request):
 def restoration_opportunity(request):
     logger.info("Inside restoration_opportunity api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2236,7 +2351,7 @@ def restoration_opportunity(request):
         )
     except Exception as e:
         logger.exception("Exception in restoration_opportunity api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2246,13 +2361,12 @@ def plantation_site_suitability(request):
     logger.info("Inside plantation_site_suitability API")
     try:
         project_id = request.data.get("project_id")
-        state = request.data.get("state").lower() if request.data.get("state") else None
-        district = (
-            request.data.get("district").lower()
-            if request.data.get("district")
-            else None
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
         )
-        block = request.data.get("block").lower() if request.data.get("block") else None
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = (
@@ -2278,7 +2392,7 @@ def plantation_site_suitability(request):
         )
     except Exception as e:
         logger.exception("Exception in Plantation_site_suitability api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2288,9 +2402,12 @@ def plantation_site_suitability(request):
 def aquifer_vector(request):
     logger.info("Inside Aquifer vector layer api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2308,7 +2425,7 @@ def aquifer_vector(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in aquifer vector api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2318,9 +2435,12 @@ def aquifer_vector(request):
 def soge_vector(request):
     logger.info("Inside soge vector layer api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2335,7 +2455,7 @@ def soge_vector(request):
         )
     except Exception as e:
         logger.exception("Exception in SOGE vector api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2398,9 +2518,12 @@ def fes_clart_upload_layer(request):
 def swb_pond_merging(request):
     logger.info("Inside merge_swb_ponds API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         merge_swb_ponds.apply_async(
             args=[state, district, block, gee_account_id], queue="nrm"
@@ -2410,7 +2533,7 @@ def swb_pond_merging(request):
         )
     except Exception as e:
         logger.exception("Exception in merge_swb_ponds api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2418,9 +2541,12 @@ def swb_pond_merging(request):
 def lulc_farm_boundary(request):
     logger.info("Inside lulc_farm_boundary api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
 
         headers = {"Content-Type": "application/json"}
         payload = {"state": state, "district": district, "block": block}
@@ -2460,9 +2586,12 @@ def lulc_farm_boundary(request):
 def ponds_compute(request):
     logger.info("Inside ponds_compute api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
 
         headers = {"Content-Type": "application/json"}
         payload = {"state": state, "district": district, "block": block}
@@ -2502,9 +2631,12 @@ def ponds_compute(request):
 def wells_compute(request):
     logger.info("Inside wells_compute api")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
 
         headers = {"Content-Type": "application/json"}
         payload = {"state": state, "district": district, "block": block}
@@ -2546,9 +2678,12 @@ def wells_compute(request):
 def generate_layer_in_order(request):
     logger.info("inside generate_layer_order_first")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         map_order = request.data.get("map")
         gee_account_id = request.data.get("gee_account_id")
         start_year = request.data.get("start_year")
@@ -2605,9 +2740,12 @@ def generate_layer_in_order(request):
 def layer_status_dashboard(request):
     logger.info("inside layer_staus_dashboard")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         result = layer_status(state, district, block)
         return Response(
             {"result": result},
@@ -2627,9 +2765,12 @@ def layer_status_dashboard(request):
 def generate_lcw(request):
     logger.info("Inside generate_lcw_conflict_data API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2643,7 +2784,7 @@ def generate_lcw(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_lcw_conflict_data api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2653,9 +2794,12 @@ def generate_lcw(request):
 def generate_agroecological(request):
     logger.info("Inside generate_agroecological_data API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2669,7 +2813,7 @@ def generate_agroecological(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_agroecological_data api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2679,9 +2823,12 @@ def generate_agroecological(request):
 def generate_factory_csr(request):
     logger.info("Inside generate_factory_csr_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2695,7 +2842,7 @@ def generate_factory_csr(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_factory_csr_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2705,9 +2852,12 @@ def generate_factory_csr(request):
 def generate_green_credit(request):
     logger.info("Inside generate_green_credit_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2721,7 +2871,7 @@ def generate_green_credit(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_green_credit_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2731,9 +2881,12 @@ def generate_green_credit(request):
 def generate_mining(request):
     logger.info("Inside generate_mining_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2747,7 +2900,7 @@ def generate_mining(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_mining_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
@@ -2760,7 +2913,7 @@ def get_layers_for_workspace(request):
         return Response({"result": result}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in get_layers_for_workspace api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2770,9 +2923,12 @@ def get_layers_for_workspace(request):
 def generate_natural_depression(request):
     logger.info("Inside generate_natural_depression_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2786,7 +2942,7 @@ def generate_natural_depression(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_natural_depression_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2796,9 +2952,12 @@ def generate_natural_depression(request):
 def generate_distance_nearest_upstream_DL(request):
     logger.info("Inside generate_distance_nearest_upstream_DL_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2814,7 +2973,7 @@ def generate_distance_nearest_upstream_DL(request):
         logger.exception(
             "Exception in generate_distance_nearest_upstream_DL_to_gee api"
         )
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2824,9 +2983,12 @@ def generate_distance_nearest_upstream_DL(request):
 def generate_catchment_area_SF(request):
     logger.info("Inside generate_catchment_area_SF_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2840,7 +3002,7 @@ def generate_catchment_area_SF(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_catchment_area_SF_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2850,9 +3012,12 @@ def generate_catchment_area_SF(request):
 def generate_slope_percentage(request):
     logger.info("Inside generate_slope_percentage_to_gee API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -2866,7 +3031,7 @@ def generate_slope_percentage(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_slope_percentage_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2875,9 +3040,12 @@ def generate_slope_percentage(request):
 def generate_ndvi_timeseries(request):
     logger.info("Inside generate_ndvi_timeseries API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -2903,7 +3071,7 @@ def generate_ndvi_timeseries(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_ndvi_timeseries api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2913,9 +3081,12 @@ def generate_ndvi_timeseries(request):
 def generate_zoi_to_gee(request):
     logger.info("Inside generate zoi layers")
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         gee_account_id = request.data.get("gee_account_id")
         start_date = request.data.get("start_date") or request.data.get("startDate")
         end_date = request.data.get("end_date") or request.data.get("endDate")
@@ -2985,7 +3156,7 @@ def generate_zoi_to_gee(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_zoi_to_gee api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -2995,9 +3166,12 @@ def generate_zoi_to_gee(request):
 def generate_mws_connectivity(request):
     logger.info("Inside generate_mws_connectivity API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
 
         compute = _get_compute_mode(request)
@@ -3023,7 +3197,7 @@ def generate_mws_connectivity(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_mws_connectivity api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3033,9 +3207,12 @@ def generate_mws_connectivity(request):
 def generate_mws_centroid(request):
     logger.info("Inside generate_mws_centroid API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -3049,7 +3226,7 @@ def generate_mws_centroid(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_mws_centroid api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3078,7 +3255,7 @@ def generate_facilities_proximity(request):
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_facilities_proximity api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3107,7 +3284,7 @@ def generate_antyodaya(request):
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_antyodaya api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3136,17 +3313,23 @@ def generate_livestocks(request):
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_livestocks api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 def _dispatch_multilevel_shrug_api(request, task_fn, run_fn, api_label):
     logger.info("Inside %s API.", api_label)
     try:
+        from django.conf import settings as dj_settings
+
         raw_body = (
             request.data.dict()
             if hasattr(request.data, "dict")
             else dict(request.data)
         )
+        if getattr(dj_settings, "CORESTACK_LOCAL_MODE", False):
+            raw_body.setdefault("return_result", True)
+            raw_body.setdefault("sync_to_geoserver", False)
+            raw_body.setdefault("register_layers", False)
         payload = multilevel_api_request_payload(raw_body, overwrite=True)
         if payload.get("return_result"):
             result = run_fn(payload)
@@ -3241,9 +3424,12 @@ def generate_economic_census(request):
 def et_downscale(request):
     logger.info("Inside generate_et_downscale API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        tehsil = request.data.get("block").lower()
+        state, district, tehsil = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -3266,7 +3452,7 @@ def et_downscale(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_et_downscale api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3274,9 +3460,12 @@ def et_downscale(request):
 @sync_layer_generation_if_enabled
 def generate_stac_collection(request):
     try:
-        state = request.data.get("state")
-        district = request.data.get("district")
-        block = request.data.get("block")
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=False,
+        )
         layer_name = request.data.get("layer_name")
         layer_type = request.data.get("layer_type")
         start_year = request.data.get("start_year", "")
@@ -3343,18 +3532,17 @@ def _read_json(path):
 @api_view(["GET"])
 @schema(None)
 def get_stac_catalog(request):
-    state = request.query_params.get("state", "").strip()
-    district = request.query_params.get("district", "").strip()
-    block = request.query_params.get("block", "").strip()
+    state, district, block = _resolve_computing_admin_names(
+        request.query_params.get("state"),
+        request.query_params.get("district"),
+        request.query_params.get("block") or request.query_params.get("tehsil"),
+        lowercase=True,
+    )
+    state = sanitize_text(state) if state else ""
+    district = sanitize_text(district) if district else ""
+    block = sanitize_text(block) if block else ""
 
     base = STACConfig().stac_files_dir
-
-    if state:
-        state = sanitize_text(state.lower())
-    if district:
-        district = sanitize_text(district.lower())
-    if block:
-        block = sanitize_text(block.lower())
 
     if not state:
         path = os.path.join(base, "catalog.json")
@@ -3391,7 +3579,12 @@ def stac_root_catalog(request):
 @api_view(["GET"])
 @schema(None)
 def stac_state_collection(request, state):
-    path = os.path.join(_STAC_ROOT, _TEHSIL, state.lower(), "collection.json")
+    state_c, _, _ = _resolve_computing_admin_names(state=state, lowercase=True)
+    path = os.path.join(_STAC_ROOT, _TEHSIL, sanitize_text(state_c or state), "collection.json")
+    if not os.path.exists(path):
+        path = os.path.join(_STAC_ROOT, _TEHSIL, (state_c or state).lower(), "collection.json")
+    if not os.path.exists(path):
+        path = os.path.join(_STAC_ROOT, _TEHSIL, state.lower(), "collection.json")
     data = _read_json(path)
     if data is None:
         return Response(
@@ -3404,9 +3597,28 @@ def stac_state_collection(request, state):
 @api_view(["GET"])
 @schema(None)
 def stac_district_collection(request, state, district):
-    path = os.path.join(
-        _STAC_ROOT, _TEHSIL, state.lower(), district.lower(), "collection.json"
+    state_c, district_c, _ = _resolve_computing_admin_names(
+        state=state, district=district, lowercase=True
     )
+    path = os.path.join(
+        _STAC_ROOT,
+        _TEHSIL,
+        sanitize_text(state_c or state),
+        sanitize_text(district_c or district),
+        "collection.json",
+    )
+    if not os.path.exists(path):
+        path = os.path.join(
+            _STAC_ROOT,
+            _TEHSIL,
+            (state_c or state).lower(),
+            (district_c or district).lower(),
+            "collection.json",
+        )
+    if not os.path.exists(path):
+        path = os.path.join(
+            _STAC_ROOT, _TEHSIL, state.lower(), district.lower(), "collection.json"
+        )
     data = _read_json(path)
     if data is None:
         return Response(
@@ -3419,14 +3631,30 @@ def stac_district_collection(request, state, district):
 @api_view(["GET"])
 @schema(None)
 def stac_block_collection(request, state, district, block):
+    state_c, district_c, block_c = _resolve_computing_admin_names(
+        state=state, district=district, block=block, lowercase=True
+    )
     path = os.path.join(
         _STAC_ROOT,
         _TEHSIL,
-        state.lower(),
-        district.lower(),
-        block.lower(),
+        sanitize_text(state_c or state),
+        sanitize_text(district_c or district),
+        sanitize_text(block_c or block),
         "collection.json",
     )
+    if not os.path.exists(path):
+        path = os.path.join(
+            _STAC_ROOT,
+            _TEHSIL,
+            (state_c or state).lower(),
+            (district_c or district).lower(),
+            (block_c or block).lower(),
+            "collection.json",
+        )
+    if not os.path.exists(path):
+        path = os.path.join(
+            _STAC_ROOT, _TEHSIL, state.lower(), district.lower(), block.lower(), "collection.json"
+        )
     data = _read_json(path)
     if data is None:
         return Response(
@@ -3439,15 +3667,38 @@ def stac_block_collection(request, state, district, block):
 @api_view(["GET"])
 @schema(None)
 def stac_item(request, state, district, block, item_id):
+    state_c, district_c, block_c = _resolve_computing_admin_names(
+        state=state, district=district, block=block, lowercase=True
+    )
     path = os.path.join(
         _STAC_ROOT,
         _TEHSIL,
-        state.lower(),
-        district.lower(),
-        block.lower(),
+        sanitize_text(state_c or state),
+        sanitize_text(district_c or district),
+        sanitize_text(block_c or block),
         item_id,
         f"{item_id}.json",
     )
+    if not os.path.exists(path):
+        path = os.path.join(
+            _STAC_ROOT,
+            _TEHSIL,
+            (state_c or state).lower(),
+            (district_c or district).lower(),
+            (block_c or block).lower(),
+            item_id,
+            f"{item_id}.json",
+        )
+    if not os.path.exists(path):
+        path = os.path.join(
+            _STAC_ROOT,
+            _TEHSIL,
+            state.lower(),
+            district.lower(),
+            block.lower(),
+            item_id,
+            f"{item_id}.json",
+        )
     data = _read_json(path)
     if data is None:
         return Response(
@@ -3561,10 +3812,16 @@ def unsynced_local_layers(request):
     )
     force = parse_bool(request.query_params.get("force", False))
     try:
-        queryset = queryset_for(
+        st_u, dt_u, bl_u = _resolve_computing_admin_names(
             request.query_params.get("state"),
             request.query_params.get("district"),
-            request.query_params.get("block"),
+            request.query_params.get("block") or request.query_params.get("tehsil"),
+            lowercase=False,
+        )
+        queryset = queryset_for(
+            st_u,
+            dt_u,
+            bl_u,
             request.query_params.get("layer_type"),
             force,
         )
@@ -3636,7 +3893,7 @@ def missing_layers(request):
         return Response({"result": result}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in get_layers_for_workspace api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
@@ -3652,9 +3909,12 @@ def refresh_layer_cache(request, workspace=None):
 def generate_fabdem_layer(request):
     logger.info("Inside generate DEM raster and vector layer API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         generate_dem_layer.apply_async(
             args=[state, district, block, gee_account_id], queue="nrm"
@@ -3664,7 +3924,7 @@ def generate_fabdem_layer(request):
         )
     except Exception as e:
         logger.exception("Exception in generate DEM raster and vector layer")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3688,29 +3948,7 @@ def generate_spei(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_spei api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-@api_view(["POST"])
-@schema(None)
-@require_local_tehsil_boundaries()
-@sync_layer_generation_if_enabled
-def generate_canal_vector(request):
-    logger.info("Inside generate canal vector layer API.")
-    try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
-        gee_account_id = request.data.get("gee_account_id")
-        canal_vector.apply_async(
-            args=[state, district, block, gee_account_id], queue="nrm"
-        )
-        return Response(
-            {"Success": "Successfully initiated"}, status=status.HTTP_200_OK
-        )
-    except Exception as e:
-        logger.exception("Exception in generate canal vector layer")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3735,7 +3973,7 @@ def drought_resilience_resistance(request):
         )
     except Exception as e:
         logger.exception("Exception in drought_resilience_resistance api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3760,7 +3998,7 @@ def rainfall_resilience_resistance(request):
         )
     except Exception as e:
         logger.exception("Exception in rainfall_resilience_resistance api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3783,7 +4021,7 @@ def forest_fire_resilience_resistance(request):
         )
     except Exception as e:
         logger.exception("Exception in forest_fire_resilience_resistance api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3806,7 +4044,7 @@ def high_wind_resilience_resistance(request):
         )
     except Exception as e:
         logger.exception("Exception in run_high_wind_resistance_resilience api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3816,9 +4054,12 @@ def high_wind_resilience_resistance(request):
 def generate_fabdem_raster_vector(request):
     logger.info("Inside generate DEM raster layer API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -3837,7 +4078,7 @@ def generate_fabdem_raster_vector(request):
         )
     except Exception as e:
         logger.exception("Exception in generate DEM raster layer")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3847,14 +4088,17 @@ def generate_fabdem_raster_vector(request):
 def generate_canal_vector(request):
     logger.info("Inside generate canal vector layer API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
             compute,
-            None,
+            canal_vector,
             canal_vector_local_task,
         )
         if task is None:
@@ -3869,7 +4113,7 @@ def generate_canal_vector(request):
         )
     except Exception as e:
         logger.exception("Exception in generate canal vector layer")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3879,9 +4123,12 @@ def generate_canal_vector(request):
 def generate_river_data(request):
     logger.info("Inside river data API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -3901,7 +4148,7 @@ def generate_river_data(request):
         )
     except Exception as e:
         logger.exception("Exception in river data api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3911,9 +4158,12 @@ def generate_river_data(request):
 def generate_drainage_density_data(request):
     logger.info("Inside river data API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         compute = _get_compute_mode(request)
         task = _select_compute_task(
@@ -3933,7 +4183,7 @@ def generate_drainage_density_data(request):
         )
     except Exception as e:
         logger.exception("Exception in river data api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -3986,9 +4236,12 @@ def generate_tree_in_grassland(request):
 def forest_fringe_degradation(request):
     logger.info("Inside forest_fringe_degradation API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         gee_account_id = request.data.get("gee_account_id")
         generate_forest_fringe_degradation.apply_async(
             kwargs={
@@ -4005,7 +4258,7 @@ def forest_fringe_degradation(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_forest_fringe api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -4014,9 +4267,12 @@ def forest_fringe_degradation(request):
 def generate_forest_fire(request):
     logger.info("Inside generate_forest_fire API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
         gee_account_id = request.data.get("gee_account_id")
@@ -4043,7 +4299,7 @@ def generate_forest_fire(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_forest_fire api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["GET"])
@@ -4054,7 +4310,7 @@ def missing_excel(request):
         return Response({"result": result}, status=status.HTTP_200_OK)
     except Exception as e:
         logger.exception("Exception in missing_excel api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -4064,9 +4320,12 @@ def missing_excel(request):
 def generate_soil_health(request):
     logger.info("Inside generate_soil_health API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
+        state, district, block = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+            lowercase=True,
+        )
 
         soil_health_local.apply_async(args=[state, district, block], queue="nrm")
         return Response(
@@ -4075,7 +4334,7 @@ def generate_soil_health(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_soil_health api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -4084,9 +4343,12 @@ def generate_soil_health(request):
 @sync_layer_generation_if_enabled
 def generate_soil_type(request):
     try:
-        location = {
-            field: request.data.get(field) for field in ("state", "district", "block")
-        }
+        st, dt, bl = _resolve_computing_admin_names(
+            request.data.get("state"),
+            request.data.get("district"),
+            request.data.get("block") or request.data.get("tehsil"),
+        )
+        location = {"state": st, "district": dt, "block": bl}
         compute = request.data.get("compute")
         missing_fields = [field for field, value in location.items() if not value]
         if not compute:
@@ -4134,7 +4396,7 @@ def generate_ltp_stp(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_ltp_stp api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -4155,7 +4417,7 @@ def generate_ltp_stp_change(request):
         )
     except Exception as e:
         logger.exception("Exception in generate_ltp_stp api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])

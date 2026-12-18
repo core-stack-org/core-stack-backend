@@ -9,8 +9,9 @@ and decoding — without requiring an MCP server or third-party HTTP dependencie
 Examples:
     python -m utilities.corestack_cli encode --lat 28.622788 --lon 77.213033
     python -m utilities.corestack_cli decode "39J 49LL 8T4"
+    python -m utilities.corestack_cli search "schools within 5 km of Mandalgarh"
     python -m utilities.corestack_cli dossier "39J 49LL 8T4" --years latest --out place.json
-    python -m utilities.corestack_cli dossier "439J+26, Mandalgarh, Rajasthan" --format csv --out place.csv
+    python -m utilities.corestack_cli dossier "Mandlgarh, Bhilwara" --format csv --out place.csv
     python -m utilities.corestack_cli catalog --search drought
 """
 
@@ -56,8 +57,74 @@ def _http_get(
         raise RuntimeError(f"Network error contacting CoRE Stack API: {exc.reason}") from exc
 
 
+def _looks_like_code_or_coords(text: str) -> bool:
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    try:
+        parse_location_code_input(raw)
+        return True
+    except Exception:
+        pass
+    # Also handle short Plus Codes with locality (e.g. '439J+26, Mandalgarh, Rajasthan')
+    if "+" in raw.split(",", 1)[0]:
+        return True
+    return False
+
+
+def fetch_search(
+    *,
+    q: str = "",
+    types: str | None = None,
+    state: str | None = None,
+    district: str | None = None,
+    tehsil: str | None = None,
+    near: str | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_km: float | None = None,
+    bbox: str | None = None,
+    limit: int | None = None,
+    api_key: str | None = None,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: int = 30,
+) -> tuple[int, Any]:
+    """Fetch `/api/v2/search/`."""
+    params: dict[str, Any] = {}
+    if q:
+        params["q"] = q
+    if types:
+        params["types"] = types
+    if state:
+        params["state"] = state
+    if district:
+        params["district"] = district
+    if tehsil:
+        params["tehsil"] = tehsil
+    if near:
+        params["near"] = near
+    if lat is not None and lon is not None:
+        params["lat"] = lat
+        params["lon"] = lon
+    if radius_km is not None:
+        params["radius_km"] = radius_km
+    if bbox:
+        params["bbox"] = bbox
+    if limit is not None:
+        params["limit"] = limit
+
+    qs = f"?{urlencode(params)}" if params else ""
+    url = f"{base_url.rstrip('/')}/api/v2/search/{qs}"
+    status_code, _ctype, body = _http_get(url, api_key=api_key, timeout=timeout)
+    try:
+        return status_code, json.loads(body)
+    except json.JSONDecodeError:
+        return status_code, body
+
+
 def fetch_place_dossier(
     *,
+    q: str | None = None,
     code: str | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
@@ -79,6 +146,8 @@ def fetch_place_dossier(
 ) -> tuple[int, Any]:
     """Fetch `/api/v2/place_dossier/` as parsed JSON or raw CSV text."""
     params: dict[str, Any] = {}
+    if q:
+        params["q"] = q
     if code:
         params["code"] = code
     if latitude is not None and longitude is not None:
@@ -197,7 +266,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "query",
         nargs="?",
         default=None,
-        help="Location code (DIGIPIN, Plus Code, short Plus Code + locality, CS-* handle) or 'lat,lon'",
+        help="Any fuzzy place name, village, GP, tehsil, district, state, PIN code, shrid2, DIGIPIN, Plus Code, CS-* handle, or 'lat,lon'",
     )
     p_dos.add_argument("--lat", type=float, default=None)
     p_dos.add_argument("--lon", type=float, default=None)
@@ -215,7 +284,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_dos.add_argument("--include-coverage", action="store_true")
     p_dos.add_argument("--out", default=None, help="Optional output file path")
 
-    # 4. catalog (API)
+    # 4. search (API or offline gazetteer)
+    p_sea = sub.add_parser("search", help="Search Pan-India places, location codes, IDs, facilities, or pipelines.")
+    p_sea.add_argument("query", nargs="?", default="", help="Universal search query")
+    p_sea.add_argument("--types", default=None, help="Comma-separated entity types")
+    p_sea.add_argument("--state", default=None)
+    p_sea.add_argument("--district", default=None)
+    p_sea.add_argument("--tehsil", default=None)
+    p_sea.add_argument("--near", default=None)
+    p_sea.add_argument("--lat", type=float, default=None)
+    p_sea.add_argument("--lon", type=float, default=None)
+    p_sea.add_argument("--radius-km", type=float, default=None)
+    p_sea.add_argument("--bbox", default=None)
+    p_sea.add_argument("--limit", type=int, default=15)
+    p_sea.add_argument("--offline", action="store_true", help="Run against local fuzzy gazetteer without HTTP call")
+    p_sea.add_argument("--out", default=None, help="Optional output file path")
+
+    # 5. catalog (API)
     p_cat = sub.add_parser("catalog", help="Browse or search CoRE Stack's dataset & variable catalog.")
     p_cat.add_argument("--dataset", default=None, help="Comma-separated dataset keys")
     p_cat.add_argument("--search", default=None, help="Keyword search across variables & units")
@@ -257,8 +342,11 @@ def main(argv: list[str] | None = None) -> int:
                 "Error: API key required. Set CORESTACK_API_KEY or pass --api-key.\n"
             )
             return 2
+        dos_code = args.query if (args.query and _looks_like_code_or_coords(args.query)) else None
+        dos_q = args.query if (args.query and dos_code is None) else None
         status_code, payload = fetch_place_dossier(
-            code=args.query,
+            q=dos_q,
+            code=dos_code,
             latitude=args.lat,
             longitude=args.lon,
             state=args.state,
@@ -274,6 +362,46 @@ def main(argv: list[str] | None = None) -> int:
             include_fortnight=args.include_fortnight,
             include_coverage=args.include_coverage,
             api_key=args.api_key,
+            base_url=args.base_url,
+        )
+        if isinstance(payload, str):
+            _write_output(payload, args.out)
+        else:
+            _write_output(json.dumps(payload, indent=2, ensure_ascii=False), args.out)
+        return 0 if 200 <= status_code < 300 else 1
+
+    if args.command == "search":
+        if args.offline:
+            from utilities.fuzzy_search import search_anything
+
+            payload = search_anything(
+                args.query,
+                types=args.types,
+                state=args.state,
+                district=args.district,
+                tehsil=args.tehsil,
+                near=args.near,
+                lat=args.lat,
+                lon=args.lon,
+                radius_km=args.radius_km,
+                bbox=args.bbox,
+                limit=args.limit,
+            )
+            _write_output(json.dumps(payload, indent=2, ensure_ascii=False), args.out)
+            return 0
+        status_code, payload = fetch_search(
+            q=args.query,
+            types=args.types,
+            state=args.state,
+            district=args.district,
+            tehsil=args.tehsil,
+            near=args.near,
+            lat=args.lat,
+            lon=args.lon,
+            radius_km=args.radius_km,
+            bbox=args.bbox,
+            limit=args.limit,
+            api_key=args.api_key or None,
             base_url=args.base_url,
         )
         if isinstance(payload, str):

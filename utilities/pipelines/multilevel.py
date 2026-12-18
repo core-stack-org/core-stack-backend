@@ -82,6 +82,11 @@ class MultilevelScope:
     granularity: str = "auto"
     prefer_unit: str = "admin"
     simplify_tolerance: float | str | None = None
+    query: str | None = None
+    village_names: tuple[str, ...] = field(default_factory=tuple)
+    pincode: str | None = None
+    near: str | None = None
+    radius_km: float | None = None
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "MultilevelScope":
@@ -156,6 +161,19 @@ class MultilevelScope:
         mws_id_val = _pick("mws_id", "mws_uid", "uid")
         mws_path_val = _pick("mws_path", "roi_path")
         geom_val = _pick("geometry", "geojson")
+        query_val = _pick("q", "query")
+        pin_val = _pick("pincode", "pin")
+        near_val = _pick("near")
+        radius_val = _pick("radius_km", "radius")
+
+        vnames = _pick("village_names", "village_name", "village")
+        if vnames is None:
+            vname_tuple: tuple[str, ...] = ()
+        elif isinstance(vnames, (list, tuple, set)):
+            vname_tuple = tuple(str(v).strip() for v in vnames if v is not None and str(v).strip())
+        else:
+            s_v = str(vnames).strip()
+            vname_tuple = (s_v,) if s_v else ()
 
         explicit_level = _pick("level", "scope_level")
         if explicit_level:
@@ -164,9 +182,9 @@ class MultilevelScope:
             level = "mws"
         elif gp_id_val or gp_name:
             level = "gp"
-        elif vid_tuple or shrid_tuple or (lat_v is not None and lon_v is not None):
+        elif vid_tuple or vname_tuple or shrid_tuple or (lat_v is not None and lon_v is not None):
             level = "village"
-        elif parsed_bbox is not None and not state:
+        elif near_val is not None or pin_val is not None or (parsed_bbox is not None and not state):
             level = "bbox"
         elif tehsil:
             level = "tehsil"
@@ -174,6 +192,8 @@ class MultilevelScope:
             level = "district"
         elif state:
             level = "state"
+        elif query_val:
+            level = "tehsil"
         else:
             level = "country"
 
@@ -200,6 +220,11 @@ class MultilevelScope:
             granularity=str(_pick("granularity", "output_granularity") or "auto").strip().lower(),
             prefer_unit=str(_pick("prefer_unit", "domain_unit") or "admin").strip().lower(),
             simplify_tolerance=_pick("simplify_tolerance"),
+            query=str(query_val).strip() if query_val is not None and str(query_val).strip() else None,
+            village_names=vname_tuple,
+            pincode=str(pin_val).strip() if pin_val is not None and str(pin_val).strip() else None,
+            near=str(near_val).strip() if near_val is not None and str(near_val).strip() else None,
+            radius_km=float(radius_val) if radius_val is not None else None,
         )
 
 
@@ -595,10 +620,221 @@ def select_multilevel_scope(
         "NAME",
     ]
 
+    # --- Pre-resolution for q / near / pincode / village_names / missing parents ---
+    provenance_notes: dict[str, Any] = {
+        "requested": {
+            "level": scope.level,
+            "state": scope.state_name,
+            "district": scope.district_name,
+            "tehsil": scope.tehsil_name,
+            "gp_id": scope.gp_id,
+            "gp_name": scope.gp_name,
+            "village_names": list(scope.village_names),
+            "pincode": scope.pincode,
+            "near": scope.near,
+            "radius_km": scope.radius_km,
+            "query": scope.query,
+        },
+        "method": "direct",
+    }
+    near_anchor: tuple[float, float, float] | None = None  # (lat, lon, radius_km)
+    if scope.query and not (
+        scope.state_name
+        or scope.district_name
+        or scope.tehsil_name
+        or scope.gp_id
+        or scope.gp_name
+        or scope.village_ids
+        or scope.shrid2s
+        or (scope.lat is not None and scope.lon is not None)
+        or scope.bbox is not None
+    ):
+        from utilities.fuzzy_search import search_anything
+
+        q_res = search_anything(
+            scope.query,
+            types=("state", "district", "tehsil", "gram_panchayat", "village", "pincode", "mws"),
+            limit=5,
+            include_codes=False,
+            include_nearby=False,
+        )
+        cands = q_res.get("results") or []
+        if not cands:
+            raise ValueError(f"Could not resolve query {scope.query!r} to a geographic scope.")
+        top = cands[0]
+        mm = top.get("match_meta") or {}
+        if mm.get("confidence") not in {"exact", "high"} and mm.get("tier") != "id_exact":
+            hints = ", ".join(str(c.get("display_title") or c.get("name")) for c in cands[:4])
+            raise ValueError(f"Ambiguous or low-confidence query {scope.query!r}. Closest matches: {hints}.")
+        h = top.get("hierarchy") or {}
+        t_meta = top.get("metadata") or {}
+        et = top.get("entity_type")
+        pq_meta = q_res.get("parsed_query") or {}
+        if pq_meta.get("query_kind") in {"coordinates", "location_code"} and pq_meta.get("lat") is not None:
+            q_lat = float(pq_meta["lat"])
+            q_lon = float(pq_meta["lon"])
+        elif et == "village" and t_meta.get("village_id") is None and not t_meta.get("primary_shrid2") and top.get("centroid"):
+            q_lat = float(top["centroid"]["lat"])
+            q_lon = float(top["centroid"]["lon"])
+        else:
+            q_lat = scope.lat
+            q_lon = scope.lon
+        provenance_notes["method"] = str(mm.get("method") or "fuzzy_search")
+        provenance_notes["resolved"] = {
+            "entity_type": et,
+            "entity_id": top.get("entity_id"),
+            "name": top.get("name"),
+            "state_name": h.get("state"),
+            "district_name": h.get("district"),
+            "tehsil_name": h.get("tehsil"),
+            "confidence": mm.get("confidence"),
+            "score": mm.get("score"),
+        }
+        scope = MultilevelScope(
+            level="gp" if et == "gram_panchayat" else ("mws" if et == "mws" else ("bbox" if et == "pincode" else (et or scope.level))),
+            state_name=h.get("state") or scope.state_name,
+            district_name=h.get("district") or scope.district_name,
+            tehsil_name=h.get("tehsil") or scope.tehsil_name,
+            gp_id=str(top["entity_id"]) if et == "gram_panchayat" else scope.gp_id,
+            gp_name=h.get("gp") or scope.gp_name,
+            mws_id=str(top["entity_id"]) if et == "mws" else scope.mws_id,
+            mws_path=scope.mws_path,
+            geometry=scope.geometry,
+            village_ids=(t_meta.get("village_id"),) if et == "village" and t_meta.get("village_id") is not None else scope.village_ids,
+            shrid2s=(t_meta["primary_shrid2"],) if t_meta.get("primary_shrid2") and not (t_meta.get("village_id")) else scope.shrid2s,
+            lat=q_lat,
+            lon=q_lon,
+            location_code=scope.location_code,
+            bbox=tuple(float(v) for v in top["bbox"]) if et == "pincode" and top.get("bbox") else scope.bbox,
+            zoom=scope.zoom,
+            granularity=scope.granularity,
+            prefer_unit=scope.prefer_unit,
+            simplify_tolerance=scope.simplify_tolerance,
+        )
+        target, simplify_tol = resolve_contextual_granularity(scope)
+
+    if scope.pincode and scope.bbox is None:
+        from utilities.fuzzy_search import search_anything
+
+        pin_res = search_anything(f"pin:{scope.pincode}", types=("pincode",), limit=3, include_codes=False, include_nearby=False)
+        hits = pin_res.get("results") or []
+        if not hits:
+            raise ValueError(f"Postal PIN code {scope.pincode!r} not found.")
+        top_pin = hits[0]
+        p_bbox = top_pin.get("bbox")
+        if not p_bbox and top_pin.get("centroid"):
+            c = top_pin["centroid"]
+            p_bbox = [c["lon"] - 0.03, c["lat"] - 0.03, c["lon"] + 0.03, c["lat"] + 0.03]
+        provenance_notes["method"] = "pincode_lookup"
+        scope = MultilevelScope(
+            level=scope.level,
+            state_name=scope.state_name,
+            district_name=scope.district_name,
+            tehsil_name=scope.tehsil_name,
+            gp_id=scope.gp_id,
+            gp_name=scope.gp_name,
+            mws_id=scope.mws_id,
+            mws_path=scope.mws_path,
+            geometry=scope.geometry,
+            village_ids=scope.village_ids,
+            shrid2s=scope.shrid2s,
+            lat=scope.lat,
+            lon=scope.lon,
+            location_code=scope.location_code,
+            bbox=tuple(float(v) for v in p_bbox) if p_bbox else scope.bbox,
+            zoom=scope.zoom,
+            granularity=scope.granularity,
+            prefer_unit=scope.prefer_unit,
+            simplify_tolerance=scope.simplify_tolerance,
+            pincode=scope.pincode,
+        )
+
+    if scope.near:
+        from utilities.fuzzy_search import search_anything
+
+        anc_res = search_anything(
+            scope.near,
+            state=scope.state_name,
+            district=scope.district_name,
+            tehsil=scope.tehsil_name,
+            limit=3,
+            include_codes=False,
+            include_nearby=False,
+        )
+        anc_cands = [r for r in (anc_res.get("results") or []) if r.get("centroid")]
+        if not anc_cands:
+            raise ValueError(f"Could not resolve spatial anchor near={scope.near!r}.")
+        c0 = anc_cands[0]["centroid"]
+        a_lat, a_lon = float(c0["lat"]), float(c0["lon"])
+        r_km = max(float(scope.radius_km or 10.0), 0.1)
+        near_anchor = (a_lat, a_lon, r_km)
+        dlat = r_km / 111.32
+        dlon = r_km / (111.32 * max(math.cos(math.radians(a_lat)), 0.15))
+        r_bbox = (a_lon - dlon, a_lat - dlat, a_lon + dlon, a_lat + dlat)
+        provenance_notes["method"] = "radial_near"
+        provenance_notes["anchor"] = anc_cands[0].get("display_title")
+        provenance_notes["radius_km"] = r_km
+        scope = MultilevelScope(
+            level=scope.level,
+            state_name=scope.state_name,
+            district_name=scope.district_name,
+            tehsil_name=scope.tehsil_name,
+            gp_id=scope.gp_id,
+            gp_name=scope.gp_name,
+            mws_id=scope.mws_id,
+            mws_path=scope.mws_path,
+            geometry=scope.geometry,
+            village_ids=scope.village_ids,
+            shrid2s=scope.shrid2s,
+            lat=scope.lat,
+            lon=scope.lon,
+            location_code=scope.location_code,
+            bbox=r_bbox,
+            zoom=scope.zoom,
+            granularity=scope.granularity,
+            prefer_unit=scope.prefer_unit,
+            simplify_tolerance=scope.simplify_tolerance,
+            near=scope.near,
+            radius_km=r_km,
+        )
+
+    if scope.village_names and not scope.village_ids:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        resolved_vids = []
+        for vn in scope.village_names:
+            vres = resolve_admin_hierarchy_fuzzy(
+                village=vn,
+                state=scope.state_name,
+                district=scope.district_name,
+                tehsil=scope.tehsil_name,
+                near=scope.near,
+                source="cs_admin",
+            )
+            if not vres["resolved"] or not vres.get("village_id"):
+                sugg = ", ".join(s.get("display_title") or "" for s in (vres.get("suggestions") or [])[:4])
+                msg = f"Could not uniquely resolve village {vn!r}."
+                if sugg:
+                    msg += f" Closest matches: {sugg}."
+                raise ValueError(msg)
+            resolved_vids.append(vres["village_id"])
+            provenance_notes["method"] = str(vres.get("method") or "fuzzy_village")
+        scope = MultilevelScope(
+            level="village",
+            state_name=scope.state_name,
+            district_name=scope.district_name,
+            tehsil_name=scope.tehsil_name,
+            village_ids=tuple(resolved_vids),
+            zoom=scope.zoom,
+            granularity=scope.granularity,
+            prefer_unit=scope.prefer_unit,
+            simplify_tolerance=scope.simplify_tolerance,
+        )
+
     # --- Case A: MWS target granularity or MWS scope ---
     if scope.level == "mws" or target == "mws":
         mws_gdf = _load_mws_polygons(scope)
-        if scope.state_name and not scope.mws_id and not scope.geometry and scope.bbox is None:
+        if (scope.state_name or scope.district_name or scope.tehsil_name) and not scope.mws_id and not scope.geometry and scope.bbox is None:
             admin_sel = admin_source.read_scope(
                 AdminScope(
                     level="tehsil" if scope.tehsil_name else ("district" if scope.district_name else "state"),
@@ -626,7 +862,7 @@ def select_multilevel_scope(
             vill = admin_cand.loc[mask].copy()
             vill["unit_id"] = vill["fid"].astype(str)
             weights = pd.DataFrame({"unit_id": vill["unit_id"], "fid": vill["fid"].astype(int), "unit_area_weight": 1.0})
-            return MultilevelSelection(scope, "village", vill, weights, len(vill), simplify_tol)
+            return MultilevelSelection(scope, "village", vill, weights, len(vill), simplify_tol, provenance_notes)
 
         # Compute exact area-weighted intersections between each MWS polygon and admin villages
         link_rows = []
@@ -663,16 +899,23 @@ def select_multilevel_scope(
         units_gdf = gpd.GeoDataFrame(mws_rows, geometry="geometry", crs="EPSG:4326")
         if simplify_tol:
             units_gdf["geometry"] = _fast_simplify(units_gdf.geometry, simplify_tol)
-        return MultilevelSelection(scope, "mws", units_gdf, pd.DataFrame(link_rows), len(admin_cand), simplify_tol)
+        return MultilevelSelection(scope, "mws", units_gdf, pd.DataFrame(link_rows), len(admin_cand), simplify_tol, provenance_notes)
 
     # --- Case B: Fast pre-dissolved state / district / tehsil boundaries ---
     cache_path = _boundary_cache_path()
-    if target in {"state", "district", "tehsil"} and _boundary_cache_is_fresh(cache_path, admin_path):
+    if (
+        target in {"state", "district", "tehsil"}
+        and not near_anchor
+        and not scope.pincode
+        and not scope.gp_name
+        and not scope.gp_id
+        and _boundary_cache_is_fresh(cache_path, admin_path)
+    ):
         resolved_scope = scope
-        if scope.state_name:
-            # Resolve conservative name aliases via CSAdminSource
+        if scope.state_name or scope.district_name or scope.tehsil_name:
+            # Resolve conservative aliases, Indic fuzzy spellings, or omitted parent levels
             alias_level = "tehsil" if scope.tehsil_name else ("district" if scope.district_name else "state")
-            resolved_admin = admin_source._resolve_scope_aliases(
+            resolved_admin = admin_source.resolve_scope(
                 AdminScope(
                     level=alias_level,
                     state_name=scope.state_name,
@@ -683,6 +926,13 @@ def select_multilevel_scope(
             st_key = normalize_key(resolved_admin.state_name)
             dt_key = normalize_key(resolved_admin.district_name) if resolved_admin.district_name else None
             th_key = normalize_key(resolved_admin.tehsil_name) if resolved_admin.tehsil_name else None
+            if (
+                normalize_key(scope.state_name) != st_key
+                or (scope.district_name and normalize_key(scope.district_name) != dt_key)
+                or (scope.tehsil_name and normalize_key(scope.tehsil_name) != th_key)
+                or not scope.state_name
+            ):
+                provenance_notes["method"] = "fuzzy_admin"
         else:
             st_key = dt_key = th_key = None
 
@@ -854,6 +1104,8 @@ def select_multilevel_scope(
             admin_rows_count,
             simplify_tol,
             resolved_scope_info={
+                **provenance_notes,
+                "entity_type": target,
                 "state_name": units_gdf["state_name"].iloc[0] if "state_name" in units_gdf.columns and len(units_gdf) == 1 else scope.state_name,
                 "district_name": units_gdf["district_name"].iloc[0] if "district_name" in units_gdf.columns and len(units_gdf) == 1 else scope.district_name,
                 "tehsil_name": units_gdf["tehsil_name"].iloc[0] if "tehsil_name" in units_gdf.columns and len(units_gdf) == 1 else scope.tehsil_name,
@@ -863,7 +1115,7 @@ def select_multilevel_scope(
 
     # --- Case C: GP, Village, BBox, Lat/Lon, SHRID2, or uncached dissolve ---
     admin_gdf: gpd.GeoDataFrame
-    resolved_meta: dict[str, Any] = {}
+    resolved_meta: dict[str, Any] = dict(provenance_notes)
     if scope.lat is not None and scope.lon is not None:
         pt = Point(scope.lon, scope.lat)
         eps = 0.001
@@ -905,10 +1157,48 @@ def select_multilevel_scope(
             raise ValueError(f"Gram Panchayat ID {scope.gp_id!r} not found in gp_village_crosswalk.")
         sel = admin_source.read_scope(AdminScope(level="village", village_ids=tuple(vids)), include_geometry=include_geometry)
         admin_gdf = sel.rows.copy()
+    elif scope.level == "gp" and scope.gp_name and not scope.gp_id and not scope.state_name and not scope.district_name and not scope.tehsil_name:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        gp_res = resolve_admin_hierarchy_fuzzy(gp=scope.gp_name, near=scope.near, source="cs_admin")
+        if not gp_res["resolved"] or not gp_res.get("gp_id"):
+            sugg = ", ".join(s.get("display_title") or "" for s in (gp_res.get("suggestions") or [])[:4])
+            msg = f"Could not uniquely resolve Gram Panchayat {scope.gp_name!r}."
+            if sugg:
+                msg += f" Closest matches: {sugg}."
+            raise ValueError(msg)
+        resolved_gp_id = str(gp_res["gp_id"])
+        provenance_notes["method"] = str(gp_res.get("method") or "fuzzy_gp")
+        with sqlite3.connect(f"file:{keys_db.as_posix()}?mode=ro", uri=True) as conn:
+            vids = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT village_id FROM gp_village_crosswalk WHERE gp_id = ?",
+                    (resolved_gp_id,),
+                ).fetchall()
+            ]
+        if not vids:
+            raise ValueError(f"Gram Panchayat ID {resolved_gp_id!r} not found in gp_village_crosswalk.")
+        sel = admin_source.read_scope(AdminScope(level="village", village_ids=tuple(vids)), include_geometry=include_geometry)
+        admin_gdf = sel.rows.copy()
+        resolved_meta = {
+            **provenance_notes,
+            "state_name": gp_res.get("state"),
+            "district_name": gp_res.get("district"),
+            "tehsil_name": gp_res.get("tehsil"),
+            "gp_id": resolved_gp_id,
+            "gp_name": gp_res.get("gp_name"),
+        }
     elif scope.bbox is not None and not scope.state_name:
         admin_gdf = _read_admin_by_bbox(admin_path, scope.bbox, columns=base_cols, include_geometry=include_geometry)
+        if near_anchor is not None and not admin_gdf.empty and include_geometry:
+            a_lat, a_lon, r_km = near_anchor
+            anchor_pt = gpd.GeoSeries([Point(a_lon, a_lat)], crs="EPSG:4326").to_crs(METRIC_CRS).iloc[0]
+            dists_m = admin_gdf.to_crs(METRIC_CRS).geometry.centroid.distance(anchor_pt)
+            admin_gdf = admin_gdf.loc[dists_m <= r_km * 1000.0].copy()
         if admin_gdf.empty:
-            raise ValueError(f"No admin rows intersect bbox {scope.bbox}.")
+            raise ValueError(f"No admin rows intersect spatial scope ({scope.near or scope.bbox}).")
+        resolved_meta = dict(provenance_notes)
     else:
         if scope.level == "village" and scope.village_ids:
             adm_scope = AdminScope(level="village", village_ids=scope.village_ids)
@@ -923,12 +1213,18 @@ def select_multilevel_scope(
         sel = admin_source.read_scope(adm_scope, include_geometry=include_geometry)
         admin_gdf = sel.rows.copy()
         resolved_meta = {
+            **provenance_notes,
             "state_name": sel.scope.state_name,
             "district_name": sel.scope.district_name,
             "tehsil_name": sel.scope.tehsil_name,
         }
         if scope.bbox is not None and include_geometry and not admin_gdf.empty:
             admin_gdf = admin_gdf[admin_gdf.geometry.intersects(box(*scope.bbox))].copy()
+            if near_anchor is not None and not admin_gdf.empty:
+                a_lat, a_lon, r_km = near_anchor
+                anchor_pt = gpd.GeoSeries([Point(a_lon, a_lat)], crs="EPSG:4326").to_crs(METRIC_CRS).iloc[0]
+                dists_m = admin_gdf.to_crs(METRIC_CRS).geometry.centroid.distance(anchor_pt)
+                admin_gdf = admin_gdf.loc[dists_m <= r_km * 1000.0].copy()
 
     # Attach GP info whenever GP filtering or GP granularity is active
     if scope.level == "gp" or target == "gp":
@@ -937,7 +1233,34 @@ def select_multilevel_scope(
             admin_gdf = admin_gdf[admin_gdf["gp_id"].astype(str) == str(scope.gp_id)].copy()
         elif scope.gp_name:
             target_gp_key = normalize_key(scope.gp_name)
-            admin_gdf = admin_gdf[admin_gdf["gp_name"].fillna("").map(normalize_key) == target_gp_key].copy()
+            matched_gp = admin_gdf[admin_gdf["gp_name"].fillna("").map(normalize_key) == target_gp_key].copy()
+            if matched_gp.empty:
+                # Fuzzy GP name matching inside the resolved admin area
+                from utilities.fuzzy_search.normalizer import normalize_name_bundle
+                from utilities.fuzzy_search.scorer import score_string_similarity
+
+                distinct_gps = sorted({str(g).strip() for g in admin_gdf["gp_name"].dropna() if str(g).strip()})
+                qb_gp = normalize_name_bundle(scope.gp_name)
+                gp_scores = []
+                for dg in distinct_gps:
+                    sim = score_string_similarity(qb_gp, normalize_name_bundle(dg))
+                    gp_scores.append((dg, float(sim.score), bool(sim.auto_eligible)))
+                gp_scores.sort(key=lambda x: (-x[1], x[0]))
+                if gp_scores:
+                    top_g, top_s, top_ok = gp_scores[0]
+                    sec_s = gp_scores[1][1] if len(gp_scores) > 1 else 0.0
+                    if top_ok and top_s >= 85.0 and (len(gp_scores) == 1 or (top_s - sec_s) >= 5.0 or top_s >= 96.0):
+                        matched_gp = admin_gdf[admin_gdf["gp_name"].fillna("").astype(str).str.strip() == top_g].copy()
+                        provenance_notes["method"] = "fuzzy_gp"
+                        resolved_meta["method"] = "fuzzy_gp"
+                        resolved_meta["gp_name"] = top_g
+                    else:
+                        hints = ", ".join(g for g, s, _ in gp_scores[:4] if s >= 55.0)
+                        raise ValueError(
+                            f"Could not uniquely resolve Gram Panchayat {scope.gp_name!r}."
+                            + (f" Closest matches: {hints}." if hints else "")
+                        )
+            admin_gdf = matched_gp
         if admin_gdf.empty:
             raise ValueError(f"No Gram Panchayat rows matched scope: {scope}")
 

@@ -2866,16 +2866,28 @@ dossier_include_coverage_param = openapi.Parameter(
     required=False,
 )
 
+dossier_q_param = openapi.Parameter(
+    "q",
+    openapi.IN_QUERY,
+    description=(
+        "Universal fuzzy query: any place name, typo, state, district, tehsil, GP, "
+        "village, PIN code, shrid2, mws_id, OLC/Plus Code, short Plus Code + locality, "
+        "DIGIPIN, CS-* handle, or 'lat, lon'."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
 place_dossier_schema_v2 = {
     "method": "get",
     "operation_id": "get_place_dossier_v2",
     "operation_summary": "Retrieve a complete one-call CoRE Stack Place Dossier (JSON or CSV)",
     "operation_description": """
 Low-cost, single-call CoRE Stack dossier endpoint. Pass **any** location input —
+a free-text fuzzy place name or ``q`` query (typo, alias, village, GP, tehsil, district, state, PIN code, ``shrid2``, ``mws_id``),
 an India Post **DIGIPIN** (e.g. ``39J 49LL 8T4``), an **Open Location Code (Plus Code)**
 (full or locality-shortened like ``439J+26, Mandalgarh, Rajasthan``), a **CoRE Stack handle**
-(``CS-MWS:12_1001@...``), ``latitude`` & ``longitude``, or ``state`` + ``district`` + ``tehsil``
-(plus optional ``mws_id``) — and receive in **one authenticated request**:
+(``CS-MWS:12_1001@...``), ``latitude`` & ``longitude``, or partial/full ``state`` / ``district`` / ``tehsil`` — and receive in **one authenticated request**:
 
 - Multi-resolution OLC & DIGIPIN codes, map-pasteable locality string, and ``CS-*`` handle
 - SOI Admin hierarchy, India-WRIS river basin, Micro-Watershed, Village, and nearest Waterbodies
@@ -2888,6 +2900,7 @@ Ungenerated geographies gracefully return resolved location codes & admin detail
 background precomputation automatically.
 """,
     "manual_parameters": [
+        dossier_q_param,
         location_code_query_param,
         latitude_param,
         longitude_param,
@@ -2938,7 +2951,7 @@ catalog_dataset_param = openapi.Parameter(
 catalog_search_param = openapi.Parameter(
     "search",
     openapi.IN_QUERY,
-    description="Optional case-insensitive keyword search across dataset names, variable names, descriptions, and units.",
+    description="Optional case-insensitive fuzzy keyword search across dataset names, variable names, descriptions, and units.",
     type=openapi.TYPE_STRING,
     required=False,
 )
@@ -2972,5 +2985,116 @@ to fetch exact variable metadata on demand without loading large tool schemas.
         200: openapi.Response(description="Success - CoRE Stack dataset and variable catalog"),
         401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
     },
+    "tags": ["Location Code APIs v2"],
+}
+
+search_q_param = openapi.Parameter(
+    "q",
+    openapi.IN_QUERY,
+    description=(
+        "Universal query across India: place name/typo/alias, PIN code, shrid2, mws_id, "
+        "OLC/Plus Code, short Plus Code + locality, DIGIPIN, CS-* handle, lat/lon, "
+        "spatial phrase ('schools within 5 km of Mandalgarh'), or dataset intent ('PM2.5 in Ananthapur')."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+search_types_param = openapi.Parameter(
+    "types",
+    openapi.IN_QUERY,
+    description="Optional comma-separated entity types: state,district,tehsil,gram_panchayat,village,pincode,mws,waterbody,basin,sub_basin,facility,pipeline.",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+search_near_param = openapi.Parameter(
+    "near",
+    openapi.IN_QUERY,
+    description="Optional spatial anchor place name or code for radial filtering/ranking.",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+search_radius_param = openapi.Parameter(
+    "radius_km",
+    openapi.IN_QUERY,
+    description="Optional radial search radius in kilometers (default 10 km when 'near' or lat/lon given).",
+    type=openapi.TYPE_NUMBER,
+    required=False,
+)
+search_bbox_param = openapi.Parameter(
+    "bbox",
+    openapi.IN_QUERY,
+    description="Optional bounding box filter: minx,miny,maxx,maxy (WGS84).",
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+search_limit_param = openapi.Parameter(
+    "limit",
+    openapi.IN_QUERY,
+    description="Maximum results to return (1..100, default 15).",
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+search_schema_v2 = {
+    "method": "get",
+    "operation_id": "search_v2",
+    "operation_summary": "Pan-India fuzzy, phonetic, alias, location-code, ID, and geospatial search",
+    "operation_description": """
+Unified Pan-India search across 940k+ administrative units (states, districts, tehsils, Gram Panchayats,
+villages, urban SHRID2s), river basins, PIN codes, micro-watersheds, waterbodies, facilities, and CoRE Stack / SHRUG pipelines.
+Publicly accessible for Landscape Explorer / GeoLibre interactive map clients with optional ``X-API-Key`` attribution.
+""",
+    "manual_parameters": [
+        search_q_param,
+        search_types_param,
+        active_locations_state_filter_param,
+        active_locations_district_filter_param,
+        search_near_param,
+        search_radius_param,
+        search_bbox_param,
+        search_limit_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - Ranked search results, nearby entities, and pipeline matches"),
+        400: openapi.Response(description="Bad Request - Invalid coordinates, bbox, or limit"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+search_post_schema_v2 = {
+    "method": "post",
+    "operation_id": "search_post_v2",
+    "operation_summary": "Pan-India universal search via JSON POST body",
+    "operation_description": search_schema_v2["operation_description"],
+    "responses": search_schema_v2["responses"],
+    "tags": ["Location Code APIs v2"],
+}
+
+nearby_schema_v2 = {
+    "method": "get",
+    "operation_id": "nearby_v2",
+    "operation_summary": "Find villages, GPs, MWS, waterbodies, PIN codes, and facilities near any point",
+    "operation_description": "Returns CoRE Stack entities within ``radius_km`` of ``lat,lon`` (or a resolved ``code`` / ``q`` / ``near`` anchor), ordered by geodesic distance.",
+    "manual_parameters": [
+        openapi.Parameter("lat", openapi.IN_QUERY, description="Latitude (-90..90)", type=openapi.TYPE_NUMBER, required=False),
+        openapi.Parameter("lon", openapi.IN_QUERY, description="Longitude (-180..180)", type=openapi.TYPE_NUMBER, required=False),
+        search_radius_param,
+        search_q_param,
+        search_types_param,
+        search_limit_param,
+    ],
+    "responses": {
+        200: openapi.Response(description="Success - Ranked nearby CoRE Stack entities"),
+        400: openapi.Response(description="Bad Request - Missing/invalid coordinates or anchor"),
+    },
+    "tags": ["Location Code APIs v2"],
+}
+
+nearby_post_schema_v2 = {
+    "method": "post",
+    "operation_id": "nearby_post_v2",
+    "operation_summary": "Find nearby CoRE Stack entities via JSON POST body",
+    "operation_description": nearby_schema_v2["operation_description"],
+    "responses": nearby_schema_v2["responses"],
     "tags": ["Location Code APIs v2"],
 }

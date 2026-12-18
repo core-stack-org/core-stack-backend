@@ -72,6 +72,9 @@ def _success_response_for_admin(
         data = []
     timeseries_data = [waterbody_structure_from_dict(item) for item in data]
     req_params = echo_query_params(request) if request is not None else None
+    resolved_loc = getattr(request, "_resolved_location", None) if request is not None else None
+    if resolved_loc:
+        req_params = {**(req_params or {}), "resolved_location": resolved_loc}
     body = success_envelope(timeseries_data, request_params=req_params)
     body["location"] = {
         "state": state_norm,
@@ -107,10 +110,32 @@ def _extract_uid_list(request):
 
 
 def _extract_admin_params(request):
+    from public_api.views import is_valid_string
+    from public_api.location_code_service import canonicalize_soi_admin_params
+
     state = request.query_params.get("state")
     district = request.query_params.get("district")
     block = request.query_params.get("tehsil") or request.query_params.get("block")
     uid = request.query_params.get("uid")
+
+    setattr(request, "_geo_verified", False)
+    setattr(request, "_geo_suggestions", [])
+    if block and (state or district) and all(
+        is_valid_string(v) for v in (state, district, block) if v
+    ):
+        st_s, dt_s, bl_s, verified, res_meta, suggestions = canonicalize_soi_admin_params(
+            state=state,
+            district=district,
+            tehsil=block,
+        )
+        setattr(request, "_geo_verified", verified)
+        setattr(request, "_geo_suggestions", suggestions)
+        if res_meta:
+            setattr(request, "_resolved_location", res_meta)
+        if verified and st_s and dt_s and bl_s:
+            state = st_s
+            district = dt_s
+            block = bl_s
     return state, district, block, uid
 
 
@@ -260,6 +285,14 @@ def _handle_waterbodies_request(request):
     except WaterbodyLayerNotFoundError as exc:
         from public_api.location_code_service import record_geography_demand
 
+        if not getattr(request, "_geo_verified", False):
+            sugg = getattr(request, "_geo_suggestions", None) or []
+            return _error_response(
+                f"Unknown geography state={state!r}, district={district!r}, tehsil={block!r}.",
+                status.HTTP_404_NOT_FOUND,
+                details={"suggestions": sugg} if sugg else None,
+                code="UNKNOWN_LOCATION",
+            )
         record_geography_demand(
             state_norm,
             district_l,
@@ -453,8 +486,12 @@ def _handle_waterbody_geometries_request(request, *, wrap_v2=False):
                 include_full_coverage=include_codes,
                 max_cells=32,
             )
+        req_params = echo_query_params(request)
+        resolved_loc = getattr(request, "_resolved_location", None)
+        if resolved_loc:
+            req_params = {**(req_params or {}), "resolved_location": resolved_loc}
         return Response(
-            success_envelope(geojson, request_params=echo_query_params(request)),
+            success_envelope(geojson, request_params=req_params),
             status=status.HTTP_200_OK,
         )
     return Response(geojson, status=status.HTTP_200_OK)

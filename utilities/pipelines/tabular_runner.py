@@ -187,6 +187,9 @@ def multilevel_api_request_payload(
         "geojson",
         "village_id",
         "village_ids",
+        "village",
+        "village_name",
+        "village_names",
         "shrid2",
         "shrid2s",
         "lat",
@@ -207,6 +210,13 @@ def multilevel_api_request_payload(
         "prefer_unit",
         "domain_unit",
         "simplify_tolerance",
+        "q",
+        "query",
+        "pincode",
+        "pin",
+        "near",
+        "radius_km",
+        "radius",
     )
     for key in scope_keys:
         if key not in scope_in and body.get(key) is not None:
@@ -216,19 +226,26 @@ def multilevel_api_request_payload(
     if (
         scope.level not in {"country"}
         and not scope.state_name
+        and not scope.district_name
+        and not scope.tehsil_name
         and not scope.village_ids
+        and not scope.village_names
         and not scope.shrid2s
         and not scope.gp_id
+        and not scope.gp_name
         and not scope.mws_id
         and not scope.mws_path
         and not scope.geometry
         and scope.bbox is None
         and not scope.location_code
+        and not scope.pincode
+        and not scope.near
+        and not scope.query
         and (scope.lat is None or scope.lon is None)
     ):
         raise ValueError(
-            "Provide state/district/block, gp_id, mws_id/mws_path/geometry, "
-            "village_ids, shrid2, code/digipin/olc, lat/lon, bbox, or level='country'."
+            "Provide state/district/block, q, gp_id/gp_name, mws_id/mws_path/geometry, "
+            "village_ids/village_name, shrid2, pincode, near, code/digipin/olc, lat/lon, bbox, or level='country'."
         )
 
     options = dict(body.get("options") or {})
@@ -286,9 +303,10 @@ def _resolve_output_identity(
     dt = resolved_info.get("district_name") or scope.district_name
     th = resolved_info.get("tehsil_name") or scope.tehsil_name
     lp = _safe_layer_slug(prefix)
+    eff_level = str(resolved_info.get("entity_type") or scope.level)
 
     # Preserve standard CoRE Stack tehsil layer naming for tehsil-level village layers
-    if scope.level == "tehsil" and target_granularity == "village" and st and dt and th:
+    if eff_level == "tehsil" and target_granularity == "village" and st and dt and th:
         base_scope = AdminScope(level="tehsil", state_name=st, district_name=dt, tehsil_name=th)
         try:
             reg_scope = resolve_registration_scope(base_scope)
@@ -302,20 +320,20 @@ def _resolve_output_identity(
         )
         return parts, name, reg_scope
 
-    if scope.level == "state" and st:
+    if eff_level == "state" and st:
         s_slug = slug(st)
         suffix = f"_{target_granularity}" if target_granularity != "state" else ""
         return (s_slug,), f"{lp}_{_safe_layer_slug(st)}{suffix}", None
 
-    if scope.level == "district" and st and dt:
+    if eff_level == "district" and st and dt:
         suffix = f"_{target_granularity}" if target_granularity != "district" else ""
         return (slug(st), slug(dt)), f"{lp}_{_safe_layer_slug(dt)}{suffix}", None
 
-    if scope.level == "tehsil" and st and dt and th:
+    if eff_level == "tehsil" and st and dt and th:
         return (slug(st), slug(dt), slug(th)), f"{lp}_{_safe_layer_slug(dt)}_{_safe_layer_slug(th)}_{target_granularity}", None
 
-    if scope.level == "gp":
-        gp_token = slug(scope.gp_id or scope.gp_name or "gp")
+    if eff_level == "gp":
+        gp_token = slug(resolved_info.get("gp_id") or scope.gp_id or resolved_info.get("gp_name") or scope.gp_name or "gp")
         parts = tuple(p for p in (slug(st), slug(dt), slug(th), f"gp_{gp_token}") if p)
         return parts, f"{lp}_gp_{gp_token}_{target_granularity}", None
 
@@ -664,6 +682,7 @@ def run_shrug_pipeline(
         "state_name": selection.resolved_scope_info.get("state_name") or scope.state_name,
         "district_name": selection.resolved_scope_info.get("district_name") or scope.district_name,
         "tehsil": selection.resolved_scope_info.get("tehsil_name") or scope.tehsil_name,
+        "scope_resolution": dict(selection.resolved_scope_info or {}),
         "output_dir": bundle.path.as_posix(),
         "sync_to_geoserver": publish.sync_to_geoserver,
         "links_path": bundle.output_path(".links.json").as_posix(),
@@ -767,6 +786,7 @@ def run_shrug_pipeline(
                     "target_granularity": selection.target_granularity,
                     "zoom": scope.zoom,
                     "simplify_tolerance_deg": selection.simplify_tolerance,
+                    "scope_resolution": dict(selection.resolved_scope_info or {}),
                 },
                 "options": options,
                 "result": result,
@@ -805,7 +825,12 @@ def build_cli_main(spec: ShrugPipelineSpec, description: str) -> Callable[[], No
         parser.add_argument("--mws-id", default=None)
         parser.add_argument("--mws-path", default=None)
         parser.add_argument("--village-id", action="append", default=None)
+        parser.add_argument("--village-name", action="append", default=None)
         parser.add_argument("--shrid2", action="append", default=None)
+        parser.add_argument("--pincode", default=None)
+        parser.add_argument("--near", default=None)
+        parser.add_argument("--radius-km", type=float, default=None)
+        parser.add_argument("--q", "--query", dest="q", default=None)
         parser.add_argument("--code", default=None, help="OLC/Plus Code, DIGIPIN, or CS-* handle")
         parser.add_argument("--lat", type=float, default=None)
         parser.add_argument("--lon", type=float, default=None)
@@ -831,7 +856,12 @@ def build_cli_main(spec: ShrugPipelineSpec, description: str) -> Callable[[], No
                 "mws_id": args.mws_id,
                 "mws_path": args.mws_path,
                 "village_ids": args.village_id,
+                "village_names": args.village_name,
                 "shrid2s": args.shrid2,
+                "pincode": args.pincode,
+                "near": args.near,
+                "radius_km": args.radius_km,
+                "q": args.q,
                 "code": args.code,
                 "lat": args.lat,
                 "lon": args.lon,

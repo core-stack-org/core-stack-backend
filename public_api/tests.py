@@ -488,12 +488,31 @@ class GetMwsDataMultiWordGeoLookupTests(TestCase):
 
     @patch("public_api.api._save_mws_v2_to_mongo")
     @patch("public_api.api._load_mws_v2_from_mongo", return_value=None)
-    def test_unknown_district_returns_clean_404_with_accepted_name(self, *_mocks):
-        response = self.client.get(
+    @patch("public_api.views.requests.get")
+    def test_unknown_district_returns_clean_404_with_accepted_name(
+        self, mock_requests_get, *_mocks
+    ):
+        mock_requests_get.return_value = self._mock_geoserver_response()
+
+        # High-confidence Indic phonetic/spelling variant auto-resolves
+        fuzzy_resp = self.client.get(
             self.url_v2,
             {
                 "state": "Karnataka",
                 "district": "Chikkaballapur",
+                "tehsil": "Bagepalli",
+                "mws_id": "12_208104",
+            },
+            HTTP_X_API_KEY=self.api_key,
+        )
+        self.assertEqual(fuzzy_resp.status_code, status.HTTP_200_OK)
+
+        # Low-confidence/unrecognized district still returns clean 404 + ranked suggestion
+        response = self.client.get(
+            self.url_v2,
+            {
+                "state": "Karnataka",
+                "district": "Chik Blpr",
                 "tehsil": "Bagepalli",
                 "mws_id": "12_208104",
             },
@@ -510,11 +529,35 @@ class GetMwsDataMultiWordGeoLookupTests(TestCase):
 
     @patch("public_api.api._save_mws_v2_to_mongo")
     @patch("public_api.api._load_mws_v2_from_mongo", return_value=None)
-    def test_unknown_state_and_tehsil_return_clean_404(self, *_mocks):
+    @patch("public_api.views.requests.get")
+    def test_unknown_state_and_tehsil_return_clean_404(
+        self, mock_requests_get, *_mocks
+    ):
+        mock_requests_get.return_value = self._mock_geoserver_response()
+
+        # Single-character state/tehsil typos auto-resolve cleanly
+        for params in (
+            {
+                "state": "Karnatka",
+                "district": "Chik Ballapur",
+                "tehsil": "Bagepalli",
+                "mws_id": "12_208104",
+            },
+            {
+                "state": "Karnataka",
+                "district": "Chik Ballapur",
+                "tehsil": "Bagepali",
+                "mws_id": "12_208104",
+            },
+        ):
+            ok_resp = self.client.get(self.url_v2, params, HTTP_X_API_KEY=self.api_key)
+            self.assertEqual(ok_resp.status_code, status.HTTP_200_OK)
+
+        # Unresolvable state & tehsil return clean 404 + ranked suggestions
         state_resp = self.client.get(
             self.url_v2,
             {
-                "state": "Karnatka",
+                "state": "Krnatax",
                 "district": "Chik Ballapur",
                 "tehsil": "Bagepalli",
                 "mws_id": "12_208104",
@@ -532,7 +575,7 @@ class GetMwsDataMultiWordGeoLookupTests(TestCase):
             {
                 "state": "Karnataka",
                 "district": "Chik Ballapur",
-                "tehsil": "Bagepali",
+                "tehsil": "Bageplx",
                 "mws_id": "12_208104",
             },
             HTTP_X_API_KEY=self.api_key,
@@ -564,7 +607,7 @@ class GetMwsDataMultiWordGeoLookupTests(TestCase):
             self.url_v1,
             {
                 "state": "Karnataka",
-                "district": "Chikkaballapur",
+                "district": "Chik Blpr",
                 "tehsil": "Bagepalli",
                 "mws_id": "12_208104",
             },

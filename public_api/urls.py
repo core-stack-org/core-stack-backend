@@ -42,4 +42,9 @@ urlpatterns = [
         api.query_local_layer,
         name="query_local_layer",
     ),
+    path(
+        "search/",
+        api.search_v2,
+        name="search_v1",
+    ),
 ]

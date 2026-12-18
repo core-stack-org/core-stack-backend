@@ -3,6 +3,12 @@ from datetime import datetime, timezone
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.http import FileResponse, HttpResponse, JsonResponse
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
+from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework import status
@@ -28,7 +34,7 @@ from .views import (
     filter_village_feature_collection,
     village_rows_to_feature_collection,
 )
-from utilities.auth_check_decorator import api_security_check, validate_jwt
+from utilities.auth_check_decorator import api_security_check, validate_api_key, validate_jwt
 from drf_yasg.utils import swagger_auto_schema
 from .swagger_schemas import (
     admin_by_latlon_schema,
@@ -68,6 +74,10 @@ from .swagger_schemas import (
     place_dossier_schema_v2,
     batch_place_dossier_schema_v2,
     data_catalog_schema_v2,
+    search_schema_v2,
+    search_post_schema_v2,
+    nearby_schema_v2,
+    nearby_post_schema_v2,
 )
 from .place_dossier import (
     batch_build_place_dossiers,
@@ -78,6 +88,7 @@ from .place_dossier import (
 from .location_code_service import (
     batch_resolve_location_codes,
     build_point_codes_with_admin,
+    canonicalize_soi_admin_params,
     encode_entity_location_codes,
     enrich_geojson_with_location_codes,
     get_precompute_recommendations,
@@ -258,14 +269,21 @@ def _success_response_v2(data, http_status=status.HTTP_200_OK, request=None):
     """data is already an Open-Meteo inner block (e.g. cached MWS fortnightly bundle)."""
     inner = legacy_hourly_to_fortnight_inner_block(data)
     req_params = echo_query_params(request) if request is not None else None
+    resolved_loc = getattr(request, "_resolved_location", None) if request is not None else None
+    if resolved_loc:
+        req_params = {**(req_params or {}), "resolved_location": resolved_loc}
     return Response(
         success_envelope(inner, request_params=req_params), status=http_status
     )
 
 
 def _v2_ok(payload, request):
+    req_params = echo_query_params(request) if request is not None else None
+    resolved_loc = getattr(request, "_resolved_location", None) if request is not None else None
+    if resolved_loc:
+        req_params = {**(req_params or {}), "resolved_location": resolved_loc}
     return Response(
-        success_envelope(payload, request_params=echo_query_params(request)),
+        success_envelope(payload, request_params=req_params),
         status=status.HTTP_200_OK,
     )
 
@@ -318,14 +336,35 @@ def _can_regenerate(request):
 def _normalize_geo_params(request):
     state_raw = _get_required_query_param(request, "state")
     district_raw = _get_required_query_param(request, "district")
-    tehsil_raw = _get_required_query_param(request, "tehsil")
-    if not state_raw or not district_raw or not tehsil_raw:
-        return None, None, None
-    return (
-        valid_gee_text(state_raw.lower()),
-        valid_gee_text(district_raw.lower()),
-        valid_gee_text(tehsil_raw.lower()),
+    tehsil_raw = _get_required_query_param(request, "tehsil") or _get_required_query_param(
+        request, "block"
     )
+    if not tehsil_raw or not (state_raw or district_raw):
+        return None, None, None
+
+    # Allow raw traversal/invalid characters to be caught by is_valid_string checks downstream
+    for raw_v in (state_raw, district_raw, tehsil_raw):
+        if raw_v and not is_valid_string(raw_v):
+            setattr(request, "_geo_verified", False)
+            setattr(request, "_geo_suggestions", [])
+            return (
+                valid_gee_text(state_raw.lower()) if state_raw else None,
+                valid_gee_text(district_raw.lower()) if district_raw else None,
+                valid_gee_text(tehsil_raw.lower()),
+            )
+
+    st_slug, dt_slug, th_slug, verified, res_meta, suggestions = canonicalize_soi_admin_params(
+        state=state_raw,
+        district=district_raw,
+        tehsil=tehsil_raw,
+    )
+    setattr(request, "_geo_verified", verified)
+    setattr(request, "_geo_suggestions", suggestions)
+    if res_meta:
+        setattr(request, "_resolved_location", res_meta)
+    if not (st_slug and dt_slug and th_slug):
+        return None, None, None
+    return st_slug, dt_slug, th_slug
 
 
 def _normalize_external_result(result, default_error="Unable to process request"):
@@ -792,9 +831,7 @@ def get_mws_geometries(request):
     """
     print("Inside get MWS geometries")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        tehsil = valid_gee_text(request.query_params.get("tehsil", "").lower())
+        state, district, tehsil = _normalize_geo_params(request)
 
         if not all([state, district, tehsil]):
             return Response(
@@ -826,9 +863,7 @@ def get_village_geometries_api(request):
     """
     print("Inside get Village geometries")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        tehsil = valid_gee_text(request.query_params.get("tehsil", "").lower())
+        state, district, tehsil = _normalize_geo_params(request)
 
         if not all([state, district, tehsil]):
             return Response(
@@ -1211,6 +1246,14 @@ def generate_tehsil_data_v2(request):
 
         file_path, file_exists = excel_file_exists(state, district, tehsil)
         if not file_exists:
+            if not getattr(request, "_geo_verified", False):
+                sugg = getattr(request, "_geo_suggestions", None) or []
+                return _error_response(
+                    f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                    status.HTTP_404_NOT_FOUND,
+                    details={"suggestions": sugg} if sugg else None,
+                    code="UNKNOWN_LOCATION",
+                )
             record_geography_demand(
                 state,
                 district,
@@ -1374,6 +1417,14 @@ def get_mws_json_by_kyl_indicator_v2(request):
 
         _, file_exists = excel_file_exists(state, district, tehsil)
         if not file_exists:
+            if not getattr(request, "_geo_verified", False):
+                sugg = getattr(request, "_geo_suggestions", None) or []
+                return _error_response(
+                    f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                    status.HTTP_404_NOT_FOUND,
+                    details={"suggestions": sugg} if sugg else None,
+                    code="UNKNOWN_LOCATION",
+                )
             record_geography_demand(
                 state,
                 district,
@@ -1592,6 +1643,14 @@ def get_mws_geometries_v2(request):
                 state, district, tehsil, mws_id=None
             )
             if error_response:
+                if not getattr(request, "_geo_verified", False):
+                    sugg = getattr(request, "_geo_suggestions", None) or []
+                    return _error_response(
+                        f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                        status.HTTP_404_NOT_FOUND,
+                        details={"suggestions": sugg} if sugg else None,
+                        code="UNKNOWN_LOCATION",
+                    )
                 record_geography_demand(
                     state,
                     district,
@@ -1751,6 +1810,14 @@ def get_village_geometries_api_v2(request):
             state, district, tehsil, village_id=village_id
         )
         if error_response:
+            if not getattr(request, "_geo_verified", False):
+                sugg = getattr(request, "_geo_suggestions", None) or []
+                return _error_response(
+                    f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                    status.HTTP_404_NOT_FOUND,
+                    details={"suggestions": sugg} if sugg else None,
+                    code="UNKNOWN_LOCATION",
+                )
             record_geography_demand(
                 state,
                 district,
@@ -2640,3 +2707,232 @@ def query_local_layer(request):
         )
 
     return JsonResponse(geojson, status=status.HTTP_200_OK)
+
+
+def _attach_optional_api_key(request):
+    """Best-effort X-API-Key attribution without blocking unauthenticated public search clients."""
+    api_key = request.headers.get("X-API-Key")
+    if not api_key:
+        return
+    try:
+        is_valid, user_info = validate_api_key(api_key)
+        if is_valid:
+            request.auth_method = "API_key"
+            if isinstance(user_info, dict) and "id" in user_info:
+                from django.contrib.auth import get_user_model
+
+                User = get_user_model()
+                try:
+                    request.user = User.objects.get(id=user_info["id"])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def _search_param(request, body, *keys):
+    if body is not None:
+        for k in keys:
+            val = body.get(k)
+            if val is not None and str(val).strip() != "":
+                return val
+    for k in keys:
+        val = request.query_params.get(k)
+        if val is not None and str(val).strip() != "":
+            return val
+    return None
+
+
+@swagger_auto_schema(**search_schema_v2)
+@swagger_auto_schema(**search_post_schema_v2)
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def search_v2(request):
+    """
+    v2: Pan-India universal fuzzy, phonetic, alias, location-code, ID, and geospatial search.
+    """
+    _attach_optional_api_key(request)
+    try:
+        body = request.data if (request.method == "POST" and isinstance(request.data, dict)) else None
+        q = _search_param(request, body, "q", "query", "code") or ""
+        types = _search_param(request, body, "types", "type")
+        state = _search_param(request, body, "state", "state_name")
+        district = _search_param(request, body, "district", "district_name")
+        tehsil = _search_param(request, body, "tehsil", "tehsil_name", "block", "block_name")
+        near = _search_param(request, body, "near")
+        lat_raw = _search_param(request, body, "lat", "latitude")
+        lon_raw = _search_param(request, body, "lon", "lng", "longitude")
+        radius_raw = _search_param(request, body, "radius_km", "radius")
+        bbox_raw = _search_param(request, body, "bbox")
+        bias_lat_raw = _search_param(request, body, "bias_lat")
+        bias_lon_raw = _search_param(request, body, "bias_lon")
+        zoom_raw = _search_param(request, body, "zoom", "zoom_level")
+        limit_raw = _search_param(request, body, "limit")
+        inc_codes_raw = _search_param(request, body, "include_codes")
+        inc_nearby_raw = _search_param(request, body, "include_nearby")
+
+        try:
+            limit = _parse_clamped_int(limit_raw, default=15, low=1, high=100)
+            lat = float(lat_raw) if lat_raw is not None else None
+            lon = float(lon_raw) if lon_raw is not None else None
+            radius_km = float(radius_raw) if radius_raw is not None else None
+            bias_lat = float(bias_lat_raw) if bias_lat_raw is not None else None
+            bias_lon = float(bias_lon_raw) if bias_lon_raw is not None else None
+            zoom = float(zoom_raw) if zoom_raw is not None else None
+        except (TypeError, ValueError) as exc:
+            return _error_response(f"Invalid numeric search parameter: {exc}", status.HTTP_400_BAD_REQUEST)
+
+        include_codes = True if inc_codes_raw is None else _parse_bool_flag(inc_codes_raw)
+        include_nearby = True if inc_nearby_raw is None else _parse_bool_flag(inc_nearby_raw)
+
+        from utilities.fuzzy_search import search_anything
+
+        try:
+            payload = search_anything(
+                str(q),
+                types=types,
+                state=str(state) if state is not None else None,
+                district=str(district) if district is not None else None,
+                tehsil=str(tehsil) if tehsil is not None else None,
+                near=str(near) if near is not None else None,
+                lat=lat,
+                lon=lon,
+                radius_km=radius_km,
+                bbox=bbox_raw,
+                bias_lat=bias_lat,
+                bias_lon=bias_lon,
+                zoom=zoom,
+                limit=limit,
+                include_codes=include_codes,
+                include_nearby=include_nearby,
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+        return _v2_ok(payload, request)
+    except Exception as exc:
+        print(f"Exception in search_v2: {exc}")
+        return _error_response(
+            "Internal server error while executing search",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**nearby_schema_v2)
+@swagger_auto_schema(**nearby_post_schema_v2)
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def nearby_v2(request):
+    """
+    v2: Return villages, GPs, MWS, waterbodies, PIN codes, and facilities near a point or anchor.
+    """
+    _attach_optional_api_key(request)
+    try:
+        body = request.data if (request.method == "POST" and isinstance(request.data, dict)) else None
+        q = _search_param(request, body, "q", "query")
+        near_anchor = _search_param(request, body, "near", "code", "location_code")
+        types = _search_param(request, body, "types", "type")
+        lat_raw = _search_param(request, body, "lat", "latitude")
+        lon_raw = _search_param(request, body, "lon", "lng", "longitude")
+        radius_raw = _search_param(request, body, "radius_km", "radius")
+        limit_raw = _search_param(request, body, "limit")
+        inc_codes_raw = _search_param(request, body, "include_codes")
+
+        try:
+            limit = _parse_clamped_int(limit_raw, default=25, low=1, high=100)
+            radius_km = float(radius_raw) if radius_raw is not None else 10.0
+            lat = float(lat_raw) if lat_raw is not None else None
+            lon = float(lon_raw) if lon_raw is not None else None
+        except (TypeError, ValueError) as exc:
+            return _error_response(f"Invalid numeric parameter: {exc}", status.HTTP_400_BAD_REQUEST)
+
+        include_codes = True if inc_codes_raw is None else _parse_bool_flag(inc_codes_raw)
+
+        from utilities.fuzzy_search import search_anything, search_nearby
+
+        anchor_label = None
+        parsed_query_payload = None
+        if lat is None or lon is None:
+            anchor_q = str(near_anchor or q or "").strip()
+            if not anchor_q:
+                return _error_response(
+                    "Provide 'lat' and 'lon' (or 'near'/'code'/'q') for nearby search.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            ares = search_anything(anchor_q, limit=3, include_codes=False, include_nearby=False)
+            pq_a = ares.get("parsed_query") or {}
+            parsed_query_payload = pq_a
+            if pq_a.get("query_kind") == "short_map_url":
+                warns = pq_a.get("warnings") or [
+                    "Shortened map URLs cannot be expanded offline; please paste coordinates, Plus Code, DIGIPIN, or place name."
+                ]
+                return _error_response(
+                    warns[0],
+                    status.HTTP_400_BAD_REQUEST,
+                    code="SHORT_MAP_URL_UNSUPPORTED",
+                )
+            if pq_a.get("offset_point"):
+                op = pq_a["offset_point"]
+                lat = float(op["lat"])
+                lon = float(op["lon"])
+                anchor_label = f"{op['distance_km']:g} km {op['direction']} of {pq_a.get('near_query') or anchor_q}"
+            elif pq_a.get("lat") is not None and pq_a.get("lon") is not None:
+                lat = float(pq_a["lat"])
+                lon = float(pq_a["lon"])
+            else:
+                acands = [r for r in (ares.get("results") or []) if r.get("centroid")]
+                if not acands:
+                    return _error_response(
+                        f"Could not resolve spatial anchor {anchor_q!r}.",
+                        status.HTTP_404_NOT_FOUND,
+                        code="UNKNOWN_LOCATION",
+                    )
+                lat = float(acands[0]["centroid"]["lat"])
+                lon = float(acands[0]["centroid"]["lon"])
+                anchor_label = str(acands[0].get("display_title") or acands[0].get("name"))
+            if near_anchor and q and near_anchor == anchor_q:
+                pass
+            elif anchor_q == q:
+                q = None
+        else:
+            from utilities.fuzzy_search import parse_universal_query
+
+            parsed_query_payload = parse_universal_query(
+                str(q or ""),
+                lat=lat,
+                lon=lon,
+                radius_km=radius_km,
+                types=types,
+            ).to_dict()
+
+        results = search_nearby(
+            lat,
+            lon,
+            radius_km=radius_km,
+            q=str(q) if q else None,
+            types=types,
+            limit=limit,
+            include_codes=include_codes,
+            anchor_label=anchor_label,
+        )
+        return _v2_ok(
+            {
+                "parsed_query": parsed_query_payload,
+                "center": {"lat": round(lat, 6), "lon": round(lon, 6)},
+                "radius_km": radius_km,
+                "anchor": anchor_label,
+                "returned": len(results),
+                "results": results,
+            },
+            request,
+        )
+    except Exception as exc:
+        print(f"Exception in nearby_v2: {exc}")
+        return _error_response(
+            "Internal server error while executing nearby search",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )

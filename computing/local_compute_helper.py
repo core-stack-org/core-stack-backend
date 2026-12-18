@@ -1570,7 +1570,16 @@ def compute_mode_lulc_array(reprojected_arrays, lulc_classes=LULC_CLASSES):
 
 
 def get_compute_mode(request, default="gee"):
-    compute = str(request.data.get("compute") or default).strip().lower()
+    from django.conf import settings as dj_settings
+
+    raw = request.data.get("compute") if hasattr(request, "data") else None
+    if not raw:
+        effective_default = (
+            "local" if getattr(dj_settings, "CORESTACK_LOCAL_MODE", False) else default
+        )
+        compute = str(effective_default).strip().lower()
+    else:
+        compute = str(raw).strip().lower()
     if compute not in VALID_COMPUTE_TYPES:
         raise ValueError("compute must be either 'gee' or 'local'")
     return compute

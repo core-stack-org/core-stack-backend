@@ -155,8 +155,49 @@ def api_request_payload(data: Mapping[str, Any], *, overwrite: bool = True) -> d
         }
     scope = {key: value for key, value in dict(scope).items() if value is not None}
     scope.setdefault("level", "tehsil")
-    if not scope.get("state_name") and not scope.get("village_ids"):
-        raise ValueError("Provide state/district/block (or a scope object with state_name or village_ids).")
+    if not any(
+        scope.get(k)
+        for k in ("state_name", "district_name", "tehsil_name", "village_ids")
+    ):
+        raise ValueError(
+            "Provide state/district/block (or a scope object with state_name, district_name, tehsil_name, or village_ids)."
+        )
+
+    # Canonicalize fuzzy/aliased spellings or infer missing state/district when resolvable
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        raw_vids = scope.get("village_ids")
+        village_name_in = scope.get("village_name") or (
+            raw_vids[0]
+            if isinstance(raw_vids, (list, tuple)) and len(raw_vids) == 1 and isinstance(raw_vids[0], str) and not raw_vids[0].strip().isdigit()
+            else (
+                raw_vids
+                if isinstance(raw_vids, str) and not raw_vids.strip().isdigit() and "," not in raw_vids
+                else None
+            )
+        )
+        fres = resolve_admin_hierarchy_fuzzy(
+            state=scope.get("state_name"),
+            district=scope.get("district_name"),
+            tehsil=scope.get("tehsil_name"),
+            village=village_name_in,
+            source="cs_admin",
+        )
+        if fres.get("resolved"):
+            if fres.get("state"):
+                scope["state_name"] = fres["state"]
+            if fres.get("district") and (
+                scope.get("district_name") or scope.get("tehsil_name") or village_name_in
+            ):
+                scope["district_name"] = fres["district"]
+            if fres.get("tehsil") and (scope.get("tehsil_name") or village_name_in):
+                scope["tehsil_name"] = fres["tehsil"]
+            if village_name_in and fres.get("village_id") is not None:
+                scope["village_ids"] = [str(fres["village_id"])]
+                scope.setdefault("village_name", fres.get("village_name") or village_name_in)
+    except Exception:
+        pass
 
     publish = dict(body.get("publish") or {})
     for key, default in (

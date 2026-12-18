@@ -24,6 +24,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import threading
@@ -402,23 +403,95 @@ def _build_locality_index(*, soi_path: str | None = None):
     return exact_map, slug_map, all_keys
 
 
+def canonicalize_soi_admin_params(
+    state: str | None = None,
+    district: str | None = None,
+    tehsil: str | None = None,
+) -> tuple[str | None, str | None, str | None, bool, dict | None, list[dict]]:
+    """
+    Canonicalize & infer (state, district, tehsil) against SOI boundaries BEFORE
+    filesystem/WFS lookups and BEFORE record_geography_demand().
+
+    Returns ``(state_slug, district_slug, tehsil_slug, verified, resolution_meta, suggestions)``.
+    """
+    from utilities.gee_utils import valid_gee_text
+
+    st_raw = str(state).strip() if state and str(state).strip() else None
+    dt_raw = str(district).strip() if district and str(district).strip() else None
+    th_raw = str(tehsil).strip() if tehsil and str(tehsil).strip() else None
+    if not (st_raw or dt_raw or th_raw):
+        return None, None, None, False, None, []
+
+    raw_st_slug = valid_gee_text(st_raw.lower()) if st_raw else None
+    raw_dt_slug = valid_gee_text(dt_raw.lower()) if dt_raw else None
+    raw_th_slug = valid_gee_text(th_raw.lower()) if th_raw else None
+
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        res = resolve_admin_hierarchy_fuzzy(
+            state=st_raw,
+            district=dt_raw,
+            tehsil=th_raw,
+            source="soi",
+        )
+    except Exception:
+        return raw_st_slug, raw_dt_slug, raw_th_slug, False, None, []
+
+    if not res.get("resolved"):
+        return raw_st_slug, raw_dt_slug, raw_th_slug, False, None, list(res.get("suggestions") or [])
+
+    canon_st = res.get("soi_state") or res.get("state") or st_raw
+    canon_dt = res.get("soi_district") or res.get("district") or dt_raw
+    canon_th = res.get("soi_tehsil") or res.get("tehsil") or th_raw
+
+    def _compact(val: str | None) -> str:
+        return re.sub(r"[^a-z0-9]+", "", str(val or "").lower())
+
+    # Preserve caller's word spacing when letters already match canonical (e.g. 'Sant Kabir Nagar' vs 'SANTKABIRNAGAR')
+    use_st = st_raw if (st_raw and canon_st and _compact(st_raw) == _compact(canon_st)) else canon_st
+    use_dt = dt_raw if (dt_raw and canon_dt and _compact(dt_raw) == _compact(canon_dt)) else canon_dt
+    use_th = th_raw if (th_raw and canon_th and _compact(th_raw) == _compact(canon_th)) else canon_th
+
+    st_slug = valid_gee_text(str(use_st).lower()) if use_st else raw_st_slug
+    dt_slug = valid_gee_text(str(use_dt).lower()) if use_dt else raw_dt_slug
+    th_slug = valid_gee_text(str(use_th).lower()) if use_th else raw_th_slug
+
+    changed = (
+        (st_slug != raw_st_slug)
+        or (dt_slug != raw_dt_slug)
+        or (th_slug != raw_th_slug)
+    )
+    meta = (
+        {
+            "requested": {"state": st_raw, "district": dt_raw, "tehsil": th_raw},
+            "canonical": {"state": use_st, "district": use_dt, "tehsil": use_th},
+            "canonical_slugs": {"state": st_slug, "district": dt_slug, "tehsil": th_slug},
+            "method": res.get("method"),
+            "confidence": res.get("confidence"),
+        }
+        if changed
+        else None
+    )
+    return st_slug, dt_slug, th_slug, True, meta, []
+
+
 def resolve_locality_reference(
     locality_text: str,
     *,
     soi_path: str | None = None,
 ) -> tuple[float, float, str] | None:
     """
-    Resolve a human place phrase (e.g. 'Mandalgarh, Rajasthan' or
-    'Mandalgarh, Bhilwara, Rajasthan') offline to ``(ref_lat, ref_lon, label)``.
+    Resolve a human place phrase (e.g. 'Mandalgarh, Rajasthan', 'Anantapur, AP',
+    'Kurseong', '110001', 'Bhim Bujurg, Bhagalpur', or 'CS-MWS:12_1001') offline
+    to ``(ref_lat, ref_lon, label)``.
     """
     raw = str(locality_text or "").strip()
     if not raw:
         return None
 
     built = _build_locality_index(soi_path=soi_path)
-    if built is None:
-        return None
-    exact_map, slug_map, all_keys = built
+    exact_map, slug_map, all_keys = built if built is not None else ({}, {}, [])
 
     lower = raw.lower()
     if lower in exact_map:
@@ -437,7 +510,37 @@ def resolve_locality_reference(
     if slug_key in slug_map:
         return slug_map[slug_key]
 
-    # Try dropping leading village/locality token when user writes 'Village, Tehsil, State'.
+    # Pan-India fuzzy search BEFORE discarding leading village/tehsil tokens,
+    # so inputs like 'Bhim Bujurg, Bhagalpur' or 'Kurseong' resolve to the specific
+    # village/tehsil rather than falling back to the whole parent district.
+    if soi_path is None:
+        try:
+            from utilities.fuzzy_search import search_anything
+
+            res = search_anything(
+                raw,
+                limit=5,
+                include_codes=False,
+                include_nearby=False,
+            )
+            cands = [
+                r
+                for r in (res.get("results") or [])
+                if r.get("entity_type") in {"tehsil", "district", "state", "gram_panchayat", "village", "pincode", "mws"}
+            ]
+            for cand in cands:
+                mm = cand.get("match_meta") or {}
+                c = cand.get("centroid")
+                if not c or c.get("lat") is None or c.get("lon") is None:
+                    continue
+                if mm.get("confidence") in {"exact", "high"} or mm.get("tier") == "id_exact":
+                    lbl = str(cand.get("display_title") or cand.get("name") or raw)
+                    return float(c["lat"]), float(c["lon"]), lbl
+        except Exception:
+            pass
+
+    # Try dropping leading village/locality token when user writes 'Village, Tehsil, State'
+    # or when running isolated synthetic soi_path tests.
     if len(parts) >= 3:
         tail_key = "|".join(_slug(p) for p in parts[-2:])
         if tail_key in slug_map:
@@ -451,9 +554,10 @@ def resolve_locality_reference(
         if ps in slug_map:
             return slug_map[ps]
 
-    close = difflib.get_close_matches(joined_lower, all_keys, n=1, cutoff=0.72)
-    if close:
-        return exact_map[close[0]]
+    if all_keys:
+        close = difflib.get_close_matches(joined_lower, all_keys, n=1, cutoff=0.72)
+        if close:
+            return exact_map[close[0]]
     return None
 
 
@@ -1352,27 +1456,53 @@ def encode_entity_location_codes(
 
     if etype in ("state", "district", "tehsil", "block"):
         norm_type = "tehsil" if etype == "block" else etype
-        if not state:
+        if norm_type == "state" and not state:
             return None, "'state' is required for administrative entities.", "MISSING_PARAM", 400
-        if norm_type in ("district", "tehsil") and not district:
-            return None, "'district' is required for district/tehsil entities.", "MISSING_PARAM", 400
+        if norm_type == "district" and not district:
+            return None, "'district' is required for district entities.", "MISSING_PARAM", 400
         if norm_type == "tehsil" and not tehsil:
             return None, "'tehsil' is required for tehsil entities.", "MISSING_PARAM", 400
-        geom, meta = get_soi_admin_geometry(
-            entity_type=norm_type,
-            state=state,
-            district=district,
-            tehsil=tehsil,
-            soi_path=soi_path,
-        )
-        if geom is None:
-            record_geography_demand(
-                state,
-                district,
-                tehsil,
-                artifact_type="location_codes",
-                sample_query={"entity_type": norm_type},
+
+        geom = None
+        meta = None
+        if (norm_type == "state" and state) or (norm_type == "district" and state and district) or (norm_type == "tehsil" and state and district and tehsil):
+            geom, meta = get_soi_admin_geometry(
+                entity_type=norm_type,
+                state=state,
+                district=district,
+                tehsil=tehsil,
+                soi_path=soi_path,
             )
+
+        geo_verified = geom is not None
+        if geom is None:
+            # Try fuzzy SOI canonicalization / missing parent inference
+            c_st, c_dt, c_th, geo_verified, _rmeta, _sug = canonicalize_soi_admin_params(
+                state=state, district=district, tehsil=tehsil
+            )
+            if geo_verified:
+                state = (c_st or "").replace("_", " ").title() if c_st else state
+                district = (c_dt or "").replace("_", " ").title() if c_dt else district
+                tehsil = (c_th or "").replace("_", " ").title() if c_th else tehsil
+                st_s, dist_s, teh_s = _slug(c_st), _slug(c_dt), _slug(c_th)
+                if state and (norm_type == "state" or district) and (norm_type != "tehsil" or tehsil):
+                    geom, meta = get_soi_admin_geometry(
+                        entity_type=norm_type,
+                        state=state,
+                        district=district,
+                        tehsil=tehsil,
+                        soi_path=soi_path,
+                    )
+
+        if geom is None:
+            if geo_verified and state and (norm_type == "state" or district) and (norm_type != "tehsil" or tehsil):
+                record_geography_demand(
+                    state,
+                    district,
+                    tehsil,
+                    artifact_type="location_codes",
+                    sample_query={"entity_type": norm_type},
+                )
             return (
                 None,
                 f"SOI boundary geometry not found for {norm_type}.",
@@ -1432,14 +1562,20 @@ def encode_entity_location_codes(
 
         ok, fc = get_mws_geometries_data(st_s, dist_s, teh_s)
         if not ok or not isinstance(fc, dict):
-            record_geography_demand(
-                state,
-                district,
-                tehsil,
-                artifact_type="mws_geometries",
-                sample_query={"entity_type": "mws", "entity_id": entity_id},
-            )
-            return None, "MWS geometries not available for this tehsil.", "DATA_NOT_GENERATED", 404
+            c_st, c_dt, c_th, verified, _, _ = canonicalize_soi_admin_params(state, district, tehsil)
+            if verified and c_st and c_dt and c_th and (c_st, c_dt, c_th) != (st_s, dist_s, teh_s):
+                st_s, dist_s, teh_s = c_st, c_dt, c_th
+                ok, fc = get_mws_geometries_data(st_s, dist_s, teh_s)
+            if (not ok or not isinstance(fc, dict)) and verified:
+                record_geography_demand(
+                    st_s,
+                    dist_s,
+                    teh_s,
+                    artifact_type="mws_geometries",
+                    sample_query={"entity_type": "mws", "entity_id": entity_id},
+                )
+            if not ok or not isinstance(fc, dict):
+                return None, "MWS geometries not available for this tehsil.", "DATA_NOT_GENERATED", 404
         target = None
         for feat in fc.get("features") or []:
             props = feat.get("properties") or {}
@@ -1496,18 +1632,25 @@ def encode_entity_location_codes(
 
         ok, fc = get_village_geometries_data(st_s, dist_s, teh_s)
         if not ok or not isinstance(fc, dict):
-            record_geography_demand(
-                state,
-                district,
-                tehsil,
-                artifact_type="village_geometries",
-                sample_query={"entity_type": "village", "entity_id": entity_id},
-            )
-            return None, "Village geometries not available for this tehsil.", "DATA_NOT_GENERATED", 404
+            c_st, c_dt, c_th, verified, _, _ = canonicalize_soi_admin_params(state, district, tehsil)
+            if verified and c_st and c_dt and c_th and (c_st, c_dt, c_th) != (st_s, dist_s, teh_s):
+                st_s, dist_s, teh_s = c_st, c_dt, c_th
+                ok, fc = get_village_geometries_data(st_s, dist_s, teh_s)
+            if (not ok or not isinstance(fc, dict)) and verified:
+                record_geography_demand(
+                    st_s,
+                    dist_s,
+                    teh_s,
+                    artifact_type="village_geometries",
+                    sample_query={"entity_type": "village", "entity_id": entity_id},
+                )
+            if not ok or not isinstance(fc, dict):
+                return None, "Village geometries not available for this tehsil.", "DATA_NOT_GENERATED", 404
 
         target = None
         target_name = None
         eid_clean = str(entity_id).strip()
+        cand_feats = []
         for feat in fc.get("features") or []:
             vid = _village_feature_id(feat)
             vname = _extract_village_name(feat.get("properties") or {})
@@ -1518,6 +1661,30 @@ def encode_entity_location_codes(
                 target_name = vname
                 eid_clean = str(vid) if vid is not None else eid_clean
                 break
+            if vname:
+                cand_feats.append((feat, vid, vname))
+        if target is None and cand_feats and not eid_clean.isdigit():
+            try:
+                from utilities.fuzzy_search.normalizer import normalize_name_bundle
+                from utilities.fuzzy_search.scorer import score_string_similarity
+
+                qb = normalize_name_bundle(eid_clean)
+                scored_f = sorted(
+                    (
+                        (feat, vid, vn, score_string_similarity(qb, normalize_name_bundle(vn)))
+                        for feat, vid, vn in cand_feats
+                    ),
+                    key=lambda x: -float(x[3].score),
+                )
+                if scored_f:
+                    f0, vid0, vn0, sim0 = scored_f[0]
+                    sec_sc = float(scored_f[1][3].score) if len(scored_f) > 1 else 0.0
+                    if sim0.auto_eligible and sim0.score >= 85.0 and (len(scored_f) == 1 or sim0.score - sec_sc >= 5.0):
+                        target = f0
+                        target_name = vn0
+                        eid_clean = str(vid0) if vid0 is not None else eid_clean
+            except Exception:
+                pass
         if target is None:
             return None, f"Village '{entity_id}' not found in {tehsil}.", "VILLAGE_NOT_FOUND", 404
 
@@ -1572,21 +1739,29 @@ def encode_entity_location_codes(
         )
 
         try:
+            c_st, c_dt, c_th, verified, _, _ = canonicalize_soi_admin_params(
+                state, district, tehsil
+            )
+            st_use = (c_st or state) if verified else state
+            dt_use = (c_dt or district) if verified else district
+            th_use = (c_th or tehsil) if verified else tehsil
             fc = get_waterbody_geometries_data(
-                state=state,
-                district=district,
-                block=tehsil,
+                state=st_use,
+                district=dt_use,
+                block=th_use,
                 uid=str(entity_id).strip(),
                 layer=etype,
             )
+            state, district, tehsil = st_use, dt_use, th_use
         except WaterbodyLayerNotFoundError as exc:
-            record_geography_demand(
-                state,
-                district,
-                tehsil,
-                artifact_type="waterbodies",
-                sample_query={"entity_type": etype, "entity_id": entity_id},
-            )
+            if verified_admin or verified:
+                record_geography_demand(
+                    st_use,
+                    dt_use,
+                    th_use,
+                    artifact_type="waterbodies",
+                    sample_query={"entity_type": etype, "entity_id": entity_id},
+                )
             return None, str(exc), "DATA_NOT_GENERATED", 404
         except WaterbodyGeoServerError as exc:
             return None, str(exc), "UPSTREAM_UNAVAILABLE", 502

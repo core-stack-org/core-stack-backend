@@ -21,6 +21,7 @@ import csv
 import io
 import json
 from pathlib import Path
+import re
 import threading
 from typing import Any
 from urllib.parse import urlencode
@@ -89,12 +90,29 @@ CORESTACK_GOVERNANCE_NOTICE = {
 
 _PUBLIC_V2_ENDPOINTS_SUMMARY = [
     {
+        "endpoint": "/api/v2/search/",
+        "methods": ["GET", "POST"],
+        "purpose": (
+            "Universal Pan-India Indic fuzzy, phonetic, alias, location-code, ID, and "
+            "pipeline search across states, districts, tehsils, GPs, villages, PIN codes, "
+            "MWS, waterbodies, basins, facilities, and datasets (AllowAny; optional X-API-Key)."
+        ),
+    },
+    {
+        "endpoint": "/api/v2/nearby/",
+        "methods": ["GET", "POST"],
+        "purpose": (
+            "Radial spatial lookup finding villages, GPs, MWS, waterbodies, PIN codes, "
+            "and facilities within radius_km of a lat/lon, code, or place anchor."
+        ),
+    },
+    {
         "endpoint": "/api/v2/place_dossier/",
         "methods": ["GET", "POST"],
         "purpose": (
-            "One-call complete dossier for any DIGIPIN, Open Location Code (Plus Code), "
-            "CoRE Stack handle (CS-*), lat/lon, or state/district/tehsil/mws_id "
-            "(supports JSON and output_format=csv)."
+            "One-call complete dossier for any free-text place/fuzzy query (q=), "
+            "DIGIPIN, Open Location Code (Plus Code), CoRE Stack handle (CS-*), "
+            "lat/lon, or full/partial state/district/tehsil/mws_id (JSON and output_format=csv)."
         ),
     },
     {
@@ -102,7 +120,7 @@ _PUBLIC_V2_ENDPOINTS_SUMMARY = [
         "methods": ["GET"],
         "purpose": (
             "Self-describing dataset, variable, and unit catalog backed by CoRE Stack "
-            "data dictionaries (filter with ?dataset= or ?search=)."
+            "data dictionaries (supports fuzzy keyword & synonym ?search= or ?dataset=)."
         ),
     },
     {
@@ -580,10 +598,78 @@ def _extract_shrug_indicators_for_dossier(
     }
 
 
+_CATALOG_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("pm25", "pm2.5", "particulate", "air pollution", "pollution", "haze", "naaqs", "who"),
+    ("rwi", "wealth", "relative wealth", "hrsl", "population density", "asset"),
+    ("viirs", "nightlights", "nightlight", "night lights", "radiance", "luminosity", "electrification"),
+    ("vcf", "tree cover", "forest cover", "canopy", "afforestation", "deforestation"),
+    ("secc", "consumption", "poverty", "tendulkar", "expenditure", "income"),
+    ("economic census", "ec13", "firms", "enterprises", "workers", "employment", "shric"),
+    ("drought", "spei", "dry", "rainfall deficit", "moisture", "croppingdrought"),
+    ("waterbody", "waterbodies", "pond", "lake", "tank", "swb", "reservoir", "zoi"),
+    ("aquifer", "groundwater", "well", "watertable", "clart", "recharge"),
+    ("lulc", "land use", "land cover", "cropping"),
+    ("hydrology", "et", "evapotranspiration", "runoff", "precipitation", "water balance"),
+    ("terrain", "slope", "elevation", "dem", "topography", "plain", "depression"),
+    ("soil", "carbon", "erosion", "soil health", "soil type"),
+    ("livestock", "cattle", "buffalo", "goat", "dairy"),
+    ("antyodaya", "amenities", "sanitation", "facilities"),
+)
+
+
+def _term_matches_text(term: str, haystack: str) -> bool:
+    """Use word boundaries for short tokens/acronyms (rwi, et, who) to avoid substring noise."""
+    if not term or not haystack:
+        return False
+    if len(term) <= 4 and " " not in term and "." not in term:
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", haystack))
+    return term in haystack
+
+
+def _expand_catalog_terms(search_term: str) -> list[str]:
+    clean = str(search_term or "").strip().lower()
+    if not clean:
+        return []
+    terms = [clean]
+    for grp in _CATALOG_SYNONYM_GROUPS:
+        if any(_term_matches_text(g, clean) or clean == g for g in grp):
+            for g in grp:
+                if g not in terms:
+                    terms.append(g)
+    toks = [t for t in clean.split() if len(t) >= 3 and t not in terms]
+    terms.extend(toks)
+    return terms
+
+
+def _fuzzy_score_text(query: str, text: str) -> float:
+    if not query or not text:
+        return 0.0
+    low = text.lower()
+    if _term_matches_text(query, low):
+        return 100.0
+    try:
+        from rapidfuzz import fuzz
+
+        q_toks = [t for t in re.split(r"[^a-z0-9.]+", query.lower()) if len(t) >= 3]
+        t_toks = [t for t in re.split(r"[^a-z0-9.]+", low) if len(t) >= 3]
+        if not q_toks or not t_toks:
+            return 0.0
+        if len(q_toks) > 1:
+            avg_tok = sum(
+                max((float(fuzz.ratio(qt, tt)) for tt in t_toks), default=0.0)
+                for qt in q_toks
+            ) / len(q_toks)
+            return max(avg_tok, float(fuzz.partial_ratio(query.lower(), low)) * 0.85)
+        return max(float(fuzz.ratio(q_toks[0], tt)) for tt in t_toks)
+    except Exception:
+        return 0.0
+
+
 def build_data_catalog(
     *,
     datasets_raw: list[str] | str | None = None,
     search_raw: str | None = None,
+    search: str | None = None,
     detail: str | None = None,
 ) -> dict:
     """
@@ -591,23 +677,26 @@ def build_data_catalog(
 
     Defaults to compact ``detail="summary"`` when unfiltered so callers can scan
     all datasets cheaply, and returns full variable definitions whenever
-    ``datasets``, ``search``, or ``detail="full"`` is supplied.
+    ``datasets``, ``search``, or ``detail="full"`` is supplied. Supports fuzzy,
+    multi-token, and synonym-expanded ranking on ``?search=``.
     """
     all_entries = _build_catalog_entries()
     dataset_tokens = _parse_str_list(datasets_raw)
     wanted_keys = {canonical_coverage_dataset_token(tok) for tok in dataset_tokens}
-    search_term = str(search_raw or "").strip().lower()
+    search_term = str((search_raw if search_raw is not None else search) or "").strip().lower()
+    expanded_terms = _expand_catalog_terms(search_term)
     detail_mode = str(detail or "").strip().lower()
     include_vars = (
         detail_mode == "full" or bool(wanted_keys) or bool(search_term)
     )
 
-    matched_entries: list[dict] = []
-    for entry in all_entries:
+    scored_entries: list[tuple[float, int, dict]] = []
+    for idx, entry in enumerate(all_entries):
         if wanted_keys and entry["key"] not in wanted_keys:
             continue
 
         vars_dict = entry.get("variables") or {}
+        relevance = 100.0
         if search_term:
             haystack = " ".join(
                 [
@@ -616,8 +705,20 @@ def build_data_catalog(
                     str(entry.get("description") or ""),
                 ]
             ).lower()
-            entry_matches = search_term in haystack
+            entry_score = 0.0
+            if _term_matches_text(search_term, haystack):
+                entry_score = 100.0
+            else:
+                syn_hits = [t for t in expanded_terms[1:] if _term_matches_text(t, haystack)]
+                if syn_hits:
+                    entry_score = max(entry_score, min(94.0, 82.0 + 4.0 * len(syn_hits)))
+                elif len(search_term) >= 4:
+                    fscore = _fuzzy_score_text(search_term, haystack)
+                    if fscore >= 76.0:
+                        entry_score = fscore * 0.9
+
             matched_vars = {}
+            max_var_score = 0.0
             for vname, vmeta in vars_dict.items():
                 if not isinstance(vmeta, dict):
                     continue
@@ -628,9 +729,23 @@ def build_data_catalog(
                         str(vmeta.get("unit") or ""),
                     ]
                 ).lower()
-                if search_term in v_haystack:
+                v_sc = 0.0
+                if _term_matches_text(search_term, v_haystack):
+                    v_sc = 100.0
+                else:
+                    syn_vhits = [t for t in expanded_terms[1:] if _term_matches_text(t, v_haystack)]
+                    if syn_vhits:
+                        v_sc = 85.0
+                    elif len(search_term) >= 4:
+                        fv = _fuzzy_score_text(search_term, v_haystack)
+                        if fv >= 80.0:
+                            v_sc = fv * 0.85
+                if v_sc > 0.0:
                     matched_vars[vname] = vmeta
-            if not entry_matches and not matched_vars:
+                    max_var_score = max(max_var_score, v_sc)
+
+            relevance = max(entry_score, max_var_score)
+            if relevance < 68.0 and not matched_vars:
                 continue
             out_vars = matched_vars if matched_vars else vars_dict
         else:
@@ -646,7 +761,11 @@ def build_data_catalog(
         if include_vars:
             out_entry["matched_variable_count"] = len(out_vars)
             out_entry["variables"] = out_vars
-        matched_entries.append(out_entry)
+        scored_entries.append((relevance, idx, out_entry))
+
+    if search_term:
+        scored_entries.sort(key=lambda item: (-item[0], item[1]))
+    matched_entries = [item[2] for item in scored_entries]
 
     return {
         "total_datasets": len(all_entries),
@@ -676,6 +795,7 @@ def _extract_tehsil_datasets_for_dossier(
     years_values: list[str] | None = None,
     summary_mode: str = "auto",
     compact: bool = True,
+    verified_geography: bool = True,
 ) -> tuple[dict | None, dict]:
     """
     Fetch & filter precomputed tehsil datasets for one MWS (or tehsil rollup).
@@ -689,21 +809,28 @@ def _extract_tehsil_datasets_for_dossier(
 
     _, file_exists = excel_file_exists(state, district, tehsil)
     if not file_exists:
-        record_geography_demand(
-            state,
-            district,
-            tehsil,
-            artifact_type="tehsil_excel",
-            sample_query={"endpoint": "place_dossier_v2", "mws_id": mws_id},
-        )
+        if verified_geography:
+            record_geography_demand(
+                state,
+                district,
+                tehsil,
+                artifact_type="tehsil_excel",
+                sample_query={"endpoint": "place_dossier_v2", "mws_id": mws_id},
+            )
+            return None, {
+                "generated": False,
+                "code": "DATA_NOT_GENERATED",
+                "precompute_queued": True,
+                "message": (
+                    "Precomputed tehsil datasets are not yet available for this geography "
+                    "and have been queued for background generation."
+                ),
+            }
         return None, {
             "generated": False,
-            "code": "DATA_NOT_GENERATED",
-            "precompute_queued": True,
-            "message": (
-                "Precomputed tehsil datasets are not yet available for this geography "
-                "and have been queued for background generation."
-            ),
+            "code": "UNKNOWN_LOCATION",
+            "precompute_queued": False,
+            "message": "Geography was not recognized against verified SOI boundaries; demand was not queued.",
         }
 
     requested_sheets = parse_tehsil_data_filter(datasets_values or [])
@@ -781,10 +908,13 @@ def build_place_dossier(
     soi_path: str | None = None,
 ) -> tuple[dict | None, str | None, str | None, int]:
     """
-    Assemble a complete one-call CoRE Stack Place Dossier from any DIGIPIN,
-    Open Location Code (Plus Code), CoRE Stack handle, lat/lon, or named
-    ``state``/``district``/``tehsil`` (+ optional ``mws_id`` / ``village_id``).
+    Assemble a complete one-call CoRE Stack Place Dossier from any query ``q``,
+    DIGIPIN, Open Location Code (Plus Code), CoRE Stack handle, ``shrid2``,
+    6-digit PIN code, ``lat,lon``, or full/partial ``state``/``district``/``tehsil``.
     """
+    from .location_code_service import canonicalize_soi_admin_params
+
+    q_raw = _get_param(params_or_item, "q", "query")
     code_raw = _get_param(params_or_item, "code", "location_code", "olc", "plus_code", "digipin")
     lat_raw = _get_param(params_or_item, "latitude", "lat")
     lon_raw = _get_param(params_or_item, "longitude", "lon")
@@ -834,19 +964,175 @@ def build_place_dossier(
         except ValueError as exc:
             return None, str(exc), "INVALID_PARAMETER", 400
 
-    has_spatial_input = code_raw is not None or (lat_raw is not None and lon_raw is not None)
-    has_admin_input = bool(state_in and district_in and tehsil_in)
+    fuzzy_search_meta: dict[str, Any] | None = None
+    partial_admin_mode = False
+    verified_admin_geo = True
 
-    if not has_spatial_input and not has_admin_input:
+    if q_raw is not None and code_raw is None and (lat_raw is None or lon_raw is None):
+        from utilities.fuzzy_search import search_anything
+        from utilities.fuzzy_search.query_parser import parse_universal_query
+
+        q_str = str(q_raw).strip()
+        pq_pre = parse_universal_query(q_str)
+        if pq_pre.query_kind == "coordinates" and pq_pre.lat is not None and pq_pre.lon is not None:
+            lat_raw = pq_pre.lat
+            lon_raw = pq_pre.lon
+        elif pq_pre.query_kind == "location_code" and pq_pre.lat is not None and pq_pre.lon is not None:
+            code_raw = (pq_pre.location_code or {}).get("canonical_code") or q_str
+        else:
+            s_res = search_anything(
+                q_str,
+                state=str(state_in).strip() if state_in else None,
+                district=str(district_in).strip() if district_in else None,
+                tehsil=str(tehsil_in).strip() if tehsil_in else None,
+                limit=8,
+                include_codes=True,
+                include_nearby=False,
+            )
+            pq_s = s_res.get("parsed_query") or {}
+            if pq_s.get("query_kind") == "coordinates" and pq_s.get("lat") is not None and pq_s.get("lon") is not None:
+                lat_raw = pq_s["lat"]
+                lon_raw = pq_s["lon"]
+            elif pq_s.get("query_kind") == "location_code" and pq_s.get("lat") is not None:
+                code_raw = (pq_s.get("location_code") or {}).get("canonical_code") or q_str
+            else:
+                cands = [
+                    r
+                    for r in (s_res.get("results") or [])
+                    if r.get("entity_type") != "pipeline"
+                ]
+                if not cands:
+                    return (
+                        None,
+                        f"No CoRE Stack location matched query {q_str!r}.",
+                        "UNKNOWN_LOCATION",
+                        404,
+                    )
+                top = cands[0]
+                mm = top.get("match_meta") or {}
+                conf = mm.get("confidence")
+                if len(cands) > 1 and conf not in {"exact", "high"} and mm.get("tier") != "id_exact":
+                    suggestions = [c.get("display_title") or c.get("name") for c in cands[:4]]
+                    return (
+                        None,
+                        f"Ambiguous location query {q_str!r}. Closest matches: {', '.join(str(s) for s in suggestions)}.",
+                        "AMBIGUOUS_LOCATION",
+                        400,
+                    )
+                h = top.get("hierarchy") or {}
+                tmeta = top.get("metadata") or {}
+                etype = top.get("entity_type")
+                centroid = top.get("centroid") or {}
+                fuzzy_search_meta = {
+                    "query": q_str,
+                    "entity_type": etype,
+                    "entity_id": top.get("entity_id"),
+                    "display_title": top.get("display_title"),
+                    "hierarchy": h,
+                    "confidence": conf,
+                    "method": mm.get("method"),
+                    "score": mm.get("score"),
+                    "shrid2": tmeta.get("primary_shrid2"),
+                    "gp_id": str(top["entity_id"]) if etype == "gram_panchayat" else tmeta.get("gp_id"),
+                    "gp_name": h.get("gp") or (top.get("name") if etype == "gram_panchayat" else None),
+                    "pincode": str(top["entity_id"]) if etype == "pincode" else tmeta.get("pincode"),
+                }
+                if etype == "mws" and not mws_id_in:
+                    mws_id_in = str(top["entity_id"])
+                if etype == "village" and not village_id_in and tmeta.get("village_id") is not None:
+                    village_id_in = str(tmeta["village_id"])
+                if etype in {"basin", "sub_basin"}:
+                    basin_info = {
+                        "basin_name": top.get("name"),
+                        "entity_type": etype,
+                        "entity_id": top.get("entity_id"),
+                        "bbox": top.get("bbox"),
+                    }
+                    if centroid.get("lat") is not None and centroid.get("lon") is not None:
+                        lat_raw = centroid["lat"]
+                        lon_raw = centroid["lon"]
+                elif etype in {"state", "district"} or (
+                    centroid.get("lat") is None or centroid.get("lon") is None
+                ):
+                    state_in = h.get("state") or state_in
+                    district_in = h.get("district") or district_in
+                    tehsil_in = h.get("tehsil") or tehsil_in
+                else:
+                    lat_raw = centroid["lat"]
+                    lon_raw = centroid["lon"]
+                    state_in = h.get("state") or state_in
+                    district_in = h.get("district") or district_in
+                    tehsil_in = h.get("tehsil") or tehsil_in
+
+                if etype in {"basin", "sub_basin"} and not (state_in or district_in or tehsil_in) and not (
+                    centroid.get("lat") is not None and centroid.get("lon") is not None
+                ):
+                    return (
+                        {
+                            "resolved_input": {"mode": "fuzzy_query", "fuzzy_match": fuzzy_search_meta},
+                            "location_codes": top.get("location_codes"),
+                            "place": {
+                                "admin_details": None,
+                                "basin": {"name": top.get("name"), "entity_id": top.get("entity_id"), "entity_type": etype, **tmeta},
+                                "mws": None,
+                                "village": None,
+                                "waterbodies": None,
+                                "intersecting_mws": None,
+                                "intersecting_villages": None,
+                            },
+                            "datasets_status": {"generated": None, "scope": etype},
+                            "kyl_indicators": None,
+                            "shrug_indicators": None,
+                            "datasets": None,
+                            "fortnight_hydrology": None,
+                            "precompute_status": "ready",
+                            "links": {
+                                "describe_basin_endpoint": f"/api/v2/describe_basin/?{urlencode({'basin': top.get('name') or ''})}",
+                                "data_catalog_endpoint": "/api/v2/data_catalog/",
+                                "llms_txt_url": "/llms.txt",
+                            },
+                            "governance": dict(CORESTACK_GOVERNANCE_NOTICE),
+                        },
+                        None,
+                        None,
+                        200,
+                    )
+
+    has_spatial_input = code_raw is not None or (lat_raw is not None and lon_raw is not None)
+    has_any_admin = bool(state_in or district_in or tehsil_in)
+
+    if not has_spatial_input and not has_any_admin:
         return (
             None,
             (
-                "Provide a location 'code' (OLC/Plus Code, DIGIPIN, or CS-* handle), "
-                "'latitude' & 'longitude', or 'state', 'district', and 'tehsil'."
+                "Provide a query 'q', location 'code' (OLC/Plus Code, DIGIPIN, or CS-* handle), "
+                "'latitude' & 'longitude', or full/partial 'state'/'district'/'tehsil'."
             ),
             "MISSING_LOCATION",
             400,
         )
+
+    # Canonicalize & optionally infer missing parent level(s) for admin inputs
+    if not has_spatial_input and has_any_admin:
+        c_st, c_dt, c_th, verified_admin_geo, _rmeta, sugg = canonicalize_soi_admin_params(
+            state=state_in, district=district_in, tehsil=tehsil_in
+        )
+        if verified_admin_geo:
+            if c_st:
+                state_in = c_st.replace("_", " ").title()
+            if c_dt and (district_in or tehsil_in):
+                district_in = c_dt.replace("_", " ").title()
+            if c_th and tehsil_in:
+                tehsil_in = c_th.replace("_", " ").title()
+        elif not (state_in and district_in and tehsil_in):
+            hints = ", ".join(str(s.get("display_title") or s.get("entity_id")) for s in sugg[:4])
+            msg = "Could not resolve the requested partial administrative geography."
+            if hints:
+                msg += f" Closest matches: {hints}."
+            return None, msg, "UNKNOWN_LOCATION", 404
+
+        if not tehsil_in:
+            partial_admin_mode = True
 
     resolved_input: dict[str, Any] = {}
     location_codes: dict[str, Any] | None = None
@@ -864,8 +1150,13 @@ def build_place_dossier(
             query_str = str(code_raw).strip()
             input_mode = "code"
         else:
+            coord_input = (
+                params_or_item
+                if _get_param(params_or_item, "latitude", "lat") is not None
+                else {"latitude": lat_raw, "longitude": lon_raw}
+            )
             lat, lon, _p, err_msg, err_code = resolve_request_coordinates(
-                params_or_item, soi_path=soi_path
+                coord_input, soi_path=soi_path
             )
             if err_msg is not None:
                 return None, err_msg, err_code, 400
@@ -882,12 +1173,20 @@ def build_place_dossier(
             return None, err_msg, err_code, http_code
 
         resolved_input = {
-            "mode": input_mode,
+            "mode": "fuzzy_query" if fuzzy_search_meta else input_mode,
             "query": query_str,
             "decoded": resolved.get("decoded"),
         }
+        if fuzzy_search_meta:
+            resolved_input["fuzzy_match"] = fuzzy_search_meta
         location_codes = resolved.get("location_codes")
         admin_details = resolved.get("admin_details")
+        if admin_details is None and state_in and district_in and tehsil_in:
+            admin_details = {
+                "State": str(state_in),
+                "District": str(district_in),
+                "Tehsil": str(tehsil_in),
+            }
         mws_info = resolved.get("mws")
         village_info = resolved.get("village")
         waterbodies_info = resolved.get("waterbodies")
@@ -898,19 +1197,62 @@ def build_place_dossier(
             basin_info = mws_info.get("basin")
         if mws_id_in and not mws_info:
             mws_info = {"mws_id": str(mws_id_in).strip()}
+    elif partial_admin_mode:
+        st_s = str(state_in).strip()
+        dist_s = str(district_in).strip() if district_in else None
+        admin_details = {"State": st_s, "District": dist_s, "Tehsil": None}
+        resolved_input = {
+            "mode": "partial_admin_entity",
+            "scope": "district" if dist_s else "state",
+            "state": st_s,
+            "district": dist_s,
+        }
+        if fuzzy_search_meta:
+            resolved_input["fuzzy_match"] = fuzzy_search_meta
+        ent_kind = "district" if dist_s else "state"
+        encoded, _e_msg, _e_code, _e_http = encode_entity_location_codes(
+            entity_type=ent_kind,
+            state=st_s,
+            district=dist_s,
+            adaptive=include_coverage,
+            max_cells=32,
+            soi_path=soi_path,
+        )
+        if encoded and isinstance(encoded.get("location_codes"), dict):
+            location_codes = encoded["location_codes"]
+            if not include_coverage and "coverage" in location_codes:
+                location_codes = {k: v for k, v in location_codes.items() if k != "coverage"}
+        else:
+            ref = resolve_locality_reference(
+                f"{dist_s}, {st_s}" if dist_s else st_s,
+                soi_path=soi_path,
+            )
+            if ref is not None:
+                location_codes = build_point_codes_with_admin(
+                    ref[0],
+                    ref[1],
+                    admin_details={"State": st_s, "District": dist_s or ""},
+                    entity_type=ent_kind,
+                    entity_id=".".join(
+                        p for p in (valid_gee_text(st_s.lower()), valid_gee_text(dist_s.lower()) if dist_s else "") if p
+                    ),
+                    soi_path=soi_path,
+                )
     else:
         st_s = str(state_in).strip()
         dist_s = str(district_in).strip()
         teh_s = str(tehsil_in).strip()
         admin_details = {"State": st_s, "District": dist_s, "Tehsil": teh_s}
         resolved_input = {
-            "mode": "admin_entity",
+            "mode": "fuzzy_query" if fuzzy_search_meta else "admin_entity",
             "state": st_s,
             "district": dist_s,
             "tehsil": teh_s,
             "mws_id": str(mws_id_in).strip() if mws_id_in else None,
             "village_id": str(village_id_in).strip() if village_id_in else None,
         }
+        if fuzzy_search_meta:
+            resolved_input["fuzzy_match"] = fuzzy_search_meta
         if mws_id_in:
             mws_info = {"mws_id": str(mws_id_in).strip()}
         if village_id_in:
@@ -979,7 +1321,7 @@ def build_place_dossier(
     datasets_status: dict[str, Any] = {"generated": None}
     fortnight_payload: dict | None = None
 
-    if admin_details:
+    if admin_details and admin_details.get("State") and admin_details.get("District") and admin_details.get("Tehsil"):
         st_disp = admin_details["State"]
         dist_disp = admin_details["District"]
         teh_disp = admin_details["Tehsil"]
@@ -997,6 +1339,7 @@ def build_place_dossier(
             years_values=years_values,
             summary_mode=summary_raw,
             compact=compact,
+            verified_geography=verified_admin_geo,
         )
         if datasets_status.get("precompute_queued"):
             precompute_status = "queued"
@@ -1030,6 +1373,28 @@ def build_place_dossier(
             except Exception:
                 fortnight_payload = None
 
+    elif admin_details and admin_details.get("State"):
+        st_disp = admin_details["State"]
+        dist_disp = admin_details.get("District")
+        datasets_status = {
+            "generated": None,
+            "scope": "district" if dist_disp else "state",
+            "state": st_disp,
+            "district": dist_disp,
+            "note": (
+                "Macro administrative dossier. Query /api/v2/list_tehsils/ or "
+                "/api/v2/get_state_summary/ for tehsil-level coverage and rollups."
+            ),
+        }
+        try:
+            from .inventory import list_tehsils_inventory
+
+            datasets_payload = {
+                "tehsil_inventory": list_tehsils_inventory(st_disp, district_name=dist_disp)
+            }
+        except Exception:
+            datasets_payload = None
+
     # Live pan-India SHRUG v2.2 indicators (works on demand even when GEE tehsil sheets are not generated)
     shrug_payload: dict[str, Any] | None = None
     if include_shrug:
@@ -1055,7 +1420,7 @@ def build_place_dossier(
         },
     }
     olc_val = (location_codes or {}).get("olc")
-    if admin_details:
+    if admin_details and admin_details.get("State") and admin_details.get("District") and admin_details.get("Tehsil"):
         base_qs = urlencode(
             {
                 "state": admin_details["State"],
@@ -1084,6 +1449,17 @@ def build_place_dossier(
                 }
             )
             links["mws_report_endpoint"] = f"/api/v2/get_mws_report/?{mws_qs}"
+    elif admin_details and admin_details.get("State"):
+        q_admin = {"state": admin_details["State"]}
+        if admin_details.get("District"):
+            q_admin["district"] = admin_details["District"]
+        if olc_val:
+            q_admin["code"] = olc_val
+        links["landscape_explorer_url"] = (
+            f"https://explorer.core-stack.org/explore_data?{urlencode(q_admin)}"
+        )
+        links["list_tehsils_endpoint"] = f"/api/v2/list_tehsils/?{urlencode({k: v for k, v in q_admin.items() if k != 'code'})}"
+        links["state_summary_endpoint"] = f"/api/v2/get_state_summary/?{urlencode({**{k: v for k, v in q_admin.items() if k != 'code'}, 'dataset': 'drought'})}"
     elif olc_val:
         links["landscape_explorer_url"] = (
             f"https://explorer.core-stack.org/explore_data?{urlencode({'code': olc_val})}"

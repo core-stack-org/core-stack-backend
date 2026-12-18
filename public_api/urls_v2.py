@@ -91,4 +91,14 @@ urlpatterns = [
         api.data_catalog_v2,
         name="data_catalog_v2",
     ),
+    path(
+        "search/",
+        api.search_v2,
+        name="search_v2",
+    ),
+    path(
+        "nearby/",
+        api.nearby_v2,
+        name="nearby_v2",
+    ),
 ]

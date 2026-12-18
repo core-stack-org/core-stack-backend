@@ -285,11 +285,97 @@ def _get_user_session(self, bot_instance_id, user_id):
         return bot_interface.models.UserSessions.objects.filter(user=user_id).first()
 
 
+def resolve_user_location_message(text: Any) -> dict[str, Any] | None:
+    """Resolve a free-text WhatsApp/chat location message locally without remote geocoders.
+
+    Handles Indic script names (Hindi/Tamil/Telugu/Kannada/Bengali/Gujarati/etc.),
+    Indian postal addresses, PIN codes (plain or spaced), DIGIPIN (incl. dotted),
+    Plus Codes, and coordinates (decimal, cardinal, labeled, DDM/DMS, map URLs).
+    """
+
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    try:
+        from utilities.fuzzy_search import search_anything
+
+        res = search_anything(
+            raw,
+            limit=3,
+            include_codes=True,
+            include_nearby=False,
+        )
+        pq = res.get("parsed_query") or {}
+        top = next(
+            (r for r in res.get("results") or [] if r.get("entity_type") != "pipeline"),
+            None,
+        )
+        if top:
+            mm = top.get("match_meta") or {}
+            conf = str(mm.get("confidence") or "review")
+            if conf not in {"exact", "high", "medium"}:
+                return None
+            h = top.get("hierarchy") or {}
+            c = top.get("centroid") or {}
+            lat = pq.get("lat") if pq.get("lat") is not None else c.get("lat")
+            lon = pq.get("lon") if pq.get("lon") is not None else c.get("lon")
+            if lat is None or lon is None:
+                return None
+            display_title = top.get("display_title") or top.get("name") or ""
+            addr_parts = [
+                p
+                for p in (h.get("village"), h.get("gp"), h.get("tehsil"), h.get("district"), h.get("state"))
+                if p
+            ]
+            return {
+                "latitude": float(lat),
+                "longitude": float(lon),
+                "address": ", ".join(addr_parts) or display_title or raw,
+                "name": display_title or raw,
+                "state": h.get("state") or "",
+                "district": h.get("district") or "",
+                "tehsil": h.get("tehsil") or "",
+                "gp": h.get("gp") or "",
+                "village": h.get("village") or "",
+                "entity_type": top.get("entity_type"),
+                "entity_id": top.get("entity_id"),
+                "display_title": display_title,
+                "location_codes": top.get("location_codes") or {},
+                "confidence": conf,
+                "resolved_from": pq.get("query_kind") or "text",
+                "raw_text": raw,
+                "source": "local_fuzzy_gazetteer",
+            }
+        if pq.get("lat") is not None and pq.get("lon") is not None:
+            return {
+                "latitude": float(pq["lat"]),
+                "longitude": float(pq["lon"]),
+                "address": f"{pq['lat']}, {pq['lon']}",
+                "name": f"{pq['lat']}, {pq['lon']}",
+                "state": "",
+                "district": "",
+                "tehsil": "",
+                "gp": "",
+                "village": "",
+                "entity_type": None,
+                "entity_id": None,
+                "display_title": f"{pq['lat']}, {pq['lon']}",
+                "location_codes": pq.get("location_code") or {},
+                "confidence": "exact",
+                "resolved_from": pq.get("query_kind") or "coordinates",
+                "raw_text": raw,
+                "source": "local_fuzzy_parser",
+            }
+    except Exception:
+        return None
+    return None
+
+
 def _extract_location_data(user, data_dict):
     """
     Priority:
     1. data_dict.location_data
-    2. data_dict.event_data (WhatsApp location)
+    2. data_dict.event_data (WhatsApp location or text containing place/PIN/DIGIPIN/OLC/coords)
     3. user.current_session fallback
     """
 
@@ -307,8 +393,17 @@ def _extract_location_data(user, data_dict):
 
         raw = event.get("data")
         if raw and "," in raw:
+            resolved_raw = resolve_user_location_message(raw)
+            if resolved_raw:
+                return _normalize_location(resolved_raw)
             lat, lon = raw.split(",", 1)
             return _normalize_location({"latitude": lat, "longitude": lon})
+    elif event.get("type") in {"text", "message", "interactive"}:
+        raw_text = event.get("data") or event.get("text") or ""
+        if raw_text:
+            resolved_text = resolve_user_location_message(raw_text)
+            if resolved_text:
+                return _normalize_location(resolved_text)
 
     # 3️⃣ Session fallback
     for item in user.current_session or []:
@@ -320,9 +415,13 @@ def _extract_location_data(user, data_dict):
             if misc.get("latitude") and misc.get("longitude"):
                 return _normalize_location(misc)
 
-            if raw and "," in raw:
-                lat, lon = raw.split(",", 1)
-                return _normalize_location({"latitude": lat, "longitude": lon})
+            if raw:
+                resolved_sess = resolve_user_location_message(raw)
+                if resolved_sess:
+                    return _normalize_location(resolved_sess)
+                if "," in raw:
+                    lat, lon = raw.split(",", 1)
+                    return _normalize_location({"latitude": lat, "longitude": lon})
 
     return None
 

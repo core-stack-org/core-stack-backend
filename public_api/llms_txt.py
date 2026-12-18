@@ -33,11 +33,15 @@ Pass **any** single identifier people actually use in the field:
 - **Open Location Code (Plus Code)** — full (`7JWVJ6F7+46`) or locality-shortened (`439J+26, Mandalgarh, Rajasthan`)
 - **CoRE Stack Entity Handle** (`CS-MWS:12_1001@7JWV439J+26`, `CS-VIL:...`, `CS-TEH:...`)
 - Raw coordinates (`latitude=...&longitude=...`)
-- Admin / entity names (`state=...&district=...&tehsil=...&mws_id=...`)
+- Any free-text place/fuzzy query (`q=Mandlgarh, Bhilwara`, `q=Ananthapur`, `q=Kurseong`, village, GP, 6-digit PIN `110001`, or `shrid2`)
+- Full or partial admin / entity names (`state=...&district=...&tehsil=...&mws_id=...`)
 
 ### Examples (curl)
 
 ```bash
+# 0. Universal Pan-India search (no API key required; optional X-API-Key attribution)
+curl "https://geoserver.core-stack.org/api/v2/search/?q=schools+within+5+km+of+Mandalgarh"
+
 # 1. Full JSON dossier for a DIGIPIN (Admin, Basin, MWS, Village, Waterbodies, KYL, Datasets, Links)
 curl -H "X-API-Key: $CORESTACK_API_KEY" \\
   "https://geoserver.core-stack.org/api/v2/place_dossier/?code=39J+49LL+8T4&years=latest"
@@ -59,15 +63,17 @@ If you have the CoRE Stack repo (pure Python stdlib, no extra installs needed):
 
 ```bash
 python -m utilities.corestack_cli encode --lat 28.622788 --lon 77.213033
+python -m utilities.corestack_cli search "Ananthapur"
 python -m utilities.corestack_cli dossier "39J 49LL 8T4" --years latest --out dossier.json
-python -m utilities.corestack_cli dossier "439J+26, Mandalgarh, Rajasthan" --format csv --out place.csv
+python -m utilities.corestack_cli dossier "Mandlgarh, Bhilwara" --format csv --out place.csv
 python -m utilities.corestack_cli catalog --search drought
 ```
 
 ## Key Public API v2 Endpoints
 
-- `GET/POST /api/v2/place_dossier/` — Complete single-call place bundle (JSON or `output_format=csv`), with `datasets=`, `fields=`, `years=`, `summary=auto|mws|tehsil`, `include_fortnight=true`, `include_coverage=true`.
-- `GET /api/v2/data_catalog/` — Self-describing dataset, variable, and unit catalog (compact summary by default; filter with `?dataset=...` or `?search=...`).
+- `GET/POST /api/v2/search/` & `GET/POST /api/v2/nearby/` — Pan-India Indic fuzzy, phonetic, alias, OLC/DIGIPIN/CS-*, coordinate, `shrid2`, PIN, waterbody, facility, and pipeline search (`AllowAny`, optional `X-API-Key`).
+- `GET/POST /api/v2/place_dossier/` — Complete single-call place bundle (JSON or `output_format=csv`), accepting `q=`, `code=`, `latitude`/`longitude`, or full/partial `state`/`district`/`tehsil`/`mws_id`, with `datasets=`, `fields=`, `years=`, `summary=auto|mws|tehsil`, `include_fortnight=true`, `include_coverage=true`.
+- `GET /api/v2/data_catalog/` — Self-describing dataset, variable, and unit catalog (compact summary by default; filter with `?dataset=...` or fuzzy/synonym `?search=...`).
 - `GET/POST /api/v2/resolve_location_code/` — Decode any OLC, short Plus Code + locality, DIGIPIN (levels 1..10), or `CS-*` handle into entities, coarse-cell overlap weights, and query links (pass `include_data=true` to attach dossier).
 - `GET/POST /api/v2/location_codes/` — Encode points, named entities (`state|district|tehsil|mws|village|waterbody|zoi`), or GeoJSON polygons into ordered, area-weighted multi-resolution OLC & DIGIPIN cells.
 - `GET /api/v2/list_tehsils/` — List Pan-India SOI tehsils, MWS counts, and dataset availability flags.
