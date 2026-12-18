@@ -77,6 +77,30 @@ from computing.utils import save_layer_info_to_db, update_layer_sync_status
 from nrm_app.celery import app
 
 _DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})$")
+_SHARD_COORD_RE = re.compile(
+    r"^(.*?)-(\d{10})-(\d{10})(?:-\d+|\s*\(\d+\))?\.(?:tif|tiff)$",
+    re.IGNORECASE,
+)
+
+
+def _dedupe_drive_shards(paths: Sequence[Path]) -> List[Path]:
+    """
+    Deduplicate GEE Drive shards if a browser/zip extractor left a suffixed copy
+    (e.g. both `...-0000018432.tif` and `...-0000018432-062.tif`), preferring the
+    canonical unsuffixed filename while keeping suffixed shards that have no twin.
+    """
+    chosen: Dict[Tuple[str, str, str], Path] = {}
+    passthrough: List[Path] = []
+    for p in sorted(paths):
+        m = _SHARD_COORD_RE.match(p.name)
+        if not m:
+            passthrough.append(p)
+            continue
+        key = (str(p.parent), m.group(1).lower(), f"{m.group(2)}-{m.group(3)}")
+        canonical_len = len(f"{m.group(1)}-{m.group(2)}-{m.group(3)}{p.suffix}")
+        if key not in chosen or len(p.name) == canonical_len:
+            chosen[key] = p
+    return sorted([*passthrough, *chosen.values()])
 
 # Precomputed 256-entry lookup table mapping uint8 LULC class ID -> (crop, tree, shrub)
 # indicator in O(1) L1-cache array indexing without repeated `np.isin` scans.
@@ -190,14 +214,23 @@ def _resolve_aez_rasters_for_year(
                 break
 
         # 2. Flexible recursive fallback across extracted Drive folders / alternate prefixes
-        #    (e.g. `AEZ_2_2017_2018-*.tif`, `AEZ_2/ndvi_2017_2018/*.tif`, split-zip dirs)
+        #    Supports both two-year (`ndvi_AEZ_2_2017_2018-*.tif`, `AEZ_2/ndvi_2017_2018/*.tif`)
+        #    and single start-year (`ndvi_timeseries_aez_2_2017-*.tif`) naming conventions.
         if not matched_for_aez:
             aez_pat = re.compile(
                 rf"(?<![a-z0-9])aez[_-]?0*{int(code)}(?!\d)", re.IGNORECASE
             )
-            yr_pat = re.compile(rf"(?<!\d){int(year)}[_-]{int(year) + 1}(?!\d)")
-            vrts: List[Path] = []
-            tifs: List[Path] = []
+            y = int(year)
+            yr_pair_pat = re.compile(rf"(?<!\d){y}[_-]{y + 1}(?!\d)")
+            yr_single_pat = re.compile(
+                rf"(?<!{y - 1}_)(?<!{y - 1}-)(?<!\d){y}(?![_-]20\d{{2}}(?!\d))(?!\d)"
+            )
+
+            pair_vrts: List[Path] = []
+            pair_tifs: List[Path] = []
+            single_vrts: List[Path] = []
+            single_tifs: List[Path] = []
+
             # Include `root.name` in matching so passing `raster_dir=.../AEZ_2` directly also works
             for p in sorted(root.rglob("*")):
                 if not p.is_file():
@@ -208,12 +241,22 @@ def _resolve_aez_rasters_for_year(
                 if not low_name.endswith((".vrt", ".tif", ".tiff")):
                     continue
                 rel_key = f"{root.name}/{p.relative_to(root).as_posix()}"
-                if aez_pat.search(rel_key) and yr_pat.search(rel_key):
-                    if low_name.endswith(".vrt"):
-                        vrts.append(p)
-                    else:
-                        tifs.append(p)
-            matched_for_aez = vrts if vrts else tifs
+                if not aez_pat.search(rel_key):
+                    continue
+
+                if yr_pair_pat.search(rel_key):
+                    (pair_vrts if low_name.endswith(".vrt") else pair_tifs).append(p)
+                elif yr_single_pat.search(rel_key):
+                    (single_vrts if low_name.endswith(".vrt") else single_tifs).append(p)
+
+            if pair_vrts:
+                matched_for_aez = pair_vrts
+            elif pair_tifs:
+                matched_for_aez = _dedupe_drive_shards(pair_tifs)
+            elif single_vrts:
+                matched_for_aez = single_vrts
+            elif single_tifs:
+                matched_for_aez = _dedupe_drive_shards(single_tifs)
 
         if matched_for_aez:
             found.extend(matched_for_aez)
