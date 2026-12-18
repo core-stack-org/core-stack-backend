@@ -1,0 +1,71 @@
+# Edit the explicit paths and complete source palette before running.
+title: Example watershed
+output_root: ../../data/forge3d/local_runs
+dem:
+  path: ../../data/base_layers/dem/dem.tif
+  kind: elevation
+  units: m
+roi:
+  path: ../../data/forge3d/inputs/watersheds.gpkg
+  # layer: watershed_boundaries
+  field: uid
+  value: REPLACE_WITH_WATERSHED_UID
+layers:
+  - id: drainage
+    path: ../../data/forge3d/inputs/drainage.geojson
+    label: Drainage lines
+    style: line
+    color: '#39c5ef'
+  - id: waterbodies
+    path: ../../data/forge3d/inputs/waterbodies.geojson
+    label: Mapped waterbodies
+    style: polygon
+    color: '#127ab8'
+  - id: interventions
+    path: ../../data/forge3d/inputs/nrega.geojson
+    label: NREGA assets
+    style: point
+    color: '#f438a0'
+# Supply every valid source ID. Reuse this palette across all periods.
+periods:
+  - id: first
+    label: First period
+    water_classes: [2, 3, 4]
+    lulc:
+      path: ../../data/forge3d/inputs/lulc_first.tif
+      nodata: 0
+      palette: &palette
+        1: {label: built up, color: '#ff0000'}
+        2: {label: kharif water, color: '#74ccf4'}
+        3: {label: kharif and rabi water, color: '#1ca3ec'}
+        4: {label: kharif and rabi and zaid water, color: '#0f5e9c'}
+        5: {label: crops, color: '#f1c232'}
+        6: {label: trees, color: '#38761d'}
+        7: {label: barren land, color: '#a9a9a9'}
+        8: {label: single kharif cropping, color: '#bad93e'}
+        9: {label: single non-kharif cropping, color: '#f59d22'}
+        10: {label: double cropping, color: '#ff9371'}
+        11: {label: tripple or annual or perennial cropping, color: '#b3561d'}
+        12: {label: shrubs and scrubs, color: '#a9a9a9'}
+  - id: second
+    label: Second period
+    water_classes: [2, 3, 4]
+    lulc:
+      path: ../../data/forge3d/inputs/lulc_second.tif
+      nodata: 0
+      palette: *palette
+render:
+  grid_size: 384
+  buffer_m: 600
+  size: [1280, 800]
+  report_size: [2000, 1250]
+  samples: 2
+  vertical_exaggeration: 1.0
+  camera: {azimuth_deg: 135, polar_deg: 55, distance_factor: 1.65, fov_deg: 45}
+flyover:
+  enabled: true
+  seconds: 12
+  fps: 12
+  azimuth_sweep_deg: 75
+  size: [1280, 720]
+attribution: CoRE Stack
