@@ -141,6 +141,11 @@ def _resolve_aez_rasters_for_year(
         return paths
 
     root = Path(raster_dir)
+    if not root.exists():
+        raise FileNotFoundError(
+            f"NDVI raster_dir does not exist on this machine: {root}"
+        )
+
     found: List[Path] = []
     missing: List[int] = []
 
@@ -150,42 +155,65 @@ def _resolve_aez_rasters_for_year(
         aez_sub = root / f"AEZ_{int(code)}"
         matched_for_aez: List[Path] = []
 
+        # 1. Fast exact path lookup (`AEZ_<n>/ndvi_AEZ_<n>_<y>_<y+1>[.vrt|.tif|-*.tif]`)
         candidate_folders = (
             aez_sub,
             aez_sub / stem,
             aez_sub / yk,
+            aez_sub / f"ndvi_{yk}",
             root / yk,
+            root / f"ndvi_{yk}",
             root / stem,
             root,
         )
         for folder in candidate_folders:
             if not folder.is_dir():
                 continue
-            vrt = folder / f"{stem}.vrt"
-            tif = folder / f"{stem}.tif"
-            tiff = folder / f"{stem}.tiff"
-            if vrt.is_file():
-                matched_for_aez = [vrt]
+            for ext in (".vrt", ".tif", ".tiff"):
+                exact = folder / f"{stem}{ext}"
+                if exact.is_file():
+                    matched_for_aez = [exact]
+                    break
+            if matched_for_aez:
                 break
-            if tif.is_file():
-                matched_for_aez = [tif]
-                break
-            if tiff.is_file():
-                matched_for_aez = [tiff]
-                break
-            # Match sharded Drive GeoTIFFs (`ndvi_AEZ_2_2017_2018-0000000000-0000000000.tif`)
-            # while ignoring any incomplete `*.part.tif` download files.
+
             shards = [
                 p
                 for p in (
                     sorted(folder.glob(f"{stem}-*.tif"))
                     + sorted(folder.glob(f"{stem}-*.tiff"))
                 )
-                if not p.name.endswith((".part.tif", ".part.tiff"))
+                if not p.name.lower().endswith((".part.tif", ".part.tiff"))
             ]
             if shards:
                 matched_for_aez = shards
                 break
+
+        # 2. Flexible recursive fallback across extracted Drive folders / alternate prefixes
+        #    (e.g. `AEZ_2_2017_2018-*.tif`, `AEZ_2/ndvi_2017_2018/*.tif`, split-zip dirs)
+        if not matched_for_aez:
+            aez_pat = re.compile(
+                rf"(?<![a-z0-9])aez[_-]?0*{int(code)}(?!\d)", re.IGNORECASE
+            )
+            yr_pat = re.compile(rf"(?<!\d){int(year)}[_-]{int(year) + 1}(?!\d)")
+            vrts: List[Path] = []
+            tifs: List[Path] = []
+            # Include `root.name` in matching so passing `raster_dir=.../AEZ_2` directly also works
+            for p in sorted(root.rglob("*")):
+                if not p.is_file():
+                    continue
+                low_name = p.name.lower()
+                if low_name.endswith((".part.tif", ".part.tiff")):
+                    continue
+                if not low_name.endswith((".vrt", ".tif", ".tiff")):
+                    continue
+                rel_key = f"{root.name}/{p.relative_to(root).as_posix()}"
+                if aez_pat.search(rel_key) and yr_pat.search(rel_key):
+                    if low_name.endswith(".vrt"):
+                        vrts.append(p)
+                    else:
+                        tifs.append(p)
+            matched_for_aez = vrts if vrts else tifs
 
         if matched_for_aez:
             found.extend(matched_for_aez)
@@ -196,9 +224,18 @@ def _resolve_aez_rasters_for_year(
         expected = [
             str(local_aez_raster_path(c, year, raster_dir=raster_dir)) for c in missing
         ]
+        sample_seen = [
+            str(p.relative_to(root))
+            for p in sorted(root.rglob("*.tif*"))[:5]
+        ]
+        seen_hint = (
+            f" Sample .tif files seen under {root}: {sample_seen}"
+            if sample_seen
+            else f" No .tif files found anywhere under {root}."
+        )
         raise FileNotFoundError(
             f"Missing local AEZ NDVI raster(s) for {year_key(year)}, AEZ {missing}. "
-            f"Place exported GeoTIFF(s) at: {expected}."
+            f"Expected e.g.: {expected}.{seen_hint}"
         )
     return found
 

@@ -76,8 +76,8 @@ VEG_CLASS_CODES: Dict[str, Tuple[int, ...]] = {
 }
 
 # Local directory layout under DATA_DIR
-NDVI_BASE_DIR: Path = DATA_DIR / "base_layers" / "on_demand" / "ndvi_timeseries"
-NDVI_AEZ_RASTER_DIR: Path = NDVI_BASE_DIR / "aez_rasters"
+NDVI_BASE_DIR ="/storage/hdd20tb-01/ndvi"#: Path = DATA_DIR / "base_layers" / "on_demand" / "ndvi_timeseries"
+NDVI_AEZ_RASTER_DIR: Path = NDVI_BASE_DIR + "/aez_rasters"
 NDVI_VECTOR_OUTPUT_DIR: Path = DATA_DIR / "ndvi_timeseries_local"
 DEFAULT_GEE_FOLDER_SUBPATH = "datasets/ndvi_timeseries_aez"
 DEFAULT_COLLECTION_SUBPATH = DEFAULT_GEE_FOLDER_SUBPATH
