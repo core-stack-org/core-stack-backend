@@ -67,8 +67,8 @@ Run pan-India search against the live API or completely offline against the loca
 
 ```bash
 # Offline local gazetteer search
-/mnt/d/corestack_shrug_data/.venv/bin/python -m utilities.corestack_cli search --offline "Kurseong" --types tehsil
-/mnt/d/corestack_shrug_data/.venv/bin/python -m utilities.corestack_cli search --offline "within 10 km of 33L-2PM-2J5F" --limit 5
+python -m utilities.corestack_cli search --offline "Kurseong" --types tehsil
+python -m utilities.corestack_cli search --offline "within 10 km of 33L-2PM-2J5F" --limit 5
 
 # Remote API v2 search
 python -m utilities.corestack_cli search "schools within 5 km of Mandalgarh"
@@ -85,13 +85,13 @@ python -m utilities.corestack_cli search "schools within 5 km of Mandalgarh"
 Rebuild and verify the Pan-India SQLite gazetteer from local base resources using [utilities/scripts/build_pan_india_fuzzy_gazetteer.py](../../utilities/scripts/build_pan_india_fuzzy_gazetteer.py):
 
 ```bash
-/mnt/d/corestack_shrug_data/.venv/bin/python utilities/scripts/build_pan_india_fuzzy_gazetteer.py --verify
+python utilities/scripts/build_pan_india_fuzzy_gazetteer.py --verify
 ```
 
 Run the backend unit and API test suites (no PostgreSQL required):
 
 ```bash
-/mnt/d/corestack_shrug_data/.venv/bin/python -m unittest \
+python -m unittest \
   utilities/fuzzy_search/tests.py \
   computing/misc/tests/test_fuzzy_geospatial_search.py \
   public_api/test_fuzzy_search_api.py \
@@ -108,15 +108,13 @@ Run the backend unit and API test suites (no PostgreSQL required):
 Blocks all non-loopback outbound sockets and verifies 9 Indian Unicode scripts & digits, postal/revenue addresses, spaced PIN codes, coordinates, map links, DIGIPIN, OLC, `CS-*`, geodesic directional offsets, local facilities, WhatsApp text location resolution, DRF APIs, SHRUG v2.2 multilevel execution, and 3D `forge3d_local` offline scene resolution:
 
 ```bash
-cd /home/kamit/core-stack/core-stack-backend
-/mnt/d/corestack_shrug_data/.venv/bin/python utilities/scripts/test_everything_local.py --all --offline-strict
+python utilities/scripts/test_everything_local.py --all --offline-strict
 ```
 
 ### B. Interactive Terminal Playground (Try Any Location Format)
 
 ```bash
-cd /home/kamit/core-stack/core-stack-backend
-/mnt/d/corestack_shrug_data/.venv/bin/python utilities/scripts/test_everything_local.py --interactive --offline-strict
+python utilities/scripts/test_everything_local.py --interactive --offline-strict
 ```
 
 Inside the playground, try typing:
@@ -130,8 +128,7 @@ Inside the playground, try typing:
 ### C. Local 3D Watershed Pipeline (`computing.forge3d_local`)
 
 ```bash
-cd /home/kamit/core-stack/core-stack-backend
-/mnt/d/corestack_shrug_data/.venv/bin/python -m computing.forge3d_local resolve --q "मासलिया, दुमका" --offline --json
+python -m computing.forge3d_local resolve --q "मासलिया, दुमका" --offline --json
 ```
 
 ### D. Full Local Browser Stack (Backend `:8000` + GeoLibre `:5173` + Landscape Explorer `:3000`)
@@ -139,18 +136,17 @@ cd /home/kamit/core-stack/core-stack-backend
 Run in three terminals for a 100% local end-to-end UI test:
 
 ```bash
-# Terminal 1: Backend API in local mode (no cloud creds or RabbitMQ needed)
-cd /home/kamit/core-stack/core-stack-backend
+# Terminal 1: Backend API in local mode (from core-stack-backend root; no cloud creds or RabbitMQ needed)
 CORESTACK_LOCAL_MODE=1 CORESTACK_LOCAL_SQLITE=1 \
-  /mnt/d/corestack_shrug_data/.venv/bin/python manage.py runserver 127.0.0.1:8000
+  python manage.py runserver 127.0.0.1:8000
 
 # Terminal 2: GeoLibre web app configured to query local CoRE Stack gazetteer
-cd /home/kamit/core-stack/GeoLibre
+cd ../GeoLibre
 VITE_GEOCODER_PROVIDER=corestack VITE_GEOCODER_BASE_URL=http://127.0.0.1:8000 \
   npm run dev
 
 # Terminal 3: Landscape Explorer wired to local Backend + local GeoLibre (no Google Places)
-cd /home/kamit/core-stack/landscape-explorer-deep-links
+cd ../landscape-explorer
 REACT_APP_LOCAL_ONLY=true \
 REACT_APP_ENABLE_GOOGLE_PLACES=false \
 REACT_APP_API_URL=http://127.0.0.1:8000/api/v1 \
@@ -162,11 +158,11 @@ REACT_APP_GEOLIBRE_URL=http://127.0.0.1:5173/ \
 
 ```bash
 # Landscape Explorer (31 active suites, 354 tests + production build)
-cd /home/kamit/core-stack/landscape-explorer-deep-links
+cd ../landscape-explorer
 CI=true npm test -- --watchAll=false --testPathIgnorePatterns='GeoLibreTour\.test\.jsx'
 DISABLE_ESLINT_PLUGIN=true npm run build
 
 # GeoLibre (core build + fast typecheck + 10,113 frontend tests)
-cd /home/kamit/core-stack/GeoLibre
+cd ../GeoLibre
 npm run build -w @geolibre/core && npm run typecheck:fast && npm run test:frontend
 ```

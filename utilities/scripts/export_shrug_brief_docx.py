@@ -2,9 +2,9 @@
 """Generate a clean Word (.docx) review brief from the 10 SHRUG Markdown docs.
 
 The output document is written to ``outputs/CoRE_Stack_SHRUG_Multilevel_Pipelines_Brief.docx``
-for sharing with Prof. Aaditeshwar Seth and the CoRE Stack team. It summarizes
+for internal technical review by the CoRE Stack team. It summarizes
 architecture, methodology, all six pipelines, verified test evidence, and links
-directly to all 10 Markdown documents in the repository for critical review.
+directly to all 10 Markdown documents in the repository.
 """
 
 from __future__ import annotations
@@ -163,8 +163,8 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
 
     sub_p = doc.add_paragraph()
     rs = sub_p.add_run(
-        "Technical Review Brief for Prof. Aaditeshwar Seth and the CoRE Stack Team\n"
-        f"Branch: feat/shrug-multilevel-pipelines (local review build) | Language: ASD-STE100 | "
+        "CoRE Stack Technical Architecture & Verification Summary\n"
+        f"Branch: feat/shrug-multilevel-pipelines | "
         f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d UTC')}"
     )
     rs.font.size = Pt(10)
@@ -328,7 +328,7 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     # 7. Direct Links to All 10 Critical Markdown Documents
     _add_heading(doc, "7. Ten Linked Markdown Guides for Critical Code Review", level=1)
     doc.add_paragraph(
-        "All 10 Markdown files use ASD-STE100 and contain 108 verified relative links directly to the Python and YAML "
+        "All 10 Markdown documents contain verified relative links directly to the Python and YAML "
         "source files (0 broken links). Click any title below to inspect the source document on GitHub once pushed, "
         "or open the same relative path locally in the repository:"
     )

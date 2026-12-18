@@ -9,8 +9,8 @@ Plus Codes, coordinates, map links, MWS IDs, SHRUG pipelines, WhatsApp bot text
 resolution, and local 3D watershed scene resolution.
 
 Examples:
-    /mnt/d/corestack_shrug_data/.venv/bin/python utilities/scripts/test_everything_local.py --all --offline-strict
-    /mnt/d/corestack_shrug_data/.venv/bin/python utilities/scripts/test_everything_local.py --interactive
+    python utilities/scripts/test_everything_local.py --all --offline-strict
+    python utilities/scripts/test_everything_local.py --interactive
 """
 
 from __future__ import annotations

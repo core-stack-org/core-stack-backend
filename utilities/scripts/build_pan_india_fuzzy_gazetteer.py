@@ -12,7 +12,7 @@ Ingests:
 7. CoRE Stack datasets, 6 SHRUG v2.2 pipelines, and legacy local pipelines
 
 Usage:
-    /mnt/d/corestack_shrug_data/.venv/bin/python utilities/scripts/build_pan_india_fuzzy_gazetteer.py --verify
+    python utilities/scripts/build_pan_india_fuzzy_gazetteer.py --verify
 """
 
 from __future__ import annotations
