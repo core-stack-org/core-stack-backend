@@ -129,7 +129,7 @@ def _generic_excel_config(sheet_name: str, df: pd.DataFrame) -> Optional[Config]
     seen = set()
 
     def usable(name):
-        if not isinstance(name, str) or set("*{}") & set(name) or name.lower() in seen:
+        if not isinstance(name, str) or not name.strip() or set("*{}") & set(name) or name.lower() in seen:
             return False
         seen.add(name.lower())
         return True

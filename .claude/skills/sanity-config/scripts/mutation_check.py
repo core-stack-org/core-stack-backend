@@ -33,7 +33,7 @@ import pandas as pd
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SKILL_DIR.parents[2]
 CONFIG_DIR = REPO_DIR / "computing" / "sanity" / "configs"
-DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity"
+DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity-latest"
 
 sys.path.insert(0, str(REPO_DIR / "computing" / "sanity"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -219,6 +219,9 @@ def check_form(label: str, df: pd.DataFrame, config, form: str) -> List[str]:
         print(f"    {label:6} {NOTHING:8} (the table has no rows)")
         return [f"{label}:empty table={NOTHING}"]
     baseline = validate_frame(df, config, form, coverage=False)
+    if any(r["check"] == "empty" for r in baseline["results"]):
+        print(f"    {label:6} {NOTHING:8} (placeholder: nothing but ids)")
+        return [f"{label}:empty table={NOTHING}"]
     table_rules, column_rules = config.rules_for(form)
     problems = []
 

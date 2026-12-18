@@ -9,7 +9,7 @@
 # summary (failed checks per config) is printed. --mutation also runs
 # mutation_check.py (slow: it re-validates once per check). Other options go to
 # validate.py, e.g. --configs drought_frequency --tehsils kerala__alappuzha__kuttanad.
-# Exit: 0 all passed, 1 some check failed, 2 a config doesn't load or a test fails.
+# Exit: 0 all passed, 1 some check failed, 2 a config doesn't load, a test fails or validation stops early.
 set -uo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,6 +40,11 @@ mkdir -p "$CACHE/reports"
 REPORT="$CACHE/reports/validate-$(date +%F-%H%M).txt"
 echo "== validate ($CACHE)"
 "${PY[@]}" "$SCRIPTS/validate.py" --cache "$CACHE" --no-matches "${PASS[@]}" > "$REPORT" 2>&1
+if [[ $? -ne 0 ]]; then
+  tail -5 "$REPORT"
+  echo "validate.py stopped early; the report is incomplete: $REPORT" >&2
+  exit 2
+fi
 
 # Per config: forms checked, forms that failed, and failed checks.
 awk '

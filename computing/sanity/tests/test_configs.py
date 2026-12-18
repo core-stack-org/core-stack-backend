@@ -142,11 +142,13 @@ class RunValidationTests(unittest.TestCase):
                 pd.DataFrame().to_excel(writer, sheet_name="empty", index=False)
                 pd.DataFrame({"x": [1]}).to_excel(writer, sheet_name="गाँव", index=False)
                 pd.DataFrame({"Uid": [1], "uid": [2], "n": [3]}).to_excel(writer, sheet_name="dupes", index=False)
+                pd.DataFrame({"uid": ["a"], " ": [1]}).to_excel(writer, sheet_name="blank", index=False)
             reports = run_validation.run_excel_workbook_validation(path, ["dem"])
             self.assertEqual(reports["empty"]["report"]["status"], "PASSED")
             self.assertIn("note", reports["empty"]["report"])
             self.assertEqual(reports["गाँव"]["report"]["status"], "PASSED")
             self.assertEqual(reports["dupes"]["report"]["status"], "PASSED")
+            self.assertEqual(reports["blank"]["report"]["status"], "PASSED")
 
     def test_read_layer_keeps_dates_as_served(self):
         # GDAL would otherwise turn an all-ISO column into "2024-10-29T16:12:59.800000".

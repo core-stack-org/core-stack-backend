@@ -20,7 +20,7 @@ import pandas as pd
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SKILL_DIR.parents[2]
 CONFIG_DIR = REPO_DIR / "computing" / "sanity" / "configs"
-DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity"
+DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity-latest"
 
 sys.path.insert(0, str(REPO_DIR / "computing" / "sanity"))
 logging.disable(logging.CRITICAL)

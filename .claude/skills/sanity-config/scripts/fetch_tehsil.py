@@ -41,7 +41,7 @@ from api_key import SETUP_HINT, resolve_api_key  # noqa: E402
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SKILL_DIR.parents[2]
 CONFIG_DIR = REPO_DIR / "computing" / "sanity" / "configs"
-DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity"
+DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity-latest"
 GEOSERVER_WFS = (
     "https://geoserver.core-stack.org:8443/geoserver/{workspace}/ows?service=WFS"
     "&version=1.0.0&request=GetFeature&typeName={workspace}:{name}"

@@ -395,6 +395,27 @@ def _distinct(run: _Run, rule: Rule, entries: List[str]) -> None:
         run.add(rule.name, "distinct", True, ", ".join(str(c) for c in cols))
 
 
+# Numeric text: a plain decimal number. "1_000", "inf" and "nan" aren't, and
+# text with a leading zero ("09") is a code.
+NUMERIC_TEXT = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+CODE_TEXT = re.compile(r"^[+-]?0\d")
+
+
+def _text_numbers(text: pd.Series) -> pd.Series:
+    """Each stripped text value as a number, or NaN when it isn't numeric text."""
+    ok = text.str.fullmatch(NUMERIC_TEXT).fillna(False).astype(bool) & ~text.str.match(CODE_TEXT).fillna(False).astype(bool)
+    return pd.to_numeric(text.where(ok), errors="coerce").astype(float)
+
+
+def _each_number(series: pd.Series, kinds: pd.Series) -> pd.Series:
+    """Numbers as they are, numeric text converted; NaN for everything else."""
+    out = _numbers(series, kinds)
+    strings = kinds == STRING
+    if strings.any():
+        out[strings] = _text_numbers(series[strings].astype(str).str.strip())
+    return out
+
+
 def _as_numbers(series: pd.Series, kinds: pd.Series, skip: Optional[pd.Series] = None) -> Optional[pd.Series]:
     """
     The column as numbers when every non-null value outside skip (e.g. an
@@ -413,11 +434,8 @@ def _as_numbers(series: pd.Series, kinds: pd.Series, skip: Optional[pd.Series] =
         return pd.Series(np.nan, index=series.index)
     if (kinds[present] == BOOLEAN).any():
         return None
-    text = series[present].astype(str).str.strip()
-    if text.str.match(r"^-?0\d").any():
-        return None
-    numbers = pd.to_numeric(text, errors="coerce")
-    if not numbers.notna().all():
+    numbers = _text_numbers(series[present].astype(str).str.strip())
+    if numbers.isna().any():
         return None
     out = pd.Series(np.nan, index=series.index)
     out[present] = numbers
@@ -475,26 +493,43 @@ def _expression(run: _Run, rule: Rule, expr: Expression) -> None:
         for group in expr.compared_groups:
             if all(numbers[i] is not None for i in group):
                 as_number |= group
-        frame = {}
         usable = pd.Series(True, index=run.df.index)
-        for i, col in enumerate(cols):
+        for col in cols:
             usable &= run.kinds(col) != NULL
             if ignore:
                 usable &= ~run.ignored(col, ignore)
-            frame[f"_c{i}"] = numbers[i] if i in as_number else run.df[col]
+        frame = {}
+        broken = pd.Series(False, index=run.df.index)
+        not_numbers = []
+        for i, col in enumerate(cols):
+            if i in as_number:
+                frame[f"_c{i}"] = numbers[i]
+            elif i in expr.numeric_slots:
+                # Used as a number but not all numbers: convert what converts,
+                # and the rest can't be evaluated.
+                converted = _each_number(run.df[col], run.kinds(col))
+                bad = usable & converted.isna()
+                if bad.any():
+                    not_numbers.append(str(col))
+                broken |= bad
+                frame[f"_c{i}"] = converted
+            else:
+                frame[f"_c{i}"] = run.df[col]
         text = expr.render([f"_c{i}" for i in range(len(names))])
         data = pd.DataFrame(frame, index=run.df.index)
         shown = expr.source if not suffix else _fill_source(expr, suffix)
-        outcome, _ = _evaluate(data, text, usable)
-        broken = pd.Series(False, index=run.df.index)
+        problem = f"not a number in {', '.join(not_numbers)}" if not_numbers else None
+        outcome, _ = _evaluate(data, text, usable & ~broken)
         if outcome is None:
             numeric_cols = [f"_c{i}" for i in range(len(names))
                             if i in expr.numeric_slots or any(i in g for g in expr.compared_groups)]
-            outcome, broken, problem = _evaluate_rows(data, text, usable, numeric_cols)
-            if broken.any():
-                run.add(rule.name, "expression", False, label, mask=broken,
-                        message=f"{int(broken.sum())} rows can't be evaluated ({problem}): {shown}",
-                        columns=cols)
+            outcome, more, row_problem = _evaluate_rows(data, text, usable & ~broken, numeric_cols)
+            broken |= more
+            problem = problem or row_problem
+        if broken.any():
+            run.add(rule.name, "expression", False, label, mask=broken,
+                    message=f"{int(broken.sum())} rows can't be evaluated ({problem}): {shown}",
+                    columns=cols)
         invalid = usable & ~broken & ~outcome.eq(True)
         if not broken.any() or invalid.any():
             run.add(rule.name, "expression", not invalid.any(), label, mask=invalid,
@@ -522,12 +557,8 @@ def _evaluate(data: pd.DataFrame, text: str, usable: pd.Series):
 def _row_number(value: Any) -> Any:
     """Numeric text as a number (not codes like "09"); anything else unchanged."""
     if isinstance(value, str):
-        text = value.strip()
-        if text and not re.match(r"^-?0\d", text):
-            try:
-                return float(text)
-            except ValueError:
-                return value
+        number = _text_numbers(pd.Series([value.strip()])).iloc[0]
+        return value if pd.isna(number) else float(number)
     return value
 
 
@@ -594,9 +625,12 @@ def _column_checks(run: _Run, rule: Rule, col: str) -> None:
                 ok = kinds == BOOLEAN
             bad = present & ~ok
             found = _describe_kinds(kinds[bad])
-            if value == "integer":
-                fractions = int((bad & (kinds == NUMBER)).sum())
-                found = found.replace(f"{fractions} number", f"{fractions} number with a fraction", 1) if fractions else found
+            fractions = int((bad & (kinds == NUMBER)).sum()) if value == "integer" else 0
+            if fractions:
+                rest = _describe_kinds(kinds[bad & (kinds != NUMBER)])
+                found = ", ".join(
+                    p for p in (f"{fractions} number{'s' if fractions != 1 else ''} with a fraction", rest) if p
+                )
             if value == "date":
                 formats = options.get("date_formats")
                 expected = f"dates in {_short_list(formats)}" if formats else "ISO 8601 dates"

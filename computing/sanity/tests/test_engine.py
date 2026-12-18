@@ -71,6 +71,9 @@ class ColumnCheckTests(unittest.TestCase):
         ])
         bad = {(r["rule"], r["field"]): r["invalid_count"] for r in failed(report)}
         self.assertEqual(bad, {("s", "s"): 1, ("uid", "n"): 1})
+        df = pd.DataFrame({"uid": list("abc"), "i": [1.5, 2.5, "x"]})
+        report = run(df, [col("i", {"data_type": "integer"})])
+        self.assertIn("found: 2 numbers with a fraction, 1 string", failed(report)[0]["message"])
 
     def test_date_defaults_to_iso_8601(self):
         df = pd.DataFrame({"uid": list("abcdefg"), "d": [
@@ -134,6 +137,10 @@ class ColumnCheckTests(unittest.TestCase):
         bad = {tuple(r["invalid_ids"]): r["message"] for r in failed(report)}
         self.assertEqual(sorted(bad), [("c",), ("d",)])
         self.assertIn("can't be evaluated", bad[("c",)])
+        # Underscores, "inf" and "nan" aren't numeric text, so ids stay text.
+        df = pd.DataFrame({"uid": list("abc"), "x": ["12_305795", "inf", "5"], "y": ["1_2305795", "nan", "5"]})
+        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "x != y"}])
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])
 
     def test_not_null_counts_blank(self):
         df = pd.DataFrame({"uid": list("abcd"), "name": ["x", "", "  ", None]})
