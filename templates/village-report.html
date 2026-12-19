@@ -216,6 +216,15 @@
                     <span class="font-semibold" style="color: var(--primary-dark);">Village ID:</span>
                     <span>{{ village_id }}</span>
                 </div>
+                {% if location_codes %}
+                <div class="mt-2 flex flex-wrap gap-4 items-center">
+                    <span><strong style="color: var(--primary-dark);">Plus Code (OLC):</strong> <code>{{ location_codes.olc_locality|default:location_codes.olc }}</code> ({{ location_codes.olc }})</span>
+                    {% if location_codes.digipin_display %}
+                    <span><strong style="color: var(--primary-dark);">DIGIPIN:</strong> <code>{{ location_codes.digipin_display }}</code></span>
+                    {% endif %}
+                    <span><strong style="color: var(--primary-dark);">CoRE Stack:</strong> <code>{{ location_codes.core_stack_code }}</code></span>
+                </div>
+                {% endif %}
             </div>
 
             <!-- Map Container -->

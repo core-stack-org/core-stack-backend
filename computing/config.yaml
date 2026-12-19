@@ -947,3 +947,45 @@ derived_layers:
       geoserver_workspace: high_wind_rt_re
       geoserver_layer: "{district}_{block}_high_wind_rt_re"
       layer_type: vector
+
+    - name: generate_pm25
+      filename: "pm25_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/pm25/{filename}"
+      geoserver_workspace: pm25
+      geoserver_layer: "pm25_{district}_{block}"
+      layer_type: vector
+
+    - name: generate_rwi
+      filename: "rwi_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/rwi/{filename}"
+      geoserver_workspace: rwi
+      geoserver_layer: "rwi_{district}_{block}"
+      layer_type: vector
+
+    - name: generate_viirs_nightlights
+      filename: "viirs_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/viirs_nightlights/{filename}"
+      geoserver_workspace: viirs_nightlights
+      geoserver_layer: "viirs_{district}_{block}"
+      layer_type: vector
+
+    - name: generate_vcf_forest
+      filename: "vcf_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/vcf_forest/{filename}"
+      geoserver_workspace: vcf_forest
+      geoserver_layer: "vcf_{district}_{block}"
+      layer_type: vector
+
+    - name: generate_secc_consumption
+      filename: "secc_cons_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/secc_consumption/{filename}"
+      geoserver_workspace: secc_consumption
+      geoserver_layer: "secc_cons_{district}_{block}"
+      layer_type: vector
+
+    - name: generate_economic_census
+      filename: "ec13_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/economic_census13/{filename}"
+      geoserver_workspace: economic_census
+      geoserver_layer: "ec13_{district}_{block}"
+      layer_type: vector

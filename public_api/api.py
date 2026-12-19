@@ -3,6 +3,12 @@ from datetime import datetime, timezone
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.http import FileResponse, HttpResponse, JsonResponse
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
+from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework import status
@@ -28,7 +34,7 @@ from .views import (
     filter_village_feature_collection,
     village_rows_to_feature_collection,
 )
-from utilities.auth_check_decorator import api_security_check, validate_jwt
+from utilities.auth_check_decorator import api_security_check, validate_api_key, validate_jwt
 from drf_yasg.utils import swagger_auto_schema
 from .swagger_schemas import (
     admin_by_latlon_schema,
@@ -60,6 +66,40 @@ from .swagger_schemas import (
     batch_mws_by_latlon_schema_v2,
     village_by_latlon_schema_v2,
     batch_village_by_latlon_schema_v2,
+    location_codes_schema_v2,
+    batch_location_codes_schema_v2,
+    resolve_location_code_schema_v2,
+    batch_resolve_location_code_schema_v2,
+    precompute_recommendations_schema_v2,
+    place_dossier_schema_v2,
+    batch_place_dossier_schema_v2,
+    data_catalog_schema_v2,
+    search_schema_v2,
+    search_post_schema_v2,
+    nearby_schema_v2,
+    nearby_post_schema_v2,
+)
+from .place_dossier import (
+    batch_build_place_dossiers,
+    build_data_catalog,
+    build_place_dossier,
+    render_place_dossier_csv,
+)
+from .location_code_service import (
+    batch_resolve_location_codes,
+    build_point_codes_with_admin,
+    canonicalize_soi_admin_params,
+    encode_entity_location_codes,
+    enrich_geojson_with_location_codes,
+    get_precompute_recommendations,
+    get_tehsil_reference_point,
+    record_geography_demand,
+    resolve_location_code_full,
+    resolve_request_coordinates,
+)
+from utilities.location_codes import (
+    build_point_location_codes,
+    build_polygon_location_codes,
 )
 from .batch_lookup import (
     batch_lookup_admin_by_latlon,
@@ -229,14 +269,21 @@ def _success_response_v2(data, http_status=status.HTTP_200_OK, request=None):
     """data is already an Open-Meteo inner block (e.g. cached MWS fortnightly bundle)."""
     inner = legacy_hourly_to_fortnight_inner_block(data)
     req_params = echo_query_params(request) if request is not None else None
+    resolved_loc = getattr(request, "_resolved_location", None) if request is not None else None
+    if resolved_loc:
+        req_params = {**(req_params or {}), "resolved_location": resolved_loc}
     return Response(
         success_envelope(inner, request_params=req_params), status=http_status
     )
 
 
 def _v2_ok(payload, request):
+    req_params = echo_query_params(request) if request is not None else None
+    resolved_loc = getattr(request, "_resolved_location", None) if request is not None else None
+    if resolved_loc:
+        req_params = {**(req_params or {}), "resolved_location": resolved_loc}
     return Response(
-        success_envelope(payload, request_params=echo_query_params(request)),
+        success_envelope(payload, request_params=req_params),
         status=status.HTTP_200_OK,
     )
 
@@ -289,14 +336,35 @@ def _can_regenerate(request):
 def _normalize_geo_params(request):
     state_raw = _get_required_query_param(request, "state")
     district_raw = _get_required_query_param(request, "district")
-    tehsil_raw = _get_required_query_param(request, "tehsil")
-    if not state_raw or not district_raw or not tehsil_raw:
-        return None, None, None
-    return (
-        valid_gee_text(state_raw.lower()),
-        valid_gee_text(district_raw.lower()),
-        valid_gee_text(tehsil_raw.lower()),
+    tehsil_raw = _get_required_query_param(request, "tehsil") or _get_required_query_param(
+        request, "block"
     )
+    if not tehsil_raw or not (state_raw or district_raw):
+        return None, None, None
+
+    # Allow raw traversal/invalid characters to be caught by is_valid_string checks downstream
+    for raw_v in (state_raw, district_raw, tehsil_raw):
+        if raw_v and not is_valid_string(raw_v):
+            setattr(request, "_geo_verified", False)
+            setattr(request, "_geo_suggestions", [])
+            return (
+                valid_gee_text(state_raw.lower()) if state_raw else None,
+                valid_gee_text(district_raw.lower()) if district_raw else None,
+                valid_gee_text(tehsil_raw.lower()),
+            )
+
+    st_slug, dt_slug, th_slug, verified, res_meta, suggestions = canonicalize_soi_admin_params(
+        state=state_raw,
+        district=district_raw,
+        tehsil=tehsil_raw,
+    )
+    setattr(request, "_geo_verified", verified)
+    setattr(request, "_geo_suggestions", suggestions)
+    if res_meta:
+        setattr(request, "_resolved_location", res_meta)
+    if not (st_slug and dt_slug and th_slug):
+        return None, None, None
+    return st_slug, dt_slug, th_slug
 
 
 def _normalize_external_result(result, default_error="Unable to process request"):
@@ -319,32 +387,15 @@ def _normalize_external_result(result, default_error="Unable to process request"
 @api_security_check(auth_type="API_key")
 def get_admin_details_by_lat_lon(request):
     """
-    v1: raw admin details for the given coordinates.
+    v1: raw admin details for the given coordinates or location code (OLC / DIGIPIN).
     """
     try:
-        lat_param = request.query_params.get("latitude")
-        lon_param = request.query_params.get("longitude")
-
-        if lat_param is None or lon_param is None:
+        lat, lon, _parsed_code, err_msg, _err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
             return Response(
-                {"error": "Both 'latitude' and 'longitude' parameters are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            lat = float(lat_param)
-            lon = float(lon_param)
-        except (ValueError, TypeError):
-            return Response(
-                {"error": "Latitude and longitude must be valid numbers(float)."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return Response(
-                {
-                    "error": "Latitude must be between -90 and 90, longitude must be between -180 and 180."
-                },
+                {"error": err_msg},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -365,34 +416,17 @@ def get_admin_details_by_lat_lon(request):
 @api_security_check(auth_type="API_key")
 def get_mws_by_lat_lon(request):
     """
-    v1: raw MWS id lookup for the given coordinates.
+    v1: raw MWS id lookup for the given coordinates or location code (OLC / DIGIPIN).
     """
     print("Inside Get mws id by lat lon layer API")
     try:
-        lat_param = request.query_params.get("latitude")
-        lon_param = request.query_params.get("longitude")
-
-        if lat_param is None or lon_param is None:
+        lat, lon, _parsed_code, err_msg, _err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
             return Response(
-                {"error": "Both 'latitude' and 'longitude' parameters are required."},
+                {"error": err_msg},
                 status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            lat = float(lat_param)
-            lon = float(lon_param)
-        except (ValueError, TypeError):
-            return Response(
-                {"error": "Latitude and longitude must be valid numbers(float)."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return Response(
-                {
-                    "error": "Latitude must be between -90 and 90, longitude must be between -180 and 180."
-                },
-                status=400,
             )
         return get_mws_id_by_lat_lon(lon, lat)
     except Exception as e:
@@ -797,9 +831,7 @@ def get_mws_geometries(request):
     """
     print("Inside get MWS geometries")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        tehsil = valid_gee_text(request.query_params.get("tehsil", "").lower())
+        state, district, tehsil = _normalize_geo_params(request)
 
         if not all([state, district, tehsil]):
             return Response(
@@ -831,9 +863,7 @@ def get_village_geometries_api(request):
     """
     print("Inside get Village geometries")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        tehsil = valid_gee_text(request.query_params.get("tehsil", "").lower())
+        state, district, tehsil = _normalize_geo_params(request)
 
         if not all([state, district, tehsil]):
             return Response(
@@ -915,28 +945,14 @@ def get_admin_details_by_lat_lon_v2(request):
                 return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
             return _v2_batch_json_response(payload)
 
-        lat_param = request.query_params.get("latitude")
-        lon_param = request.query_params.get("longitude")
-
-        if lat_param is None or lon_param is None:
+        lat, lon, _parsed_code, err_msg, err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
             return _error_response(
-                "Both 'latitude' and 'longitude' parameters are required.",
+                err_msg,
                 status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            lat = float(lat_param)
-            lon = float(lon_param)
-        except (ValueError, TypeError):
-            return _error_response(
-                "Latitude and longitude must be valid numbers(float).",
-                status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return _error_response(
-                "Latitude must be between -90 and 90, longitude must be between -180 and 180.",
-                status.HTTP_400_BAD_REQUEST,
+                code=err_code if err_code == "INVALID_LOCATION_CODE" else None,
             )
 
         properties_list = get_location_info_by_lat_lon(lat, lon)
@@ -954,6 +970,11 @@ def get_admin_details_by_lat_lon_v2(request):
                 code=data.get("code"),
             )
         payload = flat_admin_detail_payload(properties_list)
+        payload["admin_details"]["location_codes"] = build_point_codes_with_admin(
+            lat,
+            lon,
+            admin_details=payload["admin_details"],
+        )
         return _v2_ok(payload, request)
     except Exception as e:
         print(f"Error occurred: {e}")
@@ -983,28 +1004,14 @@ def get_mws_by_lat_lon_v2(request):
                 return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
             return _v2_batch_json_response(payload)
 
-        lat_param = request.query_params.get("latitude")
-        lon_param = request.query_params.get("longitude")
-
-        if lat_param is None or lon_param is None:
+        lat, lon, _parsed_code, err_msg, err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
             return _error_response(
-                "Both 'latitude' and 'longitude' parameters are required.",
+                err_msg,
                 status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            lat = float(lat_param)
-            lon = float(lon_param)
-        except (ValueError, TypeError):
-            return _error_response(
-                "Latitude and longitude must be valid numbers(float).",
-                status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return _error_response(
-                "Latitude must be between -90 and 90, longitude must be between -180 and 180.",
-                status.HTTP_400_BAD_REQUEST,
+                code=err_code if err_code == "INVALID_LOCATION_CODE" else None,
             )
         data = get_mws_id_by_lat_lon(lon, lat)
         if isinstance(data, Response):
@@ -1021,6 +1028,13 @@ def get_mws_by_lat_lon_v2(request):
                 code=payload.get("code"),
             )
         payload = flat_mws_by_latlon_payload(data)
+        payload["mws_details"]["location_codes"] = build_point_codes_with_admin(
+            lat,
+            lon,
+            admin_details=payload["mws_details"],
+            entity_type="mws",
+            entity_id=payload["mws_details"].get("uid"),
+        )
         return _v2_ok(payload, request)
     except Exception as e:
         print("Exception while getting the mws_id by lat long", str(e))
@@ -1049,28 +1063,14 @@ def get_village_by_lat_lon_v2(request):
                 return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
             return _v2_batch_json_response(payload)
 
-        lat_param = request.query_params.get("latitude")
-        lon_param = request.query_params.get("longitude")
-
-        if lat_param is None or lon_param is None:
+        lat, lon, _parsed_code, err_msg, err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
             return _error_response(
-                "Both 'latitude' and 'longitude' parameters are required.",
+                err_msg,
                 status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            lat = float(lat_param)
-            lon = float(lon_param)
-        except (ValueError, TypeError):
-            return _error_response(
-                "Latitude and longitude must be valid numbers(float).",
-                status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            return _error_response(
-                "Latitude must be between -90 and 90, longitude must be between -180 and 180.",
-                status.HTTP_400_BAD_REQUEST,
+                code=err_code if err_code == "INVALID_LOCATION_CODE" else None,
             )
 
         payload, err_msg, err_code, http_code = lookup_village_by_latlon(lat, lon)
@@ -1246,9 +1246,25 @@ def generate_tehsil_data_v2(request):
 
         file_path, file_exists = excel_file_exists(state, district, tehsil)
         if not file_exists:
+            if not getattr(request, "_geo_verified", False):
+                sugg = getattr(request, "_geo_suggestions", None) or []
+                return _error_response(
+                    f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                    status.HTTP_404_NOT_FOUND,
+                    details={"suggestions": sugg} if sugg else None,
+                    code="UNKNOWN_LOCATION",
+                )
+            record_geography_demand(
+                state,
+                district,
+                tehsil,
+                artifact_type="tehsil_excel",
+                sample_query={"endpoint": "get_tehsil_data_v2"},
+            )
             return _error_response(
                 "Data not found for this state, district, tehsil",
                 status.HTTP_404_NOT_FOUND,
+                details={"precompute_queued": True},
                 code="DATA_NOT_GENERATED",
             )
 
@@ -1401,9 +1417,25 @@ def get_mws_json_by_kyl_indicator_v2(request):
 
         _, file_exists = excel_file_exists(state, district, tehsil)
         if not file_exists:
+            if not getattr(request, "_geo_verified", False):
+                sugg = getattr(request, "_geo_suggestions", None) or []
+                return _error_response(
+                    f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                    status.HTTP_404_NOT_FOUND,
+                    details={"suggestions": sugg} if sugg else None,
+                    code="UNKNOWN_LOCATION",
+                )
+            record_geography_demand(
+                state,
+                district,
+                tehsil,
+                artifact_type="tehsil_excel",
+                sample_query={"endpoint": "get_mws_kyl_indicators_v2", "mws_id": mws_id},
+            )
             return _error_response(
                 "Data not found for this state, district, tehsil.",
                 status.HTTP_404_NOT_FOUND,
+                details={"precompute_queued": True},
                 code="DATA_NOT_GENERATED",
             )
 
@@ -1578,14 +1610,54 @@ def get_mws_geometries_v2(request):
                 status.HTTP_400_BAD_REQUEST,
             )
 
+        include_codes = _parse_bool_flag(request.query_params.get("include_codes", ""))
+        adaptive_codes = (
+            True
+            if request.query_params.get("adaptive_codes") is None
+            else _parse_bool_flag(request.query_params.get("adaptive_codes"))
+        )
+        olc_res_list = _parse_int_list_param(request.query_params.get("olc_resolutions"))
+        dp_lvl_list = _parse_int_list_param(request.query_params.get("digipin_levels"))
+        max_code_cells = _parse_clamped_int(
+            request.query_params.get("max_code_cells"), default=32, low=4, high=500
+        )
+
         if mws_id is None:
             ok, geojson_or_err = get_mws_geometries_data(state, district, tehsil)
             if ok:
+                if include_codes:
+                    geojson_or_err = enrich_geojson_with_location_codes(
+                        geojson_or_err,
+                        entity_type="mws",
+                        state=state,
+                        district=district,
+                        tehsil=tehsil,
+                        include_full_coverage=True,
+                        requested_olc_resolutions=olc_res_list,
+                        requested_digipin_levels=dp_lvl_list,
+                        adaptive=adaptive_codes,
+                        max_cells=max_code_cells,
+                    )
                 return _v2_ok(geojson_or_err, request)
             result, error_response = get_mws_geometry(
                 state, district, tehsil, mws_id=None
             )
             if error_response:
+                if not getattr(request, "_geo_verified", False):
+                    sugg = getattr(request, "_geo_suggestions", None) or []
+                    return _error_response(
+                        f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                        status.HTTP_404_NOT_FOUND,
+                        details={"suggestions": sugg} if sugg else None,
+                        code="UNKNOWN_LOCATION",
+                    )
+                record_geography_demand(
+                    state,
+                    district,
+                    tehsil,
+                    artifact_type="mws_geometries",
+                    sample_query={"endpoint": "get_mws_geometries_v2"},
+                )
                 err_payload = (
                     error_response.data if hasattr(error_response, "data") else {}
                 )
@@ -1603,6 +1675,19 @@ def get_mws_geometries_v2(request):
                     err_message,
                     error_response.status_code,
                     details=err_payload,
+                )
+            if include_codes and isinstance(result, dict):
+                result = enrich_geojson_with_location_codes(
+                    result,
+                    entity_type="mws",
+                    state=state,
+                    district=district,
+                    tehsil=tehsil,
+                    include_full_coverage=True,
+                    requested_olc_resolutions=olc_res_list,
+                    requested_digipin_levels=dp_lvl_list,
+                    adaptive=adaptive_codes,
+                    max_cells=max_code_cells,
                 )
             return _v2_ok(result, request)
 
@@ -1624,6 +1709,29 @@ def get_mws_geometries_v2(request):
             )
 
         payload = flat_mws_geometry_payload(result)
+        raw_geom = (payload.get("mws_geometry") or {}).get("geometry")
+        if raw_geom:
+            try:
+                ref = get_tehsil_reference_point(state, district, tehsil)
+                ref_lat, ref_lon, ref_label = ref if ref else (None, None, None)
+                payload["mws_geometry"]["location_codes"] = build_polygon_location_codes(
+                    raw_geom,
+                    include_full_coverage=include_codes,
+                    requested_olc_resolutions=olc_res_list,
+                    requested_digipin_levels=dp_lvl_list,
+                    adaptive=adaptive_codes,
+                    max_cells=max_code_cells,
+                    entity_type="mws",
+                    entity_id=mws_id,
+                    state=state,
+                    district=district,
+                    tehsil=tehsil,
+                    ref_lat=ref_lat,
+                    ref_lon=ref_lon,
+                    ref_locality=ref_label,
+                )
+            except Exception:
+                pass
         return _v2_ok(payload, request)
     except Exception as e:
         print(f"Error in get_mws_geometries: {str(e)}")
@@ -1663,6 +1771,18 @@ def get_village_geometries_api_v2(request):
                 status.HTTP_400_BAD_REQUEST,
             )
 
+        include_codes = _parse_bool_flag(request.query_params.get("include_codes", ""))
+        adaptive_codes = (
+            True
+            if request.query_params.get("adaptive_codes") is None
+            else _parse_bool_flag(request.query_params.get("adaptive_codes"))
+        )
+        olc_res_list = _parse_int_list_param(request.query_params.get("olc_resolutions"))
+        dp_lvl_list = _parse_int_list_param(request.query_params.get("digipin_levels"))
+        max_code_cells = _parse_clamped_int(
+            request.query_params.get("max_code_cells"), default=32, low=4, high=500
+        )
+
         success, result = get_village_geometries_data(state, district, tehsil)
         if success:
             geojson = filter_village_feature_collection(result, village_id)
@@ -1671,12 +1791,40 @@ def get_village_geometries_api_v2(request):
                     "Village not found for the given village_id.",
                     status.HTTP_404_NOT_FOUND,
                 )
+            if include_codes or village_id is not None:
+                geojson = enrich_geojson_with_location_codes(
+                    geojson,
+                    entity_type="village",
+                    state=state,
+                    district=district,
+                    tehsil=tehsil,
+                    include_full_coverage=include_codes,
+                    requested_olc_resolutions=olc_res_list,
+                    requested_digipin_levels=dp_lvl_list,
+                    adaptive=adaptive_codes,
+                    max_cells=max_code_cells,
+                )
             return _v2_ok(geojson, request)
 
         rows, error_response = get_village_geometries(
             state, district, tehsil, village_id=village_id
         )
         if error_response:
+            if not getattr(request, "_geo_verified", False):
+                sugg = getattr(request, "_geo_suggestions", None) or []
+                return _error_response(
+                    f"Unknown location state={state!r}, district={district!r}, tehsil={tehsil!r}.",
+                    status.HTTP_404_NOT_FOUND,
+                    details={"suggestions": sugg} if sugg else None,
+                    code="UNKNOWN_LOCATION",
+                )
+            record_geography_demand(
+                state,
+                district,
+                tehsil,
+                artifact_type="village_geometries",
+                sample_query={"endpoint": "get_village_geometries_v2", "village_id": village_id},
+            )
             err_payload = (
                 error_response.data if hasattr(error_response, "data") else {}
             )
@@ -1695,7 +1843,21 @@ def get_village_geometries_api_v2(request):
                 details=err_payload,
             )
 
-        return _v2_ok(village_rows_to_feature_collection(rows), request)
+        fc = village_rows_to_feature_collection(rows)
+        if include_codes or village_id is not None:
+            fc = enrich_geojson_with_location_codes(
+                fc,
+                entity_type="village",
+                state=state,
+                district=district,
+                tehsil=tehsil,
+                include_full_coverage=include_codes,
+                requested_olc_resolutions=olc_res_list,
+                requested_digipin_levels=dp_lvl_list,
+                adaptive=adaptive_codes,
+                max_cells=max_code_cells,
+            )
+        return _v2_ok(fc, request)
     except Exception as e:
         print(f"Error in get_village_geometries_api: {str(e)}")
         return _error_response(
@@ -2004,6 +2166,435 @@ def describe_basin_v2(request):
         )
 
 
+def _parse_int_list_param(raw_value):
+    if raw_value is None or str(raw_value).strip() == "":
+        return None
+    out = []
+    for token in str(raw_value).split(","):
+        tok = token.strip()
+        if tok:
+            out.append(int(tok))
+    return out or None
+
+
+def _parse_clamped_int(raw_value, *, default: int, low: int, high: int) -> int:
+    if raw_value is None or str(raw_value).strip() == "":
+        return default
+    val = int(str(raw_value).strip())
+    return max(low, min(high, val))
+
+
+@swagger_auto_schema(**location_codes_schema_v2)
+@swagger_auto_schema(**batch_location_codes_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
+def location_codes_v2(request):
+    """
+    v2: Encode coordinates, codes, GeoJSON geometries, or named CoRE Stack entities
+    into multi-resolution Open Location Codes (Plus Codes) and India Post DIGIPINs.
+    """
+    try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            items = body.get("items")
+            if not isinstance(items, list) or len(items) == 0:
+                return _error_response(
+                    "'items' must be a non-empty list of coordinate, code, or geometry objects.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            if len(items) > 500:
+                return _error_response(
+                    "Maximum 500 items allowed per batch request.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            adaptive = bool(body.get("adaptive", True))
+            max_cells = _parse_clamped_int(
+                body.get("max_cells"), default=64, low=4, high=500
+            )
+            olc_res = body.get("olc_resolutions")
+            dp_lvls = body.get("digipin_levels")
+
+            results = []
+            ok_count = 0
+            err_count = 0
+            for idx, item in enumerate(items):
+                if not isinstance(item, dict):
+                    err_count += 1
+                    results.append(
+                        {
+                            "id": str(idx),
+                            "status": "error",
+                            "error": "Item must be an object.",
+                        }
+                    )
+                    continue
+                item_id = item.get("id", str(idx))
+                if item.get("geometry"):
+                    try:
+                        codes = build_polygon_location_codes(
+                            item["geometry"],
+                            include_full_coverage=True,
+                            requested_olc_resolutions=olc_res,
+                            requested_digipin_levels=dp_lvls,
+                            adaptive=adaptive,
+                            max_cells=max_cells,
+                            entity_type=item.get("entity_type"),
+                            entity_id=item.get("entity_id"),
+                            entity_name=item.get("entity_name"),
+                            state=item.get("state"),
+                            district=item.get("district"),
+                            tehsil=item.get("tehsil"),
+                            village=item.get("village"),
+                        )
+                        ok_count += 1
+                        results.append(
+                            {"id": item_id, "status": "ok", "location_codes": codes}
+                        )
+                    except Exception as exc:
+                        err_count += 1
+                        results.append(
+                            {"id": item_id, "status": "error", "error": str(exc)}
+                        )
+                    continue
+
+                lat, lon, _parsed, err_msg, err_code = resolve_request_coordinates(item)
+                if err_msg is not None:
+                    err_count += 1
+                    results.append(
+                        {
+                            "id": item_id,
+                            "status": "error",
+                            "code": err_code,
+                            "error": err_msg,
+                        }
+                    )
+                    continue
+
+                codes = build_point_codes_with_admin(
+                    lat,
+                    lon,
+                    admin_details={
+                        "State": item.get("state"),
+                        "District": item.get("district"),
+                        "Tehsil": item.get("tehsil"),
+                    },
+                    entity_type=item.get("entity_type"),
+                    entity_id=item.get("entity_id"),
+                    entity_name=item.get("entity_name"),
+                    village=item.get("village"),
+                )
+                ok_count += 1
+                results.append(
+                    {
+                        "id": item_id,
+                        "status": "ok",
+                        "latitude": round(lat, 6),
+                        "longitude": round(lon, 6),
+                        "location_codes": codes,
+                    }
+                )
+
+            return _v2_batch_json_response(
+                {
+                    "total_points": len(items),
+                    "resolved_count": ok_count,
+                    "error_count": err_count,
+                    "results": results,
+                }
+            )
+
+        # GET: named entity OR coordinate / code
+        try:
+            olc_res_list = _parse_int_list_param(
+                request.query_params.get("olc_resolutions")
+            )
+            dp_lvl_list = _parse_int_list_param(
+                request.query_params.get("digipin_levels")
+            )
+            max_cells = _parse_clamped_int(
+                request.query_params.get("max_cells"), default=64, low=4, high=500
+            )
+        except ValueError:
+            return _error_response(
+                "Invalid integer resolution or max_cells parameter.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        adaptive = (
+            True
+            if request.query_params.get("adaptive") is None
+            else _parse_bool_flag(request.query_params.get("adaptive"))
+        )
+        entity_type = _get_required_query_param(request, "entity_type")
+        if entity_type:
+            payload, err_msg, err_code, http_code = encode_entity_location_codes(
+                entity_type=entity_type,
+                state=_get_required_query_param(request, "state"),
+                district=_get_required_query_param(request, "district"),
+                tehsil=_get_required_query_param(request, "tehsil")
+                or _get_required_query_param(request, "block"),
+                entity_id=_get_required_query_param(request, "entity_id")
+                or _get_required_query_param(request, "mws_id")
+                or _get_required_query_param(request, "village_id")
+                or _get_required_query_param(request, "uid"),
+                olc_resolutions=olc_res_list,
+                digipin_levels=dp_lvl_list,
+                adaptive=adaptive,
+                max_cells=max_cells,
+            )
+            if payload is None:
+                return _error_response(err_msg or "Entity lookup failed.", http_code, code=err_code)
+            return _v2_ok(payload, request)
+
+        lat, lon, parsed_code, err_msg, err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
+            return _error_response(
+                err_msg,
+                status.HTTP_400_BAD_REQUEST,
+                code=err_code,
+            )
+
+        admin_hint = {
+            "State": _get_required_query_param(request, "state"),
+            "District": _get_required_query_param(request, "district"),
+            "Tehsil": _get_required_query_param(request, "tehsil")
+            or _get_required_query_param(request, "block"),
+        }
+        codes = build_point_codes_with_admin(
+            lat,
+            lon,
+            admin_details=admin_hint if any(admin_hint.values()) else None,
+            entity_type=parsed_code.entity_type if parsed_code else None,
+            entity_id=parsed_code.entity_id if parsed_code else None,
+        )
+        return _v2_ok(
+            {
+                "latitude": round(lat, 6),
+                "longitude": round(lon, 6),
+                "decoded_input": parsed_code.to_dict() if parsed_code else None,
+                "location_codes": codes,
+            },
+            request,
+        )
+    except Exception as exc:
+        print(f"Exception in location_codes_v2: {exc}")
+        return _error_response(
+            "Internal server error while encoding location codes",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**resolve_location_code_schema_v2)
+@swagger_auto_schema(**batch_resolve_location_code_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
+def resolve_location_code_v2(request):
+    """
+    v2: Decode any OLC, locality short Plus Code, DIGIPIN (levels 1..10),
+    or CoRE Stack entity handle and resolve all matching CoRE Stack entities.
+    """
+    try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                payload = batch_resolve_location_codes(body)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+            envelope = {
+                "status": "success",
+                "error_message": None,
+                "request": {"code_count": payload["total_codes"]},
+                "data": payload,
+            }
+            response = Response(envelope, status=status.HTTP_200_OK)
+            response.accepted_renderer = JSONRenderer()
+            response.accepted_media_type = "application/json"
+            response.renderer_context = {}
+            return response
+
+        code_raw = (
+            _get_required_query_param(request, "code")
+            or _get_required_query_param(request, "olc")
+            or _get_required_query_param(request, "plus_code")
+            or _get_required_query_param(request, "digipin")
+        )
+        if not code_raw:
+            return _error_response(
+                "'code' (or 'olc'/'digipin') query parameter is required.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        include_wb = (
+            True
+            if request.query_params.get("include_waterbodies") is None
+            else _parse_bool_flag(request.query_params.get("include_waterbodies"))
+        )
+        wb_limit = _parse_clamped_int(
+            request.query_params.get("waterbody_limit"), default=5, low=1, high=50
+        )
+
+        payload, err_msg, err_code, http_code = resolve_location_code_full(
+            code_raw,
+            include_waterbodies=include_wb,
+            waterbody_limit=wb_limit,
+        )
+        if payload is None:
+            return _error_response(err_msg or "Invalid location code.", http_code, code=err_code)
+        if _parse_bool_flag(request.query_params.get("include_data", "")):
+            dossier, _d_err, _d_code, _d_http = build_place_dossier(request.query_params)
+            if dossier is not None:
+                payload = {**payload, "dossier": dossier}
+        return _v2_ok(payload, request)
+    except Exception as exc:
+        print(f"Exception in resolve_location_code_v2: {exc}")
+        return _error_response(
+            "Internal server error while resolving location code",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**precompute_recommendations_schema_v2)
+@api_security_check(auth_type="API_key")
+def precompute_recommendations_v2(request):
+    """
+    v2: Return ranked demand-driven geography precompute recommendations.
+    """
+    try:
+        state_raw = _get_required_query_param(request, "state")
+        status_raw = _get_required_query_param(request, "status")
+        artifact_raw = _get_required_query_param(request, "artifact_type")
+        try:
+            limit = _parse_clamped_int(
+                request.query_params.get("limit"), default=100, low=1, high=500
+            )
+        except ValueError:
+            return _error_response(
+                "'limit' must be an integer between 1 and 500.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        payload = get_precompute_recommendations(
+            state=state_raw,
+            status_filter=status_raw,
+            artifact_type=artifact_raw,
+            limit=limit,
+        )
+        return _v2_ok(payload, request)
+    except Exception as exc:
+        print(f"Exception in precompute_recommendations_v2: {exc}")
+        return _error_response(
+            "Internal server error while fetching precompute recommendations",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**place_dossier_schema_v2)
+@swagger_auto_schema(**batch_place_dossier_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
+def place_dossier_v2(request):
+    """
+    v2: One-call complete CoRE Stack Place Dossier (JSON or tidy CSV) from any
+    DIGIPIN, OLC/Plus Code, CoRE Stack handle, lat/lon, or admin/MWS query.
+    """
+    try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            if "items" in body:
+                try:
+                    payload = batch_build_place_dossiers(body)
+                except ValueError as exc:
+                    return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+                envelope = {
+                    "status": "success",
+                    "error_message": None,
+                    "request": {"item_count": payload["total_items"]},
+                    "data": payload,
+                }
+                response = Response(envelope, status=status.HTTP_200_OK)
+                response.accepted_renderer = JSONRenderer()
+                response.accepted_media_type = "application/json"
+                response.renderer_context = {}
+                return response
+
+            dossier, err_msg, err_code, http_code = build_place_dossier(body)
+            if dossier is None:
+                return _error_response(err_msg or "Place dossier lookup failed.", http_code, code=err_code)
+            return _v2_ok(dossier, request)
+
+        output_format = str(
+            request.query_params.get("output_format") or "json"
+        ).strip().lower()
+        if output_format not in ("json", "csv"):
+            return _error_response(
+                f"Invalid 'output_format' value '{output_format}'. Supported values: 'json', 'csv'.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        dossier, err_msg, err_code, http_code = build_place_dossier(request.query_params)
+        if dossier is None:
+            return _error_response(err_msg or "Place dossier lookup failed.", http_code, code=err_code)
+
+        if output_format == "csv":
+            csv_text = render_place_dossier_csv(dossier)
+            lc = dossier.get("location_codes") or {}
+            slug = str(lc.get("digipin") or lc.get("olc") or "place").replace("+", "_").replace(" ", "_")
+            resp = HttpResponse(csv_text, content_type="text/csv; charset=utf-8")
+            resp["Content-Disposition"] = f'attachment; filename="corestack_dossier_{slug}.csv"'
+            return resp
+
+        return _v2_ok(dossier, request)
+    except Exception as exc:
+        print(f"Exception in place_dossier_v2: {exc}")
+        return _error_response(
+            "Internal server error while building place dossier",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**data_catalog_schema_v2)
+@api_security_check(auth_type="API_key")
+def data_catalog_v2(request):
+    """
+    v2: Self-describing dataset, variable, and unit catalog backed by CoRE Stack's
+    data dictionaries.
+    """
+    try:
+        datasets_raw = request.query_params.getlist("dataset") or request.query_params.getlist("datasets")
+        search_raw = _get_required_query_param(request, "search")
+        detail_raw = _get_required_query_param(request, "detail")
+        payload = build_data_catalog(
+            datasets_raw=datasets_raw or None,
+            search_raw=search_raw,
+            detail=detail_raw,
+        )
+        return _v2_ok(payload, request)
+    except Exception as exc:
+        print(f"Exception in data_catalog_v2: {exc}")
+        return _error_response(
+            "Internal server error while reading data catalog",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
 def download_local_layer(request):
     """
     Serve a locally generated layer file using an HMAC-signed URL produced by
@@ -2116,3 +2707,239 @@ def query_local_layer(request):
         )
 
     return JsonResponse(geojson, status=status.HTTP_200_OK)
+
+
+def _attach_optional_api_key(request):
+    """Best-effort X-API-Key attribution without blocking unauthenticated public search clients."""
+    api_key = request.headers.get("X-API-Key")
+    if not api_key:
+        return
+    try:
+        is_valid, user_info = validate_api_key(api_key)
+        if is_valid:
+            request.auth_method = "API_key"
+            if isinstance(user_info, dict) and "id" in user_info:
+                from django.contrib.auth import get_user_model
+
+                User = get_user_model()
+                try:
+                    request.user = User.objects.get(id=user_info["id"])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def _search_param(request, body, *keys):
+    if body is not None:
+        for k in keys:
+            val = body.get(k)
+            if val is not None and str(val).strip() != "":
+                return val
+    for k in keys:
+        val = request.query_params.get(k)
+        if val is not None and str(val).strip() != "":
+            return val
+    return None
+
+
+@swagger_auto_schema(**search_schema_v2)
+@swagger_auto_schema(**search_post_schema_v2)
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def search_v2(request):
+    """
+    v2: Pan-India universal fuzzy, phonetic, alias, location-code, ID, and geospatial search.
+    """
+    _attach_optional_api_key(request)
+    try:
+        body = request.data if (request.method == "POST" and isinstance(request.data, dict)) else None
+        q = _search_param(request, body, "q", "query", "code") or ""
+        types = _search_param(request, body, "types", "type")
+        state = _search_param(request, body, "state", "state_name")
+        district = _search_param(request, body, "district", "district_name")
+        tehsil = _search_param(request, body, "tehsil", "tehsil_name", "block", "block_name")
+        near = _search_param(request, body, "near")
+        lat_raw = _search_param(request, body, "lat", "latitude")
+        lon_raw = _search_param(request, body, "lon", "lng", "longitude")
+        radius_raw = _search_param(request, body, "radius_km", "radius")
+        bbox_raw = _search_param(request, body, "bbox")
+        view_bbox_raw = _search_param(request, body, "view_bbox", "viewport_bbox")
+        bias_lat_raw = _search_param(request, body, "bias_lat")
+        bias_lon_raw = _search_param(request, body, "bias_lon")
+        zoom_raw = _search_param(request, body, "zoom", "zoom_level")
+        search_scope_raw = _search_param(request, body, "search_scope", "scope_mode")
+        soft_scope_raw = _search_param(request, body, "soft_scope")
+        limit_raw = _search_param(request, body, "limit")
+        inc_codes_raw = _search_param(request, body, "include_codes")
+        inc_nearby_raw = _search_param(request, body, "include_nearby")
+
+        try:
+            limit = _parse_clamped_int(limit_raw, default=15, low=1, high=100)
+            lat = float(lat_raw) if lat_raw is not None else None
+            lon = float(lon_raw) if lon_raw is not None else None
+            radius_km = float(radius_raw) if radius_raw is not None else None
+            bias_lat = float(bias_lat_raw) if bias_lat_raw is not None else None
+            bias_lon = float(bias_lon_raw) if bias_lon_raw is not None else None
+            zoom = float(zoom_raw) if zoom_raw is not None else None
+        except (TypeError, ValueError) as exc:
+            return _error_response(f"Invalid numeric search parameter: {exc}", status.HTTP_400_BAD_REQUEST)
+
+        include_codes = True if inc_codes_raw is None else _parse_bool_flag(inc_codes_raw)
+        include_nearby = True if inc_nearby_raw is None else _parse_bool_flag(inc_nearby_raw)
+        soft_scope = False if soft_scope_raw is None else _parse_bool_flag(soft_scope_raw)
+
+        from utilities.fuzzy_search import search_anything
+
+        try:
+            payload = search_anything(
+                str(q),
+                types=types,
+                state=str(state) if state is not None else None,
+                district=str(district) if district is not None else None,
+                tehsil=str(tehsil) if tehsil is not None else None,
+                near=str(near) if near is not None else None,
+                lat=lat,
+                lon=lon,
+                radius_km=radius_km,
+                bbox=bbox_raw,
+                view_bbox=view_bbox_raw,
+                bias_lat=bias_lat,
+                bias_lon=bias_lon,
+                zoom=zoom,
+                search_scope=str(search_scope_raw) if search_scope_raw is not None else None,
+                soft_scope=soft_scope,
+                limit=limit,
+                include_codes=include_codes,
+                include_nearby=include_nearby,
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+
+        return _v2_ok(payload, request)
+    except Exception as exc:
+        print(f"Exception in search_v2: {exc}")
+        return _error_response(
+            "Internal server error while executing search",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
+
+
+@swagger_auto_schema(**nearby_schema_v2)
+@swagger_auto_schema(**nearby_post_schema_v2)
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def nearby_v2(request):
+    """
+    v2: Return villages, GPs, MWS, waterbodies, PIN codes, and facilities near a point or anchor.
+    """
+    _attach_optional_api_key(request)
+    try:
+        body = request.data if (request.method == "POST" and isinstance(request.data, dict)) else None
+        q = _search_param(request, body, "q", "query")
+        near_anchor = _search_param(request, body, "near", "code", "location_code")
+        types = _search_param(request, body, "types", "type")
+        lat_raw = _search_param(request, body, "lat", "latitude")
+        lon_raw = _search_param(request, body, "lon", "lng", "longitude")
+        radius_raw = _search_param(request, body, "radius_km", "radius")
+        limit_raw = _search_param(request, body, "limit")
+        inc_codes_raw = _search_param(request, body, "include_codes")
+
+        try:
+            limit = _parse_clamped_int(limit_raw, default=25, low=1, high=100)
+            radius_km = float(radius_raw) if radius_raw is not None else 10.0
+            lat = float(lat_raw) if lat_raw is not None else None
+            lon = float(lon_raw) if lon_raw is not None else None
+        except (TypeError, ValueError) as exc:
+            return _error_response(f"Invalid numeric parameter: {exc}", status.HTTP_400_BAD_REQUEST)
+
+        include_codes = True if inc_codes_raw is None else _parse_bool_flag(inc_codes_raw)
+
+        from utilities.fuzzy_search import search_anything, search_nearby
+
+        anchor_label = None
+        parsed_query_payload = None
+        if lat is None or lon is None:
+            anchor_q = str(near_anchor or q or "").strip()
+            if not anchor_q:
+                return _error_response(
+                    "Provide 'lat' and 'lon' (or 'near'/'code'/'q') for nearby search.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            ares = search_anything(anchor_q, limit=3, include_codes=False, include_nearby=False)
+            pq_a = ares.get("parsed_query") or {}
+            parsed_query_payload = pq_a
+            if pq_a.get("query_kind") == "short_map_url":
+                warns = pq_a.get("warnings") or [
+                    "Shortened map URLs cannot be expanded offline; please paste coordinates, Plus Code, DIGIPIN, or place name."
+                ]
+                return _error_response(
+                    warns[0],
+                    status.HTTP_400_BAD_REQUEST,
+                    code="SHORT_MAP_URL_UNSUPPORTED",
+                )
+            if pq_a.get("offset_point"):
+                op = pq_a["offset_point"]
+                lat = float(op["lat"])
+                lon = float(op["lon"])
+                anchor_label = f"{op['distance_km']:g} km {op['direction']} of {pq_a.get('near_query') or anchor_q}"
+            elif pq_a.get("lat") is not None and pq_a.get("lon") is not None:
+                lat = float(pq_a["lat"])
+                lon = float(pq_a["lon"])
+            else:
+                acands = [r for r in (ares.get("results") or []) if r.get("centroid")]
+                if not acands:
+                    return _error_response(
+                        f"Could not resolve spatial anchor {anchor_q!r}.",
+                        status.HTTP_404_NOT_FOUND,
+                        code="UNKNOWN_LOCATION",
+                    )
+                lat = float(acands[0]["centroid"]["lat"])
+                lon = float(acands[0]["centroid"]["lon"])
+                anchor_label = str(acands[0].get("display_title") or acands[0].get("name"))
+            if near_anchor and q and near_anchor == anchor_q:
+                pass
+            elif anchor_q == q:
+                q = None
+        else:
+            from utilities.fuzzy_search import parse_universal_query
+
+            parsed_query_payload = parse_universal_query(
+                str(q or ""),
+                lat=lat,
+                lon=lon,
+                radius_km=radius_km,
+                types=types,
+            ).to_dict()
+
+        results = search_nearby(
+            lat,
+            lon,
+            radius_km=radius_km,
+            q=str(q) if q else None,
+            types=types,
+            limit=limit,
+            include_codes=include_codes,
+            anchor_label=anchor_label,
+        )
+        return _v2_ok(
+            {
+                "parsed_query": parsed_query_payload,
+                "center": {"lat": round(lat, 6), "lon": round(lon, 6)},
+                "radius_km": radius_km,
+                "anchor": anchor_label,
+                "returned": len(results),
+                "results": results,
+            },
+            request,
+        )
+    except Exception as exc:
+        print(f"Exception in nearby_v2: {exc}")
+        return _error_response(
+            "Internal server error while executing nearby search",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )

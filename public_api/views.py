@@ -155,11 +155,67 @@ def _get_soi_by_name(model, field_name, name, **filters):
     # "Sas Nagar (Sahibzada Ajit Singh Nagar)") whose normalized GEE slug
     # ("sas_nagar_sahibzada_ajit_singh_nagar") does not match iexact.
     target_slug = valid_gee_text(str(name or "").strip().lower())
+    qs_rows = list(model.objects.filter(**filters))
     if target_slug:
-        for obj in model.objects.filter(**filters):
+        for obj in qs_rows:
             raw_val = getattr(obj, field_name, None)
             if raw_val and valid_gee_text(str(raw_val).strip().lower()) == target_slug:
                 return obj
+
+    # High-confidence Indic fuzzy + alias fallback across queryset values
+    raw_query = str(name or "").replace("_", " ").strip()
+    if raw_query and qs_rows:
+        try:
+            from utilities.fuzzy_search.normalizer import (
+                INDIA_PLACE_ALIASES,
+                canonical_state_key,
+                normalize_name_bundle,
+            )
+            from utilities.fuzzy_search.scorer import score_string_similarity
+
+            is_state = model.__name__ == "StateSOI"
+            q_bundle = normalize_name_bundle(raw_query, include_state_abbreviations=is_state)
+            q_sk = canonical_state_key(raw_query) if is_state else ""
+            q_aliases = set(q_bundle.variants) | ({q_bundle.norm_name} if q_bundle.norm_name else set())
+
+            scored_objs = []
+            for obj in qs_rows:
+                raw_val = getattr(obj, field_name, None)
+                if not raw_val or not str(raw_val).strip():
+                    continue
+                cand_str = str(raw_val).strip()
+                c_bundle = normalize_name_bundle(cand_str, include_state_abbreviations=is_state)
+                sim = score_string_similarity(q_bundle, c_bundle)
+                sc = float(sim.score)
+                auto_ok = bool(sim.auto_eligible)
+                if is_state and q_sk:
+                    c_sk = canonical_state_key(cand_str)
+                    c_aliases = set(c_bundle.variants) | ({c_bundle.norm_name} if c_bundle.norm_name else set())
+                    alias_matched = any(
+                        alt in c_aliases
+                        for v in q_aliases
+                        for alt in INDIA_PLACE_ALIASES.get(v, ())
+                    )
+                    if alias_matched:
+                        sc = max(sc, 99.0)
+                        auto_ok = True
+                    elif sc < 95.0 and c_sk == q_sk:
+                        sc = max(sc, 85.0)
+                scored_objs.append((sc, auto_ok, cand_str, obj))
+
+            scored_objs.sort(key=lambda item: (-item[0], item[2]))
+            if scored_objs:
+                top_sc, top_ok, _top_name, top_obj = scored_objs[0]
+                next_sc = scored_objs[1][0] if len(scored_objs) > 1 else 0.0
+                margin = top_sc - next_sc if len(scored_objs) > 1 else top_sc
+                if top_ok and (
+                    (top_sc >= 99.0 and (len(scored_objs) == 1 or margin >= 2.0))
+                    or (top_sc >= 96.0 and (len(scored_objs) == 1 or margin >= 3.0))
+                    or (top_sc >= 85.0 and (len(scored_objs) == 1 or margin >= 5.0))
+                ):
+                    return top_obj
+        except Exception:
+            pass
 
     raise model.DoesNotExist(
         f"{model.__name__} matching query does not exist for {field_name}={name!r}."
@@ -169,7 +225,7 @@ def _get_soi_by_name(model, field_name, name, **filters):
 def _format_unknown_soi_error(
     label, value, model, field_name, parent_context="", **filters
 ):
-    """Return a readable 'unknown <level>' error message with accepted name hints."""
+    """Return a readable 'unknown <level>' error message with ranked Indic fuzzy suggestions."""
     available = sorted(
         {
             str(name).strip()
@@ -180,11 +236,31 @@ def _format_unknown_soi_error(
         }
     )
     query_norm = str(value or "").replace("_", " ").strip().lower()
-    lower_to_original = {name.lower(): name for name in available}
-    close_keys = difflib.get_close_matches(
-        query_norm, list(lower_to_original.keys()), n=3, cutoff=0.6
-    )
-    suggestions = [lower_to_original[key] for key in close_keys]
+    suggestions: list[str] = []
+    if query_norm and available:
+        try:
+            from utilities.fuzzy_search.normalizer import normalize_name_bundle
+            from utilities.fuzzy_search.scorer import score_string_similarity
+
+            is_state = model.__name__ == "StateSOI"
+            qb = normalize_name_bundle(query_norm, include_state_abbreviations=is_state)
+            ranked = []
+            for cand in available:
+                cb = normalize_name_bundle(cand, include_state_abbreviations=is_state)
+                sc = score_string_similarity(qb, cb).score
+                if sc >= 55.0:
+                    ranked.append((sc, cand))
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+            suggestions = [cand for _, cand in ranked[:3]]
+        except Exception:
+            suggestions = []
+
+    if not suggestions and available:
+        lower_to_original = {name.lower(): name for name in available}
+        close_keys = difflib.get_close_matches(
+            query_norm, list(lower_to_original.keys()), n=3, cutoff=0.6
+        )
+        suggestions = [lower_to_original[key] for key in close_keys]
 
     location_suffix = f" {parent_context}" if parent_context else ""
     base = f"Unknown {label} '{value}'{location_suffix}."
@@ -433,7 +509,83 @@ def canonicalize_soi_state_name(raw_state):
     return _SOI_STATE_TYPO_ALIASES.get(text.lower(), text)
 
 
+def _local_admin_lookup_by_lat_lon(lat, lon):
+    """Offline admin hierarchy lookup via cs_admin_standard.gpkg then pan-India gazetteer."""
+    try:
+        from public_api.location_code_service import _lookup_point_in_cs_admin_gpkg
+
+        hit = _lookup_point_in_cs_admin_gpkg(float(lat), float(lon))
+        if hit and (hit.get("State") or hit.get("District") or hit.get("Tehsil")):
+            return {
+                "State": canonicalize_soi_state_name(hit.get("State", "")),
+                "District": str(hit.get("District", "") or "").strip(),
+                "Tehsil": str(hit.get("Tehsil", "") or "").strip(),
+            }
+    except Exception:
+        pass
+
+    try:
+        from utilities.fuzzy_search import search_anything
+
+        res = search_anything(
+            lat=float(lat),
+            lon=float(lon),
+            types=("tehsil", "district", "state"),
+            limit=5,
+            include_codes=False,
+            include_nearby=False,
+        )
+        for item in res.get("results") or []:
+            h = item.get("hierarchy") or {}
+            st = canonicalize_soi_state_name(h.get("state") or "")
+            dt = str(h.get("district") or "").strip()
+            th = str(h.get("tehsil") or "").strip()
+            if st or dt or th:
+                return {"State": st, "District": dt, "Tehsil": th}
+    except Exception:
+        pass
+    return None
+
+
+def _local_mws_lookup_from_gazetteer(lon, lat):
+    """Offline MWS fallback via pan-India fuzzy gazetteer R-tree."""
+    try:
+        from utilities.fuzzy_search import get_gazetteer
+
+        gaz = get_gazetteer()
+        hits = gaz.query_spatial((float(lon), float(lat), float(lon), float(lat)), types=("mws",), limit=5)
+        for ent in hits:
+            eid = str(ent.get("entity_id") or "").strip()
+            if eid:
+                return eid
+    except Exception:
+        pass
+    return None
+
+
 def get_location_info_by_lat_lon(lat, lon):
+    # Local-first: check cs_admin_standard.gpkg R-tree whenever present on disk
+    # (100% offline, ~1.5 ms, zero GeoServer WFS calls). Only fall back to WFS
+    # when the local gpkg is absent or misses.
+    try:
+        from public_api.location_code_service import _lookup_point_in_cs_admin_gpkg
+
+        gpkg_hit = _lookup_point_in_cs_admin_gpkg(float(lat), float(lon))
+        if gpkg_hit and (gpkg_hit.get("State") or gpkg_hit.get("District") or gpkg_hit.get("Tehsil")):
+            return {
+                "State": canonicalize_soi_state_name(gpkg_hit.get("State", "")),
+                "District": str(gpkg_hit.get("District", "") or "").strip(),
+                "Tehsil": str(gpkg_hit.get("Tehsil", "") or "").strip(),
+            }
+    except Exception:
+        pass
+
+    local_mode = bool(getattr(settings, "CORESTACK_LOCAL_MODE", False))
+    if local_mode:
+        local_hit = _local_admin_lookup_by_lat_lon(lat, lon)
+        if local_hit:
+            return local_hit
+
     try:
         data = wfs_get_features(
             "pan_india_asset",
@@ -443,6 +595,9 @@ def get_location_info_by_lat_lon(lat, lon):
         )
         features = data.get("features", [])
         if not features:
+            local_hit = _local_admin_lookup_by_lat_lon(lat, lon)
+            if local_hit:
+                return local_hit
             return Response(
                 {
                     "error": "Latitude and longitude is not in SOI boundary.",
@@ -458,6 +613,9 @@ def get_location_info_by_lat_lon(lat, lon):
             "Tehsil": str(properties.get("TEHSIL", "") or "").strip(),
         }
     except LayerNotPublished:
+        local_hit = _local_admin_lookup_by_lat_lon(lat, lon)
+        if local_hit:
+            return local_hit
         return Response(
             {
                 "error": "SOI admin boundary layer is not available.",
@@ -467,6 +625,9 @@ def get_location_info_by_lat_lon(lat, lon):
         )
     except UpstreamUnavailable as e:
         print("Exception while getting admin details", str(e))
+        local_hit = _local_admin_lookup_by_lat_lon(lat, lon)
+        if local_hit:
+            return local_hit
         return Response(
             {
                 "error": "Unable to reach GeoServer for admin boundary lookup.",
@@ -551,6 +712,13 @@ def get_mws_id_by_lat_lon(lon, lat):
         print("Pan-India MWS FGB lookup failed, falling back to GeoServer WFS:", str(fgb_exc))
         fgb_available = False
 
+    if getattr(settings, "CORESTACK_LOCAL_MODE", False):
+        gaz_uid = _local_mws_lookup_from_gazetteer(lon, lat)
+        if gaz_uid:
+            data_dict["mws_id"] = gaz_uid
+            data_dict["uid"] = gaz_uid
+            return data_dict
+
     district = valid_gee_text((data_dict.get("District") or "").lower())
     tehsil = valid_gee_text((data_dict.get("Tehsil") or "").lower())
 
@@ -564,6 +732,11 @@ def get_mws_id_by_lat_lon(lon, lat):
         )
         features = data.get("features", [])
         if not features:
+            gaz_uid = _local_mws_lookup_from_gazetteer(lon, lat)
+            if gaz_uid:
+                data_dict["mws_id"] = gaz_uid
+                data_dict["uid"] = gaz_uid
+                return data_dict
             return Response(
                 {
                     "error": "No MWS feature found for the given lat lon location.",
@@ -580,6 +753,11 @@ def get_mws_id_by_lat_lon(lon, lat):
         return data_dict
 
     except LayerNotPublished:
+        gaz_uid = _local_mws_lookup_from_gazetteer(lon, lat)
+        if gaz_uid:
+            data_dict["mws_id"] = gaz_uid
+            data_dict["uid"] = gaz_uid
+            return data_dict
         if fgb_available:
             return Response(
                 {
@@ -597,6 +775,11 @@ def get_mws_id_by_lat_lon(lon, lat):
         )
     except UpstreamUnavailable as e:
         print("Upstream error while getting mws_id by lat long", str(e))
+        gaz_uid = _local_mws_lookup_from_gazetteer(lon, lat)
+        if gaz_uid:
+            data_dict["mws_id"] = gaz_uid
+            data_dict["uid"] = gaz_uid
+            return data_dict
         return Response(
             {
                 "error": "MWS GeoServer is temporarily unavailable.",
@@ -1341,6 +1524,77 @@ def get_village_geometries(state, district, tehsil, village_id=None):
         return None, Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _extract_geojson_bbox(geom):
+    if not isinstance(geom, dict):
+        return None
+    coords = geom.get("coordinates")
+    if not coords:
+        return None
+    minx = miny = float("inf")
+    maxx = maxy = float("-inf")
+    stack = [coords]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (list, tuple)) and node:
+            if isinstance(node[0], (int, float)) and len(node) >= 2 and isinstance(node[1], (int, float)):
+                lon, lat = float(node[0]), float(node[1])
+                if -180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0:
+                    if lon < minx:
+                        minx = lon
+                    if lon > maxx:
+                        maxx = lon
+                    if lat < miny:
+                        miny = lat
+                    if lat > maxy:
+                        maxy = lat
+            else:
+                stack.extend(node)
+    if minx <= maxx and miny <= maxy:
+        return (minx, miny, maxx, maxy)
+    return None
+
+
+def _register_mws_geojson_in_gazetteer(geojson_data, state, district, tehsil):
+    """Best-effort deduplicated runtime indexing of fetched MWS geometries with OLC/DIGIPIN."""
+    try:
+        features = geojson_data.get("features") if isinstance(geojson_data, dict) else None
+        if not features:
+            return 0
+        from utilities.fuzzy_search.gazetteer import get_gazetteer
+
+        entities = []
+        for feat in features:
+            if not isinstance(feat, dict):
+                continue
+            props = feat.get("properties") or {}
+            uid = props.get("uid") or props.get("UID") or props.get("mws_id")
+            if uid is None or str(uid).strip() == "":
+                continue
+            uid_s = str(uid).strip()
+            bbox = _extract_geojson_bbox(feat.get("geometry"))
+            if bbox is None:
+                continue
+            entities.append(
+                {
+                    "entity_type": "mws",
+                    "entity_id": uid_s,
+                    "name": f"MWS {uid_s}",
+                    "display_title": f"MWS {uid_s} ({tehsil}, {district}, {state})",
+                    "aliases_text": f"{uid_s} | mws:{uid_s} | CS-MWS:{uid_s}",
+                    "state_name": state,
+                    "district_name": district,
+                    "tehsil_name": tehsil,
+                    "bbox": bbox,
+                    "metadata": {"mws_id": uid_s, "source": "runtime_wfs"},
+                }
+            )
+        if not entities:
+            return 0
+        return get_gazetteer().register_runtime_entities(entities)
+    except Exception:
+        return 0
+
+
 def get_mws_geometries_data(state, district, tehsil):
     try:
         layer_name = f"mws_{district}_{tehsil}"
@@ -1357,6 +1611,7 @@ def get_mws_geometries_data(state, district, tehsil):
             return False, error_msg
 
         print(f"Successfully retrieved {len(geojson_data['features'])} MWS geometries")
+        _register_mws_geojson_in_gazetteer(geojson_data, state, district, tehsil)
         return True, geojson_data
 
     except LayerNotPublished:
@@ -1365,7 +1620,9 @@ def get_mws_geometries_data(state, district, tehsil):
                 state, district, tehsil, properties="uid"
             )
             if local_fc.get("features"):
-                return True, json_safe_geojson(local_fc)
+                safe_fc = json_safe_geojson(local_fc)
+                _register_mws_geojson_in_gazetteer(safe_fc, state, district, tehsil)
+                return True, safe_fc
             return False, "No features found in layer"
         except LocalLayerNotFound:
             return False, "MWS layer is not published for this tehsil."

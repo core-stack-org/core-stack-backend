@@ -1,0 +1,43 @@
+name: shrug_viirs_nightlights
+title: SHRUG VIIRS Night Lights
+description: >
+  Multilevel annual VIIRS night-time lights pipeline (2012-2023) joined at
+  runtime from SHRUG v2.2 wide SQLite tables to CoRE Stack admin, GP, and MWS
+  boundaries.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/shrug/shrug_viirs_annual.sqlite
+  crosswalk_sqlite: data/base_resources/shrug/cs_admin_shrid_crosswalk.sqlite
+
+source_metadata:
+  title: VIIRS Annual Night-Time Lights (EOG VNL via SHRUG v2.2)
+  release: SHRUG 2.2 (Pakora)
+  metadata_url: https://docs.devdatalab.org/SHRUG-Metadata/Night-time%20lights/Tables/viirs-annual-metadata/
+  citation: >
+    Elvidge et al. (2021) Annual Time Series of Global VIIRS Nighttime Lights;
+    Henderson, Storeygard, and Weil (2011); Asher et al. (2021) SHRUG.
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: viirs_nightlights
+  layer_prefix: viirs
+  geoserver_workspace: viirs_nightlights
+  dataset_name: SHRUG VIIRS Night Lights
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: viirs_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Radiance values are reported in nW/cm2/sr from annual masked composites.
+    - Summary indicators use median-masked radiance to suppress biomass fires and stray light.
+    - Pass options.detail_level='compact', options.categories=['median'], or options.years='2020-2023' to trim output size.

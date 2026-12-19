@@ -163,14 +163,18 @@ def _basin_dict_from_codes(bacode, sbcode):
 # ---------------------------------------------------------------------------
 
 
-def parse_batch_points(body) -> list[dict]:
+def parse_batch_points(body, *, soi_path=None) -> list[dict]:
     """
     Validate the ``points`` array from a batch ``POST`` JSON body.
 
+    Each item may provide ``latitude`` & ``longitude`` (or ``lat`` & ``lon``) OR
+    a location ``code`` / ``olc`` / ``plus_code`` / ``digipin``.
     Raises ``ValueError`` if ``body`` is not a dict, ``points`` is missing/empty,
     or ``len(points) > MAX_BATCH_POINTS``. Per-point coordinate errors are stored
     on the point dict so valid points in the same batch still resolve.
     """
+    from .location_code_service import resolve_request_coordinates
+
     if not isinstance(body, dict):
         raise ValueError("Request body must be a JSON object.")
 
@@ -192,7 +196,7 @@ def parse_batch_points(body) -> list[dict]:
                     "id": str(idx),
                     "latitude": None,
                     "longitude": None,
-                    "error": "Point entry must be an object with 'latitude' and 'longitude'.",
+                    "error": "Point entry must be an object with 'latitude'/'longitude' or a location 'code'.",
                     "code": "INVALID_COORDINATES",
                 }
             )
@@ -201,51 +205,20 @@ def parse_batch_points(body) -> list[dict]:
         point_id = item.get("id")
         point_id_out = str(idx) if point_id is None or str(point_id).strip() == "" else point_id
 
-        lat_raw = item.get("latitude") if "latitude" in item else item.get("lat")
-        lon_raw = item.get("longitude") if "longitude" in item else item.get("lon")
-        if lat_raw is None or lon_raw is None:
+        lat, lon, parsed_code, err_msg, err_code = resolve_request_coordinates(
+            item, soi_path=soi_path
+        )
+        if err_msg is not None:
+            lat_raw = item.get("latitude") if "latitude" in item else item.get("lat")
+            lon_raw = item.get("longitude") if "longitude" in item else item.get("lon")
             parsed_points.append(
                 {
                     "idx": idx,
                     "id": point_id_out,
                     "latitude": lat_raw,
                     "longitude": lon_raw,
-                    "error": "Both 'latitude' and 'longitude' are required.",
-                    "code": "INVALID_COORDINATES",
-                }
-            )
-            continue
-
-        try:
-            lat = float(lat_raw)
-            lon = float(lon_raw)
-        except (TypeError, ValueError):
-            parsed_points.append(
-                {
-                    "idx": idx,
-                    "id": point_id_out,
-                    "latitude": lat_raw,
-                    "longitude": lon_raw,
-                    "error": "Latitude and longitude must be valid numbers.",
-                    "code": "INVALID_COORDINATES",
-                }
-            )
-            continue
-
-        if not (
-            math.isfinite(lat)
-            and math.isfinite(lon)
-            and -90.0 <= lat <= 90.0
-            and -180.0 <= lon <= 180.0
-        ):
-            parsed_points.append(
-                {
-                    "idx": idx,
-                    "id": point_id_out,
-                    "latitude": lat,
-                    "longitude": lon,
-                    "error": "Latitude must be between -90 and 90, longitude between -180 and 180.",
-                    "code": "INVALID_COORDINATES",
+                    "error": err_msg,
+                    "code": "INVALID_COORDINATES" if err_code == "MISSING_COORDINATES" else err_code,
                 }
             )
             continue
@@ -256,6 +229,7 @@ def parse_batch_points(body) -> list[dict]:
                 "id": point_id_out,
                 "latitude": lat,
                 "longitude": lon,
+                "parsed_code": parsed_code,
                 "error": None,
                 "code": None,
             }
@@ -865,6 +839,8 @@ def lookup_village_by_latlon(lat: float, lon: float) -> tuple[dict | None, str |
         http_code = 502 if err_code == "UPSTREAM_UNAVAILABLE" else 404
         return None, err_msg, err_code, http_code
 
+    from .location_code_service import build_point_codes_with_admin
+
     return (
         {
             "village_details": {
@@ -873,6 +849,15 @@ def lookup_village_by_latlon(lat: float, lon: float) -> tuple[dict | None, str |
                 "Tehsil": admin_info.get("Tehsil", ""),
                 "village_id": rec["village_id"],
                 "village_name": rec["village_name"],
+                "location_codes": build_point_codes_with_admin(
+                    lat,
+                    lon,
+                    admin_details=admin_info,
+                    entity_type="village",
+                    entity_id=rec["village_id"],
+                    entity_name=rec["village_name"],
+                    village=rec["village_name"],
+                ),
             },
             "village_field_hints": dict(VILLAGE_BY_LATLON_FIELD_HINTS),
         },
@@ -1082,8 +1067,10 @@ def resolve_waterbodies_for_bucket(
 
 
 def batch_lookup_admin_by_latlon(body: dict, *, soi_path=None) -> dict:
-    """Batch resolve SOI State/District/Tehsil for up to 500 coordinates."""
-    parsed_points = parse_batch_points(body)
+    """Batch resolve SOI State/District/Tehsil for up to 500 coordinates or codes."""
+    from .location_code_service import build_point_codes_with_admin
+
+    parsed_points = parse_batch_points(body, soi_path=soi_path)
     tehsil_buckets, _ = _bucket_points_by_tehsil(parsed_points, soi_path=soi_path)
 
     results = []
@@ -1104,6 +1091,12 @@ def batch_lookup_admin_by_latlon(body: dict, *, soi_path=None) -> dict:
             resolved_count += 1
             item["status"] = "ok"
             item["admin_details"] = p["admin"]
+            item["location_codes"] = build_point_codes_with_admin(
+                p["latitude"],
+                p["longitude"],
+                admin_details=p["admin"],
+                soi_path=soi_path,
+            )
         results.append(item)
 
     return round_floats(
@@ -1120,8 +1113,10 @@ def batch_lookup_admin_by_latlon(body: dict, *, soi_path=None) -> dict:
 
 
 def batch_lookup_mws_by_latlon(body: dict, *, soi_path=None) -> dict:
-    """Batch resolve MWS UID (+ watershed_code, basin/sub-basin, admin) for up to 500 points."""
-    parsed_points = parse_batch_points(body)
+    """Batch resolve MWS UID (+ watershed_code, basin/sub-basin, admin, codes) for up to 500 points."""
+    from .location_code_service import build_point_codes_with_admin
+
+    parsed_points = parse_batch_points(body, soi_path=soi_path)
     tehsil_buckets, _ = _bucket_points_by_tehsil(parsed_points, soi_path=soi_path)
 
     mws_by_idx = {}
@@ -1161,6 +1156,14 @@ def batch_lookup_mws_by_latlon(body: dict, *, soi_path=None) -> dict:
             basin = _basin_dict_from_codes(mws_rec.get("bacode"), mws_rec.get("sbcode"))
             if basin is not None:
                 item["basin"] = basin
+            item["location_codes"] = build_point_codes_with_admin(
+                p["latitude"],
+                p["longitude"],
+                admin_details=p["admin"],
+                entity_type="mws",
+                entity_id=mws_rec["mws_id"],
+                soi_path=soi_path,
+            )
         else:
             error_count += 1
             item["status"] = "error"
@@ -1184,8 +1187,10 @@ def batch_lookup_mws_by_latlon(body: dict, *, soi_path=None) -> dict:
 
 
 def batch_lookup_village_by_latlon(body: dict, *, soi_path=None) -> dict:
-    """Batch resolve village_id & village_name (+ admin) for up to 500 points."""
-    parsed_points = parse_batch_points(body)
+    """Batch resolve village_id & village_name (+ admin, codes) for up to 500 points."""
+    from .location_code_service import build_point_codes_with_admin
+
+    parsed_points = parse_batch_points(body, soi_path=soi_path)
     tehsil_buckets, _ = _bucket_points_by_tehsil(parsed_points, soi_path=soi_path)
 
     village_by_idx = {}
@@ -1221,6 +1226,16 @@ def batch_lookup_village_by_latlon(body: dict, *, soi_path=None) -> dict:
             item["admin_details"] = p["admin"]
             item["village_id"] = v_rec["village_id"]
             item["village_name"] = v_rec["village_name"]
+            item["location_codes"] = build_point_codes_with_admin(
+                p["latitude"],
+                p["longitude"],
+                admin_details=p["admin"],
+                entity_type="village",
+                entity_id=v_rec["village_id"],
+                entity_name=v_rec["village_name"],
+                village=v_rec["village_name"],
+                soi_path=soi_path,
+            )
         else:
             error_count += 1
             item["status"] = "error"
@@ -1245,8 +1260,10 @@ def batch_lookup_village_by_latlon(body: dict, *, soi_path=None) -> dict:
 
 
 def batch_lookup_waterbodies_by_latlon(body: dict, *, soi_path=None) -> dict:
-    """Batch resolve nearest surface waterbodies (+ geodesic distances) for up to 500 points."""
-    parsed_points = parse_batch_points(body)
+    """Batch resolve nearest surface waterbodies (+ geodesic distances & codes) for up to 500 points."""
+    from .location_code_service import build_point_codes_with_admin
+
+    parsed_points = parse_batch_points(body, soi_path=soi_path)
     wb_limit = _parse_waterbody_limit(body)
     tehsil_buckets, tehsil_display_names = _bucket_points_by_tehsil(
         parsed_points, soi_path=soi_path
@@ -1288,9 +1305,28 @@ def batch_lookup_waterbodies_by_latlon(body: dict, *, soi_path=None) -> dict:
             resolved_count += 1
             item["status"] = "ok"
             item["location"] = p["admin"]
-            item["waterbodies"] = wb_list
+            enriched_wbs = []
             for wb in wb_list:
-                wb_units_present.update(wb.keys())
+                wb_copy = dict(wb)
+                wb_units_present.update(wb_copy.keys())
+                if wb_copy.get("latitude") is not None and wb_copy.get("longitude") is not None:
+                    wb_copy["location_codes"] = build_point_codes_with_admin(
+                        wb_copy["latitude"],
+                        wb_copy["longitude"],
+                        admin_details=p["admin"],
+                        entity_type="waterbody",
+                        entity_id=wb_copy.get("UID"),
+                        entity_name=wb_copy.get("waterbody_name"),
+                        soi_path=soi_path,
+                    )
+                enriched_wbs.append(wb_copy)
+            item["waterbodies"] = enriched_wbs
+            item["location_codes"] = build_point_codes_with_admin(
+                p["latitude"],
+                p["longitude"],
+                admin_details=p["admin"],
+                soi_path=soi_path,
+            )
         else:
             error_count += 1
             item["status"] = "error"

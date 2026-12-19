@@ -137,14 +137,31 @@ def create_drf_response(data, status_code=status.HTTP_200_OK):
     return response
 
 
+def _is_loopback_local_request(request):
+    """Return True iff CORESTACK_LOCAL_MODE is enabled and request originates on loopback."""
+    if not getattr(settings, "CORESTACK_LOCAL_MODE", False):
+        return False
+    xff = str((getattr(request, "META", None) or {}).get("HTTP_X_FORWARDED_FOR") or "").strip()
+    if xff:
+        first_hop = xff.split(",", 1)[0].strip().lower()
+        if first_hop not in {"127.0.0.1", "::1", "localhost"}:
+            return False
+    remote_addr = str((getattr(request, "META", None) or {}).get("REMOTE_ADDR") or "").strip().lower()
+    return remote_addr in {"127.0.0.1", "::1", "localhost", ""}
+
+
 def check_authentication(request, auth_type):
     """Check authentication based on type"""
     if auth_type == "Auth_free":
         return {"valid": True, "auth_method": "Auth_free"}
 
-    elif auth_type == "API_key":
+    local_loopback = _is_loopback_local_request(request)
+
+    if auth_type == "API_key":
         api_key = request.headers.get("X-API-Key")
         if not api_key:
+            if local_loopback:
+                return {"valid": True, "auth_method": "local_loopback"}
             return {
                 "valid": False,
                 "message": "API key required in X-API-Key header",
@@ -155,6 +172,8 @@ def check_authentication(request, auth_type):
         if is_valid:
             print("validated")
             return {"valid": True, "user_info": user_info, "auth_method": "API_key"}
+        if local_loopback:
+            return {"valid": True, "auth_method": "local_loopback"}
         else:
             return {
                 "valid": False,
@@ -165,12 +184,16 @@ def check_authentication(request, auth_type):
     elif auth_type == "JWT":
         auth_header = request.headers.get("Authorization")
         if not auth_header or not auth_header.startswith("Bearer "):
+            if local_loopback:
+                return {"valid": True, "auth_method": "local_loopback"}
             return {"valid": False, "message": "JWT token required in Authorization header"}
 
         token = auth_header.split("Bearer ")[1]
         is_valid, user_info = validate_jwt(token)
         if is_valid:
             return {"valid": True, "user_info": user_info, "auth_method": "JWT"}
+        if local_loopback:
+            return {"valid": True, "auth_method": "local_loopback"}
         else:
             return {"valid": False, "message": "Invalid or expired JWT token"}
 
@@ -181,6 +204,8 @@ def check_authentication(request, auth_type):
             is_valid, user_info = validate_jwt(token)
             if is_valid:
                 return {"valid": True, "user_info": user_info, "auth_method": "JWT"}
+            if local_loopback:
+                return {"valid": True, "auth_method": "local_loopback"}
             return {"valid": False, "message": "Invalid or expired JWT token"}
 
         api_key = request.headers.get("X-API-Key")
@@ -188,8 +213,12 @@ def check_authentication(request, auth_type):
             is_valid, user_info = validate_api_key(api_key)
             if is_valid:
                 return {"valid": True, "user_info": user_info, "auth_method": "API_key"}
+            if local_loopback:
+                return {"valid": True, "auth_method": "local_loopback"}
             return {"valid": False, "message": "Invalid API key"}
 
+        if local_loopback:
+            return {"valid": True, "auth_method": "local_loopback"}
         return {
             "valid": False,
             "message": "Authentication required. Provide 'Authorization: Bearer <token>' or 'X-API-Key: <key>'",
@@ -232,5 +261,5 @@ def validate_jwt(token):
         user_id = payload.get('user_id')
         user = User.objects.get(id=user_id)
         return True, user  # Return the actual user object
-    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, User.DoesNotExist):
+    except Exception:
         return False, None

@@ -109,6 +109,12 @@ from computing.misc.digital_elevation_model_local import (
 )
 from computing.misc.drainage_density_local_compute import drainage_density
 from computing.misc.livestocks.pipeline import generate_livestocks_layer_task
+from computing.misc.pm25.pipeline import generate_pm25_layer_task
+from computing.misc.rwi.pipeline import generate_rwi_layer_task
+from computing.misc.viirs_nightlights.pipeline import generate_viirs_nightlights_layer_task
+from computing.misc.vcf_forest.pipeline import generate_vcf_forest_layer_task
+from computing.misc.secc_consumption.pipeline import generate_secc_consumption_layer_task
+from computing.misc.economic_census.pipeline import generate_economic_census_layer_task
 from utilities.pipelines.admin import AdminScopeNotFound
 from computing.misc.river_local_compute import river_vector as river_vector_local
 from computing.misc.factory_csr_local_compute import generate_factory_csr_data_local
@@ -368,6 +374,12 @@ LOCAL_TASK_REGISTRY = {
     "generate_facilities_proximity": generate_facilities_proximity_task,
     "generate_livestocks": generate_livestocks_layer_task,
     "generate_antyodaya": generate_antyodaya_layer_task,
+    "generate_pm25": generate_pm25_layer_task,
+    "generate_rwi": generate_rwi_layer_task,
+    "generate_viirs_nightlights": generate_viirs_nightlights_layer_task,
+    "generate_vcf_forest": generate_vcf_forest_layer_task,
+    "generate_secc_consumption": generate_secc_consumption_layer_task,
+    "generate_economic_census": generate_economic_census_layer_task,
     "generate_density_vector": drainage_density,
     "generate_river_data": river_vector_local,
     "generate_canal_vector": canal_vector_local,

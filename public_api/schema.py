@@ -53,6 +53,16 @@ PUBLIC_API_TAGS = [
             "`{status, error_message, data}` with field units."
         ),
     },
+    {
+        "name": "Location Code APIs v2",
+        "description": (
+            "Open Location Codes (Plus Codes), official India Post DIGIPINs, "
+            "CoRE Stack entity handles (`CS-MWS:...`), multi-resolution "
+            "area-weighted polygon coverage, one-call place dossiers "
+            "(`place_dossier` with JSON or CSV export), self-describing "
+            "`data_catalog`, and demand-driven `precompute_recommendations`."
+        ),
+    },
 ]
 
 _ALLOWED_TAGS = {tag["name"] for tag in PUBLIC_API_TAGS}

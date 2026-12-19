@@ -1,0 +1,43 @@
+name: shrug_pm25
+title: SHRUG PM2.5 Air Pollution
+description: >
+  Multilevel annual surface PM2.5 air-pollution pipeline (1998-2020) joined at
+  runtime from SHRUG v2.2 wide SQLite tables to CoRE Stack admin, GP, and MWS
+  boundaries.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/shrug/shrug_pm25.sqlite
+  crosswalk_sqlite: data/base_resources/shrug/cs_admin_shrid_crosswalk.sqlite
+
+source_metadata:
+  title: Surface PM2.5 (WUSTL ACAG V5.GL.02 via SHRUG v2.2)
+  release: SHRUG 2.2 (Pakora)
+  metadata_url: https://docs.devdatalab.org/SHRUG-Metadata/PM2.5%20pollution/Tables/pm25-metadata/
+  citation: >
+    van Donkelaar et al. (2021) Surface PM2.5 V5.GL.02; Asher, Lunt, Matsuura,
+    and Novosad (2021) SHRUG, World Bank Economic Review 35(4): 845-871.
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: pm25
+  layer_prefix: pm25
+  geoserver_workspace: pm25
+  dataset_name: SHRUG PM2.5 Air Pollution
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: pm25_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Annual PM2.5 values come from satellite AOD models and are expressed in ug/m3.
+    - Aggregated state, district, tehsil, GP, and MWS means use raster pixel-count weights.
+    - Pass options.detail_level='compact' or options.years='2016-2020' to reduce column count on demand.

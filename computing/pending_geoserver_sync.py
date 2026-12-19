@@ -32,7 +32,17 @@ VECTOR_EXTENSIONS = (".gpkg", ".shp", ".geojson")
 # verified) rather than the zip push, so kept-local layers are pushed the same
 # way. Facility points live in a second gpkg whose tables are the suffixes.
 GPKG_PIPELINE_WORKSPACES = frozenset(
-    {"antyodaya_2020", "livestocks", "facilities_proximity"}
+    {
+        "antyodaya_2020",
+        "livestocks",
+        "facilities_proximity",
+        "pm25",
+        "rwi",
+        "viirs_nightlights",
+        "vcf_forest",
+        "secc_consumption",
+        "economic_census",
+    }
 )
 FACILITY_POINT_LAYERS = (
     "tehsil_facility_collection",
