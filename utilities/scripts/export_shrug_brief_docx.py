@@ -49,10 +49,11 @@ GEOLIBRE_COMPARE_URL = (
 
 PR_LINKS = {
     "backend_1622": "https://github.com/core-stack-org/core-stack-backend/pull/1622",
+    "le_512": "https://github.com/core-stack-org/landscape-explorer/pull/512",
     "le_509": "https://github.com/core-stack-org/landscape-explorer/pull/509",
     "le_510": "https://github.com/core-stack-org/landscape-explorer/pull/510",
     "le_511": "https://github.com/core-stack-org/landscape-explorer/pull/511",
-    "le_unified": f"{LANDSCAPE_EXPLORER_FORK_BASE}/feat/corestack-unified-upgrade",
+    "layers_metadata_14": "https://github.com/core-stack-org/layers_metadata/pull/14",
     "geolibre_fork": GEOLIBRE_FORK_BASE,
     "geolibre_compare": GEOLIBRE_COMPARE_URL,
 }
@@ -231,37 +232,31 @@ def _add_pr_table(doc: Document) -> None:
             "core-stack-backend",
             "PR #1622 (feat/shrug-multilevel-pipelines -> dev)",
             PR_LINKS["backend_1622"],
-            "Pan-India offline fuzzy & Indic search, OLC/DIGIPIN + Place Dossier + CLI, 6 multilevel SHRUG v2.2 pipelines, STAC unit schema, local 3D watersheds (forge3d_local).",
+            "Ready-for-review, mergeable: Pan-India offline fuzzy & Indic search, OLC/DIGIPIN + Place Dossier + CLI, 6 multilevel SHRUG v2.2 pipelines, STAC unit schema & 566-col metadata generator, local 3D watersheds.",
         ),
         (
-            "landscape-explorer",
-            "PR #509 (feat/deep-links -> development)",
-            PR_LINKS["le_509"],
-            "Shared multi-level deep linking across Home, Explore Data, KYL Dashboard, Stewardship, RWB, Agrohorticulture, and dashboard routes.",
+            "landscape-explorer (recommended 1-click)",
+            "PR #512 (feat/corestack-unified-upgrade -> development)",
+            PR_LINKS["le_512"],
+            "Ready-for-review, conflict-free unified PR combining #509 + #510 + #511 (33/33 Jest suites, 384/384 tests + CRA production build passing).",
         ),
         (
-            "landscape-explorer",
-            "PR #510 (feat/fuzzy-geospatial-search -> development)",
+            "layers_metadata (STAC)",
+            "PR #14 (feat/shrug-multilevel-stac-metadata -> main)",
+            PR_LINKS["layers_metadata_14"],
+            "Ready-for-review, purely additive STAC metadata: 6 SHRUG layer mappings (12-col schema), 6 layer descriptions, and all 566 full-detail vector column descriptions (0 unknown units).",
+        ),
+        (
+            "landscape-explorer (modular)",
+            "PR #509 / #510 / #511 (-> development)",
             PR_LINKS["le_510"],
-            "Includes PR #509 + local-first fuzzy geospatial omnibox, 9-script Indic inputs, LocationCodeBadge (OLC/DIGIPIN/CS-*), and 6 lazy SHRUG v2.2 GeoLibre layers.",
+            "Individual feature PRs (#509 deep links, #510 fuzzy search + SHRUG layers, #511 GeoLibre v3.14.0 + failover + dark/light + basemaps) if modular diff review is preferred.",
         ),
         (
-            "landscape-explorer",
-            "PR #511 (feat/geolibre-continuous-sync -> development)",
-            PR_LINKS["le_511"],
-            "GeoLibre v3.14.0 upgrade, 4s hedged 3-host failover, CI mirror auto-sync, adaptive Light/Dark/Day-Night view mode, and 7-preset basemap switcher + custom URL.",
-        ),
-        (
-            "landscape-explorer (all-in-one)",
-            "amitportal: feat/corestack-unified-upgrade",
-            PR_LINKS["le_unified"],
-            "Conflict-free integration branch combining PR #509 + PR #510 + PR #511 so reviewers can test every Landscape Explorer upgrade on one checkout.",
-        ),
-        (
-            "GeoLibre (CoRE Stack fork)",
+            "GeoLibre (optional offline fork)",
             "amitportal: feat/corestack-fuzzy-local-search",
             PR_LINKS["geolibre_fork"],
-            "CoRE Stack local-first geocoding provider, @geolibre/core OLC/DIGIPIN/Indic fuzzy search, fuzzy layer/feature/table search, 2D/3D Cesium focusLocation bridge.",
+            "Optional offline local-dev GeoLibre fork (core-stack-org has no GeoLibre repo; production uses rolling web.geolibre.app + synced geolibre.core-stack.org via PR #512).",
         ),
     ]
     tbl = doc.add_table(rows=1, cols=4)
@@ -362,20 +357,20 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     sub_p = doc.add_paragraph()
     rs = sub_p.add_run(
         "CoRE Stack Cross-Repository Architecture, Verification & Handoff Brief\n"
-        f"Published PRs: core-stack-backend #1622 | landscape-explorer #509, #510, #511 (+ unified branch) | "
-        f"GeoLibre fork branch | Generated: {now_str}"
+        f"Official Ready-for-Review PRs: core-stack-backend #1622 | landscape-explorer #512 (+ #509/#510/#511) | "
+        f"layers_metadata #14 | Generated: {now_str}"
     )
     rs.font.size = Pt(9.5)
     rs.font.color.rgb = MUTED
 
     _add_callout(
         doc,
-        "Publication & Safety Status",
-        "All code changes are pushed to GitHub forks under amitportal and opened as review PRs on core-stack-org "
-        "(#1622 on core-stack-backend; #509, #510, #511 on landscape-explorer; plus unified branch "
-        "feat/corestack-unified-upgrade and fork branch amitportal/GeoLibre:feat/corestack-fuzzy-local-search). "
-        "Zero production GeoServer, S3, or database writes have been triggered; all local data sidecars are packaged "
-        "in CoRE_Stack_Dec2026_Updates_Bundle.tar.gz for drop-in team testing.",
+        "Publication & One-Click Merge Status",
+        "All official core-stack-org PRs are Ready for Review and cleanly MERGEABLE with one click: "
+        "core-stack-backend#1622 (-> dev), landscape-explorer#512 (unified conflict-free merge of #509/#510/#511 -> development), "
+        "and layers_metadata#14 (6 SHRUG layers + 566 full vector column descriptions -> main). "
+        "Zero production GeoServer, S3, or database writes have been triggered; all local data sidecars plus the 8-column "
+        "STAC population CSV (with column_alias) are packaged in CoRE_Stack_Dec2026_Updates_Bundle.tar.gz.",
     )
 
     # 1. Six Integrated Pillars
@@ -492,9 +487,9 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
         doc,
         "Backend Unit, API, STAC, & 53-Location SHRUG Suites: ",
         "151/151 location-code/dossier/catalog/llms.txt/CLI tests PASSED; 53-location multilevel SHRUG API suite (66+ DRF POST calls "
-        "across all 26 states) PASSED; 10/10 SHRUG core helpers PASSED; 3/3 STAC vector unit schema checks PASSED (0 unknown units "
-        "across 159 new SHRUG columns); fuzzy search, API, and forge3d_local suites PASSED. Portable storage resolution works with "
-        "zero hardcoded machine paths.",
+        "across all 26 states) PASSED; 11/11 SHRUG core helpers & brand-neutrality PASSED; 3/3 STAC vector unit schema checks PASSED "
+        "(0 unknown units across all 566 full SHRUG columns, registered in core-stack-org/layers_metadata#14 plus 8-column "
+        "column_alias population CSV); load_layer_mappings --dry-run and MetadataProvider verified; 57/57 strict-offline checks PASSED.",
     )
     _add_bullet(
         doc,
@@ -650,9 +645,9 @@ def build_shrug_pipelines_brief_docx(output_path: Path = OUT_SHRUG_DOCX) -> Path
     _add_bullet(
         doc,
         "Automated Verification: ",
-        "53-location multilevel API suite (66+ real DRF POST calls across all 26 states) PASSED; 10/10 core helper tests PASSED; "
-        "3/3 STAC vector unit schema tests PASSED (0 unknown units across 159 new SHRUG columns, now tracked in git); "
-        "fuzzy/radial SHRUG scope tests and strict-offline 50+ input harness PASSED.",
+        "53-location multilevel API suite (66+ real DRF POST calls across all 26 states) PASSED; 11/11 core helper tests PASSED; "
+        "3/3 STAC vector unit schema tests PASSED (0 unknown units across all 566 full SHRUG columns, PR core-stack-org/layers_metadata#14 "
+        "plus 8-column column_alias population CSV); load_layer_mappings --dry-run PASSED; 57/57 strict-offline harness PASSED.",
     )
     _add_linked_doc_table(doc, DOC_INDEX_UNIFIED)
 
