@@ -54,7 +54,12 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip().splitlines(),
-            ["gee_configuration", "admin_boundary_data", "public_api_check"],
+            [
+                "gee_configuration",
+                "gcs_bucket_configuration",
+                "admin_boundary_data",
+                "public_api_check",
+            ],
         )
 
     def test_normalize_user_path_supports_windows_input(self) -> None:
