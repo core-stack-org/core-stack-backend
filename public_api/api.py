@@ -2765,9 +2765,12 @@ def search_v2(request):
         lon_raw = _search_param(request, body, "lon", "lng", "longitude")
         radius_raw = _search_param(request, body, "radius_km", "radius")
         bbox_raw = _search_param(request, body, "bbox")
+        view_bbox_raw = _search_param(request, body, "view_bbox", "viewport_bbox")
         bias_lat_raw = _search_param(request, body, "bias_lat")
         bias_lon_raw = _search_param(request, body, "bias_lon")
         zoom_raw = _search_param(request, body, "zoom", "zoom_level")
+        search_scope_raw = _search_param(request, body, "search_scope", "scope_mode")
+        soft_scope_raw = _search_param(request, body, "soft_scope")
         limit_raw = _search_param(request, body, "limit")
         inc_codes_raw = _search_param(request, body, "include_codes")
         inc_nearby_raw = _search_param(request, body, "include_nearby")
@@ -2785,6 +2788,7 @@ def search_v2(request):
 
         include_codes = True if inc_codes_raw is None else _parse_bool_flag(inc_codes_raw)
         include_nearby = True if inc_nearby_raw is None else _parse_bool_flag(inc_nearby_raw)
+        soft_scope = False if soft_scope_raw is None else _parse_bool_flag(soft_scope_raw)
 
         from utilities.fuzzy_search import search_anything
 
@@ -2800,9 +2804,12 @@ def search_v2(request):
                 lon=lon,
                 radius_km=radius_km,
                 bbox=bbox_raw,
+                view_bbox=view_bbox_raw,
                 bias_lat=bias_lat,
                 bias_lon=bias_lon,
                 zoom=zoom,
+                search_scope=str(search_scope_raw) if search_scope_raw is not None else None,
+                soft_scope=soft_scope,
                 limit=limit,
                 include_codes=include_codes,
                 include_nearby=include_nearby,

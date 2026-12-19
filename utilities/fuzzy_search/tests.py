@@ -911,6 +911,157 @@ class EverydayPhase2ParserTests(unittest.TestCase):
             if ent.get("entity_id") == "terrain":
                 self.assertNotIn("masalia", (ent.get("aliases_text") or "").lower())
 
+    @unittest.skipUnless(
+        resolve_gazetteer_path() is not None,
+        "Built Pan-India SQLite gazetteer required",
+    )
+    def test_viewport_and_nearby_surroundings_search_cross_border_and_deictic(self):
+        # 1. Zoomed into Masalia, Dumka, Jharkhand: common village name ("Rampur") inside/near view_bbox
+        #    beats faraway Rampurs pan-India, while unique faraway place ("Kurseong") still resolves in auto mode.
+        masalia_view = [87.10, 24.18, 87.40, 24.38]
+        r_rampur = search_anything(
+            "Rampur",
+            view_bbox=masalia_view,
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="auto",
+            soft_scope=True,
+            state="Jharkhand",
+            district="Dumka",
+            tehsil="Masalia",
+            limit=8,
+            include_nearby=False,
+        )
+        self.assertTrue(r_rampur["results"], "Expected Rampur matches near Masalia viewport")
+        top_r = r_rampur["results"][0]
+        self.assertLess(
+            float(top_r["match_meta"]["distance_km"]),
+            35.0,
+            f"Expected nearby Rampur to rank #1, got {top_r}",
+        )
+
+        # In "auto" mode, jumping to an explicit distant place ("Kurseong") still works
+        r_jump = search_anything(
+            "Kurseong",
+            view_bbox=masalia_view,
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="auto",
+            soft_scope=True,
+            state="Jharkhand",
+            district="Dumka",
+            tehsil="Masalia",
+            limit=5,
+            include_nearby=False,
+        )
+        self.assertTrue(r_jump["results"])
+        self.assertIn("karsiyang", r_jump["results"][0]["name"].lower())
+
+        # 2. Cross-border soft_scope=True: Masalia borders West Bengal / neighboring tehsils;
+        #    searching a place in West Bengal ("Suri") while Jharkhand/Dumka/Masalia is passively selected
+        #    must NOT get blocked by state_key or penalized by -30/-60 conflict.
+        r_cross = search_anything(
+            "Suri",
+            view_bbox=[87.20, 23.85, 87.60, 24.25],
+            bias_lat=23.91,
+            bias_lon=87.53,
+            zoom=12,
+            search_scope="auto",
+            soft_scope=True,
+            state="Jharkhand",
+            district="Dumka",
+            tehsil="Masalia",
+            limit=5,
+            include_nearby=False,
+        )
+        self.assertTrue(r_cross["results"])
+        self.assertGreaterEqual(float(r_cross["results"][0]["match_meta"]["hierarchy_score"]), 0.0)
+
+        # Inline hierarchy ("Rampur, Bihar") STILL enforces strict hierarchy even when soft_scope=True
+        r_inline = search_anything(
+            "Rampur, Bihar",
+            view_bbox=masalia_view,
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="auto",
+            soft_scope=True,
+            state="Jharkhand",
+            limit=5,
+            include_nearby=False,
+        )
+        self.assertTrue(r_inline["parsed_query"]["has_inline_hierarchy"])
+        self.assertTrue(r_inline["results"])
+        self.assertEqual((r_inline["results"][0]["hierarchy"]["state"] or "").lower(), "bihar")
+
+        # 3. Bare category queries & deictic viewport queries ("schools", "PHC", "waterbodies", "schools near here", "aas paas")
+        for q_cat in ("schools", "PHC", "waterbodies", "villages", "schools near here", "waterbodies in map view", "aas paas"):
+            r_cat = search_anything(
+                q_cat,
+                view_bbox=masalia_view,
+                bias_lat=24.28,
+                bias_lon=87.25,
+                zoom=13,
+                search_scope="auto",
+                soft_scope=True,
+                limit=5,
+                include_nearby=False,
+            )
+            self.assertTrue(r_cat["parsed_query"]["viewport_anchored"], f"Expected viewport_anchored for {q_cat!r}")
+            self.assertTrue(r_cat["results"], f"Expected viewport results for {q_cat!r}")
+            self.assertIsNotNone(r_cat["results"][0]["location_codes"].get("olc"))
+
+        # 4. search_scope="view" hard-clips to view_bbox, whereas search_scope="india" disables bias
+        r_view_miss = search_anything(
+            "Kurseong",
+            view_bbox=masalia_view,
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="view",
+            soft_scope=True,
+            limit=5,
+            include_nearby=False,
+        )
+        self.assertEqual(r_view_miss["results"], [])
+
+        r_india = search_anything(
+            "Kurseong",
+            view_bbox=masalia_view,
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="india",
+            limit=5,
+            include_nearby=False,
+        )
+        self.assertTrue(r_india["results"])
+        self.assertEqual(float(r_india["results"][0]["match_meta"]["spatial_score"]), 0.0)
+
+    def test_runtime_mws_registration_is_idempotent_and_populates_olc_digipin(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing_sqlite = Path(tmpdir) / "missing.sqlite"
+            gaz = get_gazetteer(missing_sqlite)
+            sample = [
+                {
+                    "entity_type": "mws",
+                    "entity_id": "99_101",
+                    "name": "MWS 99_101",
+                    "state_name": "Jharkhand",
+                    "district_name": "Dumka",
+                    "tehsil_name": "Masalia",
+                    "bbox": [87.24, 24.27, 87.26, 24.29],
+                }
+            ]
+            self.assertEqual(gaz.register_runtime_entities(sample), 1)
+            self.assertEqual(gaz.register_runtime_entities(sample), 0)
+            hits = gaz.lookup_by_id(("mws_id",), "99_101")
+            self.assertEqual(len(hits), 1)
+            self.assertTrue(hits[0]["olc"])
+            self.assertTrue(hits[0]["digipin"])
+
 
 if __name__ == "__main__":
     unittest.main()

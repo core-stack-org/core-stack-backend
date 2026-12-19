@@ -1524,6 +1524,77 @@ def get_village_geometries(state, district, tehsil, village_id=None):
         return None, Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _extract_geojson_bbox(geom):
+    if not isinstance(geom, dict):
+        return None
+    coords = geom.get("coordinates")
+    if not coords:
+        return None
+    minx = miny = float("inf")
+    maxx = maxy = float("-inf")
+    stack = [coords]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (list, tuple)) and node:
+            if isinstance(node[0], (int, float)) and len(node) >= 2 and isinstance(node[1], (int, float)):
+                lon, lat = float(node[0]), float(node[1])
+                if -180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0:
+                    if lon < minx:
+                        minx = lon
+                    if lon > maxx:
+                        maxx = lon
+                    if lat < miny:
+                        miny = lat
+                    if lat > maxy:
+                        maxy = lat
+            else:
+                stack.extend(node)
+    if minx <= maxx and miny <= maxy:
+        return (minx, miny, maxx, maxy)
+    return None
+
+
+def _register_mws_geojson_in_gazetteer(geojson_data, state, district, tehsil):
+    """Best-effort deduplicated runtime indexing of fetched MWS geometries with OLC/DIGIPIN."""
+    try:
+        features = geojson_data.get("features") if isinstance(geojson_data, dict) else None
+        if not features:
+            return 0
+        from utilities.fuzzy_search.gazetteer import get_gazetteer
+
+        entities = []
+        for feat in features:
+            if not isinstance(feat, dict):
+                continue
+            props = feat.get("properties") or {}
+            uid = props.get("uid") or props.get("UID") or props.get("mws_id")
+            if uid is None or str(uid).strip() == "":
+                continue
+            uid_s = str(uid).strip()
+            bbox = _extract_geojson_bbox(feat.get("geometry"))
+            if bbox is None:
+                continue
+            entities.append(
+                {
+                    "entity_type": "mws",
+                    "entity_id": uid_s,
+                    "name": f"MWS {uid_s}",
+                    "display_title": f"MWS {uid_s} ({tehsil}, {district}, {state})",
+                    "aliases_text": f"{uid_s} | mws:{uid_s} | CS-MWS:{uid_s}",
+                    "state_name": state,
+                    "district_name": district,
+                    "tehsil_name": tehsil,
+                    "bbox": bbox,
+                    "metadata": {"mws_id": uid_s, "source": "runtime_wfs"},
+                }
+            )
+        if not entities:
+            return 0
+        return get_gazetteer().register_runtime_entities(entities)
+    except Exception:
+        return 0
+
+
 def get_mws_geometries_data(state, district, tehsil):
     try:
         layer_name = f"mws_{district}_{tehsil}"
@@ -1540,6 +1611,7 @@ def get_mws_geometries_data(state, district, tehsil):
             return False, error_msg
 
         print(f"Successfully retrieved {len(geojson_data['features'])} MWS geometries")
+        _register_mws_geojson_in_gazetteer(geojson_data, state, district, tehsil)
         return True, geojson_data
 
     except LayerNotPublished:
@@ -1548,7 +1620,9 @@ def get_mws_geometries_data(state, district, tehsil):
                 state, district, tehsil, properties="uid"
             )
             if local_fc.get("features"):
-                return True, json_safe_geojson(local_fc)
+                safe_fc = json_safe_geojson(local_fc)
+                _register_mws_geojson_in_gazetteer(safe_fc, state, district, tehsil)
+                return True, safe_fc
             return False, "No features found in layer"
         except LocalLayerNotFound:
             return False, "MWS layer is not published for this tehsil."

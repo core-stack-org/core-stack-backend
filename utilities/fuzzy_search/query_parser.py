@@ -275,6 +275,29 @@ _IN_PHRASE_RE = re.compile(
     r"^(?P<left>.+?)\s+\b(?:in|for|of|across|within)\b\s+(?P<right>.+?)$",
     re.IGNORECASE,
 )
+_DEICTIC_VIEW_ANCHOR_RE = re.compile(
+    r"^(?:here|me|my\s+location|this\s+(?:area|place|view|map|viewport|screen)|"
+    r"(?:current|active)\s+(?:map(?:\s*view)?|view(?:port)?|area|location)|"
+    r"map(?:\s*view)?|mapview|view(?:port)?|screen|yahan|yahaan|idhar|aas[\s-]*paas|nearby)$",
+    re.IGNORECASE,
+)
+_ON_VIEW_PHRASE_RE = re.compile(
+    r"^(?:(?P<target>.+?)\s+)?\b(?:in|on)\s+(?P<anchor>(?:this\s+|current\s+|active\s+)?(?:map(?:\s*view)?|mapview|view(?:port)?|area|screen)|here)$",
+    re.IGNORECASE,
+)
+_HINGLISH_DEICTIC_PREFIX_RE = re.compile(
+    r"^(?:yahan|yahaan|idhar)\s+(?:ke\s+(?:paas|pas|aas[\s-]*paas|najdeek|nazdeek)|k\s+paas)(?:\s+(?P<target>.+))?$",
+    re.IGNORECASE,
+)
+_STANDALONE_DEICTIC_RE = re.compile(
+    r"^(?:near(?:by)?(?:\s+(?:here|me))?|around\s+here|close\s+by|"
+    r"aas[\s-]*paas|yahan\s+ke\s+(?:paas|pas|aas[\s-]*paas|najdeek|nazdeek))$",
+    re.IGNORECASE,
+)
+_TRAILING_DEICTIC_SUFFIX_RE = re.compile(
+    r"^(?P<target>.+?)\s+(?:nearby|near\s+here|around\s+here|aas[\s-]*paas|yahan\s+ke\s+(?:paas|pas|aas[\s-]*paas|najdeek|nazdeek))$",
+    re.IGNORECASE,
+)
 
 ENTITY_TYPE_ALIASES: dict[str, str] = {
     "state": "state",
@@ -480,9 +503,15 @@ class ParsedQuery:
     lon: float | None = None
     swapped_lon_lat: bool = False
     bbox: tuple[float, float, float, float] | None = None
+    view_bbox: tuple[float, float, float, float] | None = None
     radius_km: float | None = None
     bias_lat: float | None = None
     bias_lon: float | None = None
+    zoom: float | None = None
+    search_scope: str = "auto"
+    soft_scope: bool = False
+    has_inline_hierarchy: bool = False
+    viewport_anchored: bool = False
     near_query: str | None = None
     location_code: dict[str, Any] | None = None
     id_kind: str | None = None
@@ -534,6 +563,27 @@ def _coerce_types(types: Iterable[str] | str | None) -> tuple[str, ...]:
             if norm and norm not in out:
                 out.append(norm)
     return tuple(out)
+
+
+def _normalize_search_scope(raw: str | None) -> str:
+    if not raw:
+        return "auto"
+    val = re.sub(r"[\s\-]+", "_", str(raw).strip().lower())
+    if val in {"auto", "smart", "default"}:
+        return "auto"
+    if val in {"view", "in_view", "map", "mapview", "map_view", "viewport", "screen"}:
+        return "view"
+    if val in {"nearby", "surroundings", "around", "local"}:
+        return "nearby"
+    if val in {"india", "all", "all_india", "global", "pan_india"}:
+        return "india"
+    return "auto"
+
+
+def _bbox_midpoint(bbox: tuple[float, float, float, float] | None) -> tuple[float, float] | None:
+    if not bbox or len(bbox) != 4:
+        return None
+    return ((float(bbox[1]) + float(bbox[3])) * 0.5, (float(bbox[0]) + float(bbox[2])) * 0.5)
 
 
 def _coerce_bbox(bbox: Any) -> tuple[float, float, float, float] | None:
@@ -1035,12 +1085,16 @@ def parse_universal_query(
     near: str | None = None,
     radius_km: float | None = None,
     bbox: Any = None,
+    view_bbox: Any = None,
     state: str | None = None,
     district: str | None = None,
     tehsil: str | None = None,
     types: Iterable[str] | str | None = None,
     bias_lat: float | None = None,
     bias_lon: float | None = None,
+    zoom: int | float | None = None,
+    search_scope: str | None = None,
+    soft_scope: bool = False,
     locality_resolver: Callable[[str], tuple[float, float, str] | None] | None = None,
 ) -> ParsedQuery:
     """Parse any natural-language, spatial, code, or ID query into a ParsedQuery."""
@@ -1056,7 +1110,13 @@ def parse_universal_query(
 
     explicit_types = _coerce_types(types)
     parsed_bbox = _coerce_bbox(bbox)
+    parsed_view_bbox = _coerce_bbox(view_bbox)
     parsed_radius = float(radius_km) if radius_km is not None else None
+    parsed_zoom = float(zoom) if zoom is not None else None
+    norm_scope = _normalize_search_scope(search_scope)
+    soft_scope_flag = bool(soft_scope)
+    has_inline_hierarchy = False
+    viewport_anchored = False
     state_hint = str(state).strip() if state and str(state).strip() else None
     district_hint = str(district).strip() if district and str(district).strip() else None
     tehsil_hint = str(tehsil).strip() if tehsil and str(tehsil).strip() else None
@@ -1080,13 +1140,38 @@ def parse_universal_query(
 
     b_lat = float(bias_lat) if bias_lat is not None else None
     b_lon = float(bias_lon) if bias_lon is not None else None
+    if (b_lat is None or b_lon is None) and parsed_view_bbox is not None:
+        mid = _bbox_midpoint(parsed_view_bbox)
+        if mid is not None:
+            b_lat, b_lon = mid
+
+    def _viewport_anchor_coords() -> tuple[float, float] | None:
+        if resolved_lat is not None and resolved_lon is not None:
+            return (resolved_lat, resolved_lon)
+        if b_lat is not None and b_lon is not None:
+            return (b_lat, b_lon)
+        mid_vb = _bbox_midpoint(parsed_view_bbox)
+        if mid_vb is not None:
+            return mid_vb
+        return _bbox_midpoint(parsed_bbox)
 
     if not raw_digits:
-        kind = "coordinates" if (resolved_lat is not None and resolved_lon is not None) else (
-            "spatial_phrase" if near_query or parsed_bbox else (
-                "admin_hierarchy" if (state_hint or district_hint or tehsil_hint) else "empty"
-            )
+        vp_empty = (
+            norm_scope in {"view", "nearby"}
+            and (_viewport_anchor_coords() is not None)
         )
+        if vp_empty:
+            vp_lat, vp_lon = _viewport_anchor_coords() or (None, None)
+            if resolved_lat is None and vp_lat is not None and vp_lon is not None:
+                resolved_lat, resolved_lon = vp_lat, vp_lon
+            viewport_anchored = True
+            kind = "spatial_phrase"
+        else:
+            kind = "coordinates" if (resolved_lat is not None and resolved_lon is not None) else (
+                "spatial_phrase" if near_query or parsed_bbox else (
+                    "admin_hierarchy" if (state_hint or district_hint or tehsil_hint) else "empty"
+                )
+            )
         trace.append(f"classified:{kind}")
         return ParsedQuery(
             raw_query="",
@@ -1095,15 +1180,20 @@ def parse_universal_query(
             lon=resolved_lon,
             swapped_lon_lat=swapped,
             bbox=parsed_bbox,
+            view_bbox=parsed_view_bbox,
             radius_km=parsed_radius,
             bias_lat=b_lat,
             bias_lon=b_lon,
+            zoom=parsed_zoom,
+            search_scope=norm_scope,
+            soft_scope=soft_scope_flag,
+            viewport_anchored=viewport_anchored,
             near_query=near_query,
             state_hint=state_hint,
             district_hint=district_hint,
             tehsil_hint=tehsil_hint,
             explicit_types=explicit_types,
-            intent="nearby" if (near_query or parsed_radius) else ("coordinates" if resolved_lat is not None else None),
+            intent="nearby" if (near_query or parsed_radius or viewport_anchored) else ("coordinates" if resolved_lat is not None else None),
             warnings=tuple(warnings),
             parse_trace=tuple(trace),
         )
@@ -1474,9 +1564,11 @@ def parse_universal_query(
     if addr is not None:
         is_postal_address = True
         working = addr["target"]
-        tehsil_hint = tehsil_hint or addr["tehsil"]
-        district_hint = district_hint or addr["district"]
-        state_hint = state_hint or addr["state"]
+        if addr["tehsil"] or addr["district"] or addr["state"]:
+            has_inline_hierarchy = True
+        tehsil_hint = addr["tehsil"] or tehsil_hint
+        district_hint = addr["district"] or district_hint
+        state_hint = addr["state"] or state_hint
         pincode_hint = addr["pincode"]
         h_list = [p for p in (addr["tehsil"], addr["district"], addr["state"]) if p]
         hierarchy_parts = tuple(h_list)
@@ -1484,7 +1576,7 @@ def parse_universal_query(
             trace.append(f"extracted_pincode:{pincode_hint}")
         trace.append(f"parsed_indian_address:{','.join(sorted(addr['fields'].keys()))}")
 
-    # 6. Inline geospatial, directional offset, Hinglish near, and dataset intent phrases
+    # 6. Inline geospatial, directional offset, Hinglish near, deictic map-view, and dataset intent phrases
     if not is_postal_address:
         m_offset = _OFFSET_PHRASE_RE.match(working)
         if m_offset:
@@ -1501,6 +1593,10 @@ def parse_universal_query(
                 trace.append(f"parsed_directional_offset:{offset_km:g}km_{offset_direction}")
 
         if offset_km is None:
+            m_standalone_deictic = _STANDALONE_DEICTIC_RE.match(working)
+            m_hinglish_prefix = _HINGLISH_DEICTIC_PREFIX_RE.match(working)
+            m_trailing_deictic = _TRAILING_DEICTIC_SUFFIX_RE.match(working)
+            m_on_view = _ON_VIEW_PHRASE_RE.match(working)
             m_hinglish = _HINGLISH_NEAR_RE.match(working)
             m_within = _WITHIN_RADIUS_RE.match(working)
             m_dist_from = re.match(
@@ -1510,7 +1606,39 @@ def parse_universal_query(
                 working,
                 re.IGNORECASE,
             )
-            if m_hinglish:
+            if m_standalone_deictic and _viewport_anchor_coords() is not None:
+                vp_lat, vp_lon = _viewport_anchor_coords()
+                resolved_lat, resolved_lon = vp_lat, vp_lon
+                near_query = None
+                working = ""
+                viewport_anchored = True
+                intent = "nearby"
+                trace.append("resolved_deictic_viewport_anchor")
+            elif m_hinglish_prefix and _viewport_anchor_coords() is not None:
+                vp_lat, vp_lon = _viewport_anchor_coords()
+                resolved_lat, resolved_lon = vp_lat, vp_lon
+                near_query = None
+                working = (m_hinglish_prefix.group("target") or "").strip()
+                viewport_anchored = True
+                intent = "nearby"
+                trace.append("resolved_deictic_viewport_anchor")
+            elif m_on_view and _viewport_anchor_coords() is not None:
+                vp_lat, vp_lon = _viewport_anchor_coords()
+                resolved_lat, resolved_lon = vp_lat, vp_lon
+                near_query = None
+                working = (m_on_view.group("target") or "").strip()
+                viewport_anchored = True
+                intent = "nearby"
+                trace.append("resolved_deictic_viewport_anchor")
+            elif m_trailing_deictic and _viewport_anchor_coords() is not None:
+                vp_lat, vp_lon = _viewport_anchor_coords()
+                resolved_lat, resolved_lon = vp_lat, vp_lon
+                near_query = None
+                working = (m_trailing_deictic.group("target") or "").strip()
+                viewport_anchored = True
+                intent = "nearby"
+                trace.append("resolved_deictic_viewport_anchor")
+            elif m_hinglish:
                 near_query = m_hinglish.group("anchor").strip()
                 working = ""
                 intent = "nearby"
@@ -1567,6 +1695,15 @@ def parse_universal_query(
                                 intent = "nearby"
                                 trace.append(f"parsed_typed_near:{','.join(l_types)}")
 
+        # Resolve deictic near_query ("here", "this area", "map view", "yahan", etc.) against active viewport
+        if near_query and _DEICTIC_VIEW_ANCHOR_RE.match(near_query.strip()) and _viewport_anchor_coords() is not None:
+            vp_lat, vp_lon = _viewport_anchor_coords()
+            resolved_lat, resolved_lon = vp_lat, vp_lon
+            near_query = None
+            viewport_anchored = True
+            intent = "nearby"
+            trace.append("resolved_deictic_viewport_anchor")
+
         # Strip trailing PIN from non-address free-text hierarchies (e.g. "Dumka, Jharkhand - 814 141")
         if working and "," in working:
             m_tpin = _TRAILING_PIN_RE.search(working)
@@ -1588,26 +1725,44 @@ def parse_universal_query(
             intent = "pipeline"
             trace.append(f"extracted_pipeline_hint:{pipeline_hint}")
 
+        # Bare category discovery while zoomed into a map view (e.g., "schools", "PHC", "waterbodies", "villages", "mws")
+        if (
+            not working
+            and not pipeline_hint
+            and type_hints_acc
+            and any(t != "pipeline" for t in type_hints_acc)
+            and not near_query
+            and norm_scope != "india"
+            and _viewport_anchor_coords() is not None
+        ):
+            vp_lat, vp_lon = _viewport_anchor_coords()
+            if resolved_lat is None or resolved_lon is None:
+                resolved_lat, resolved_lon = vp_lat, vp_lon
+            viewport_anchored = True
+            intent = "nearby"
+            trace.append("viewport_category_discovery")
+
     # 7. Comma-separated or 3-segment slash-separated hierarchies
     if not is_postal_address and "," not in working and working.count("/") >= 2:
         s_parts = [p.strip() for p in working.split("/") if p.strip()]
         if s_parts and s_parts[-1].lower() in {"india", "bharat"}:
             s_parts = s_parts[:-1]
         if len(s_parts) >= 3:
+            has_inline_hierarchy = True
             p0_is_state, p0_st = _is_state_name_or_abbr(s_parts[0])
             if p0_is_state:
-                state_hint = state_hint or p0_st
-                district_hint = district_hint or s_parts[1]
+                state_hint = p0_st
+                district_hint = s_parts[1]
                 if len(s_parts) >= 4:
-                    tehsil_hint = tehsil_hint or s_parts[2]
+                    tehsil_hint = s_parts[2]
                 working = s_parts[-1]
                 hierarchy_parts = tuple(s_parts[:-1])
             else:
                 working = s_parts[0]
                 hierarchy_parts = tuple(s_parts[1:])
-                district_hint = district_hint or s_parts[1]
+                district_hint = s_parts[1]
                 p_is_st, p_st = _is_state_name_or_abbr(s_parts[-1])
-                state_hint = state_hint or (p_st if p_is_st else s_parts[-1])
+                state_hint = p_st if p_is_st else s_parts[-1]
             trace.append("parsed_slash_hierarchy")
 
     if not is_postal_address and "," in working:
@@ -1615,25 +1770,26 @@ def parse_universal_query(
         if parts and parts[-1].lower() in {"india", "bharat"}:
             parts = parts[:-1]
         if len(parts) >= 2:
+            has_inline_hierarchy = True
             working = parts[0]
             hierarchy_parts = tuple(parts[1:])
             if len(parts) == 2:
                 p1_is_st, p1_st = _is_state_name_or_abbr(parts[1])
                 if p1_is_st:
-                    state_hint = state_hint or p1_st
+                    state_hint = p1_st
             elif len(parts) == 3:
-                district_hint = district_hint or parts[1]
+                district_hint = parts[1]
                 p2_is_st, p2_st = _is_state_name_or_abbr(parts[2])
-                state_hint = state_hint or (p2_st if p2_is_st else parts[2])
+                state_hint = p2_st if p2_is_st else parts[2]
             else:
-                tehsil_hint = tehsil_hint or parts[1]
-                district_hint = district_hint or parts[2]
+                tehsil_hint = parts[1]
+                district_hint = parts[2]
                 p_last_is_st, p_last_st = _is_state_name_or_abbr(parts[-1])
-                state_hint = state_hint or (p_last_st if p_last_is_st else parts[-1])
+                state_hint = p_last_st if p_last_is_st else parts[-1]
             trace.append(f"parsed_comma_hierarchy:{len(parts)}_parts")
 
     # 8. Trailing space-separated state code (e.g. "Badlapur UP", "Mandalgarh RJ", "Dumka JH", "Jamkhed M.H.")
-    if not state_hint and working:
+    if working and (not state_hint or soft_scope_flag):
         w_toks = working.split()
         if len(w_toks) >= 2:
             tail_norm = normalize_state_token(w_toks[-1])
@@ -1641,6 +1797,7 @@ def parse_universal_query(
                 head_text = " ".join(w_toks[:-1]).strip(" ,;-")
                 if len(re.sub(r"[^a-z0-9]", "", head_text.lower())) >= 3:
                     state_hint = STATE_ABBREVIATIONS[tail_norm]
+                    has_inline_hierarchy = True
                     working = head_text
                     hierarchy_parts = (*hierarchy_parts, state_hint) if hierarchy_parts else (state_hint,)
                     trace.append(f"extracted_trailing_state_code:{tail_norm}->{state_hint}")
@@ -1665,7 +1822,7 @@ def parse_universal_query(
             if pipeline_hint
             else (
                 "spatial_phrase"
-                if (near_query or parsed_radius is not None or offset_km is not None)
+                if (near_query or parsed_radius is not None or offset_km is not None or viewport_anchored)
                 else ("admin_hierarchy" if hierarchy_parts else "name")
             )
         )
@@ -1681,9 +1838,15 @@ def parse_universal_query(
         lon=resolved_lon,
         swapped_lon_lat=swapped,
         bbox=parsed_bbox,
+        view_bbox=parsed_view_bbox,
         radius_km=parsed_radius,
         bias_lat=b_lat,
         bias_lon=b_lon,
+        zoom=parsed_zoom,
+        search_scope=norm_scope,
+        soft_scope=soft_scope_flag,
+        has_inline_hierarchy=has_inline_hierarchy,
+        viewport_anchored=viewport_anchored,
         near_query=near_query,
         state_hint=state_hint,
         district_hint=district_hint,

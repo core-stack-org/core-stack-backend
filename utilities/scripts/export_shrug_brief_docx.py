@@ -383,14 +383,17 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     )
     _add_bullet(
         doc,
-        "Workstream 1 — Pan-India Local-First Fuzzy, Phonetic & 9-Script Indic Geospatial Search: ",
+        "Workstream 1 — Pan-India & Map-View Local-First Fuzzy, Phonetic & 9-Script Indic Geospatial Search: ",
         "Read-only SQLite FTS5 + R-tree gazetteer (data/base_resources/search/cs_pan_india_fuzzy_gazetteer.sqlite, "
         "1,067,868 entities across 36 states, 735 districts, 4,660 tehsils, 255,500 GPs, 659,586 villages/urban SHRIDs, "
         "123,521 named waterbodies, 23,623 PIN codes, basins, MWS, and 66 pipelines; 2,753,182+ ID keys; on-demand "
         "R-tree over 4.2M facilities) answering in ~14.5 ms warm with zero external network or LLM calls. Parses 9 "
         "Indian Unicode scripts & digits, Indian postal/revenue addresses, spaced PINs, DMS/DDM/swapped India lon,lat, "
         "geodesic offsets ('5 km north of Masalia'), ordinal guards ('Amritsar 1' vs '2'), generic forest/river blocks, "
-        "/api/v2/search/, /api/v2/nearby/, WhatsApp free-text location resolution, and demand-queue typo protection.",
+        "active map-view & cross-border nearby surroundings search (view_bbox, zoom-adaptive S_geo scoring, R-tree "
+        "viewport recall for common village names like 'Rampur', soft_scope cross-border discovery, deictic 'near here' "
+        "& bare 'schools'/'PHC'/'waterbodies'/'villages'/'mws' viewport discovery), deduplicated runtime MWS OLC/DIGIPIN "
+        "indexing, /api/v2/search/, /api/v2/nearby/, WhatsApp free-text resolution, and demand-queue typo protection.",
     )
     _add_bullet(
         doc,
@@ -419,20 +422,23 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     )
     _add_bullet(
         doc,
-        "Workstream 5 — Landscape Explorer Platform Upgrades (PRs #509, #510, #511 + Unified Branch): ",
-        "Shared multi-level deep linking across Home, /explore_data, /kyl_dashboard, Stewardship, RWB, Agrohorticulture, "
-        "and dashboard routes (#509); local-first fuzzy geospatial omnibox, Indic inputs, LocationCodeBadge, and 6 lazy "
-        "SHRUG v2.2 GeoLibre catalog layers (#510); GeoLibre v3.14.0 upgrade with 4s hedged 3-host failover "
-        "(web.geolibre.app -> continuously-synced geolibre.core-stack.org -> geolibre.app/demo/), CI/CD mirror sync, "
-        "adaptive Light/Dark/Auto/Day-Night view mode synced to GeoLibre ?theme=, and 7 user-selectable basemaps "
+        "Workstream 5 — Landscape Explorer Platform Upgrades (PRs #509, #510, #511 + Unified PR #512): ",
+        "Shared multi-level deep linking & Copy Link across Home, /explore_data (live camera, layers, focused entity/code), "
+        "/kyl_dashboard, Stewardship, RWB, Agrohorticulture, and dashboard routes (#509); local-first fuzzy geospatial omnibox "
+        "with live viewport tracking (center, zoom, bbox), Smart | In View | Nearby | All India scope pills, one-click nearby "
+        "discovery chips, IN VIEW badges, cross-tehsil focus handoff, offline MWS/village/waterbody OLC/DIGIPIN/CS-* indexing, "
+        "LocationCodeBadge, and 6 lazy SHRUG v2.2 GeoLibre catalog layers (#510); GeoLibre v3.14.0 upgrade with 4s hedged "
+        "3-host failover (web.geolibre.app -> continuously-synced geolibre.core-stack.org -> geolibre.app/demo/), CI/CD mirror "
+        "sync, adaptive Light/Dark/Auto/Day-Night view mode synced to GeoLibre ?theme=, and 7 user-selectable basemaps "
         "(Theme-Matched Reference default) + custom URL across GeoLibre & OpenLayers (#511).",
     )
     _add_bullet(
         doc,
         "Workstream 6 — GeoLibre Fork Local-First Search & 3D Framing (amitportal/GeoLibre): ",
         "Added 'corestack' and 'none' offline geocoding providers, strict localOnly/__NO_EXTERNAL_CDN__ guards, "
-        "pure-TypeScript OLC/DIGIPIN/9-script Indic/fuzzy matching in @geolibre/core, fuzzy layer/feature/attribute "
-        "search in the desktop/web viewer, and 2D/3D/Cesium focusLocation bridge framing (10,113/10,113 passing tests).",
+        "pure-TypeScript OLC/DIGIPIN/9-script Indic/fuzzy matching in @geolibre/core, viewport-aware Auto | In View | Nearby "
+        "search & in-view feature ranking in LayerPanelPlaceSearch, fuzzy layer/feature/attribute search in the desktop/web "
+        "viewer, and 2D/3D/Cesium focusLocation bridge framing.",
     )
 
     # 2. Published PRs & Branches
@@ -478,18 +484,20 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     _add_heading(doc, "6. Cross-Repository Verification Summary", level=1)
     _add_bullet(
         doc,
-        "Strict-Offline 50+ Indian Input Harness (test_everything_local.py --all --offline-strict): ",
-        "Blocks all non-loopback outbound sockets and passes 9 Indian scripts & digits, postal/revenue addresses, spaced PINs, "
-        "coordinates/swapped lon,lat, map URLs, DIGIPIN L1-L10, full/short OLC, CS-*, geodesic offsets, facility lookup, "
-        "WhatsApp text location resolution, DRF /api/v2/search + /nearby, SHRUG multilevel execution, and forge3d_local resolve.",
+        "Strict-Offline 60-Case Indian & Map-View Input Harness (test_everything_local.py --all --offline-strict): ",
+        "Blocks all non-loopback outbound sockets and passes 60/60 cases: 9 Indian scripts & digits, postal/revenue addresses, "
+        "spaced PINs, coordinates/swapped lon,lat, map URLs, DIGIPIN L1-L10, full/short OLC, CS-*, geodesic offsets, "
+        "map-view common-name recall ('Rampur'), bare-category & deictic viewport discovery ('schools', 'waterbodies in map view'), "
+        "facility lookup, WhatsApp text location resolution, DRF /api/v2/search + /nearby, SHRUG multilevel execution, and forge3d_local resolve.",
     )
     _add_bullet(
         doc,
         "Backend Unit, API, STAC, & 53-Location SHRUG Suites: ",
-        "151/151 location-code/dossier/catalog/llms.txt/CLI tests PASSED; 53-location multilevel SHRUG API suite (66+ DRF POST calls "
-        "across all 26 states) PASSED; 11/11 SHRUG core helpers & brand-neutrality PASSED; 3/3 STAC vector unit schema checks PASSED "
-        "(0 unknown units across all 566 full SHRUG columns, registered in core-stack-org/layers_metadata#14 plus 8-column "
-        "column_alias population CSV); load_layer_mappings --dry-run and MetadataProvider verified; 57/57 strict-offline checks PASSED.",
+        "151/151 location-code/dossier/catalog/llms.txt/CLI tests PASSED; 50/50 fuzzy-search/viewport/API tests PASSED; "
+        "53-location multilevel SHRUG API suite (66+ DRF POST calls across all 26 states) PASSED; 11/11 SHRUG core helpers & "
+        "brand-neutrality PASSED; 3/3 STAC vector unit schema checks PASSED (0 unknown units across all 566 full SHRUG columns, "
+        "registered in core-stack-org/layers_metadata#14 plus 8-column column_alias population CSV); load_layer_mappings --dry-run "
+        "and MetadataProvider verified; 60/60 strict-offline checks PASSED.",
     )
     _add_bullet(
         doc,
@@ -500,7 +508,7 @@ def build_brief_docx(output_path: Path = OUT_DOCX) -> Path:
     _add_bullet(
         doc,
         "GeoLibre Fork (amitportal/GeoLibre:feat/corestack-fuzzy-local-search): ",
-        "@geolibre/core build + fast TypeScript check (0 errors) + 10,113/10,113 frontend tests PASSED across 2,085 suites.",
+        "@geolibre/core build + fast TypeScript check (0 errors) + 10,115/10,115 frontend tests PASSED across 2,085 suites.",
     )
     _add_bullet(
         doc,

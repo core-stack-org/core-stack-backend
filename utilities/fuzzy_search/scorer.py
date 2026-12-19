@@ -357,9 +357,12 @@ def score_hybrid_candidate(
     query_lat: float | None = None,
     query_lon: float | None = None,
     query_bbox: Sequence[float] | None = None,
+    view_bbox: Sequence[float] | None = None,
     radius_km: float | None = None,
     bias_lat: float | None = None,
     bias_lon: float | None = None,
+    zoom: float | None = None,
+    soft_hierarchy: bool = False,
     anchor_label: str | None = None,
     pasteable_code: str | None = None,
     digipin_display: str | None = None,
@@ -416,16 +419,28 @@ def score_hybrid_candidate(
                 hier_conflicts += 1
                 hier_checks += 1
 
-    if hier_conflicts > 0:
+    if soft_hierarchy:
+        s_hier = min(6.0, 2.0 * hier_hits)
+    elif hier_conflicts > 0:
         s_hier = -30.0 * hier_conflicts
     elif hier_checks > 0 and hier_hits > 0:
         s_hier = 15.0 if hier_hits == hier_checks else 10.0
 
-    # S_geo (+20 containment, up to +15 radial proximity, or +8 exp(-dist/75) viewport bias)
+    # S_geo (+20 containment, up to +15 radial proximity, zoom-adaptive view_bbox & nearby bias)
     s_geo = 0.0
     distance_km: float | None = None
     bearing: str | None = None
     relative_phrase: str | None = None
+    in_view = False
+    if view_bbox is not None and len(view_bbox) == 4:
+        if candidate_bbox is not None and _bboxes_intersect(view_bbox, candidate_bbox):
+            in_view = True
+        elif (
+            candidate_lat is not None
+            and candidate_lon is not None
+            and _bbox_contains_point(view_bbox, float(candidate_lat), float(candidate_lon))
+        ):
+            in_view = True
 
     ref_lat = query_lat if query_lat is not None else bias_lat
     ref_lon = query_lon if query_lon is not None else bias_lon
@@ -477,8 +492,25 @@ def score_hybrid_candidate(
     elif query_bbox is not None and candidate_bbox is not None:
         if _bboxes_intersect(query_bbox, candidate_bbox):
             s_geo += 20.0
+    elif in_view:
+        if zoom is not None and zoom >= 13.0:
+            s_geo += 18.0
+            decay_km = 12.0
+        elif zoom is not None and zoom >= 10.0:
+            s_geo += 13.0
+            decay_km = 30.0
+        else:
+            s_geo += 10.0
+            decay_km = 60.0
+        if distance_km is not None:
+            s_geo += 4.0 * math.exp(-distance_km / decay_km)
     elif bias_lat is not None and bias_lon is not None and distance_km is not None:
-        s_geo += 8.0 * math.exp(-distance_km / 75.0)
+        if zoom is not None and zoom >= 13.0:
+            s_geo += 14.0 * math.exp(-distance_km / 18.0)
+        elif zoom is not None and zoom >= 10.0:
+            s_geo += 11.0 * math.exp(-distance_km / 40.0)
+        else:
+            s_geo += 8.0 * math.exp(-distance_km / 75.0)
 
     # S_prior (only when untyped and not pure coordinate/ID lookup)
     s_prior = 0.0 if typed_query else ENTITY_LEVEL_PRIORS.get(entity_type, 0.0)
@@ -491,11 +523,14 @@ def score_hybrid_candidate(
         "hierarchy_score": round(s_hier, 3),
         "spatial_score": round(s_geo, 3),
         "prior_score": round(s_prior, 3),
+        "in_view": in_view,
         "tier": "id_exact" if id_matched else (name_sim.tier if name_sim else "spatial"),
         "method": "id_lookup" if id_matched else (name_sim.method if name_sim else "spatial"),
         "matched_alias": None if id_matched else (name_sim.matched_alias if name_sim else None),
         "auto_eligible": True if id_matched else (
-            bool(name_sim.auto_eligible) and hier_conflicts == 0 if name_sim is not None else True
+            bool(name_sim.auto_eligible) and (soft_hierarchy or hier_conflicts == 0)
+            if name_sim is not None
+            else True
         ),
         "distance_km": distance_km,
         "bearing": bearing,

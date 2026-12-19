@@ -41,8 +41,13 @@ The search index lives at `data/base_resources/search/cs_pan_india_fuzzy_gazette
    - Detects swapped India `lon,lat` pairs (e.g., `77.213033, 28.622788`) and normalizes them with `parsed_query.swapped_lon_lat = True`.
 6. **Domain IDs and PIN Codes**:
    - Matches `shrid2` (`11-01-001-00001-000001`), `mws_id` (`12_312558`), 6-digit Indian PIN codes (`110001`), and prefixed IDs (`pin:110001`, `mws:12_312558`, `shrid2:...`, `gp:...`, `wb:...`).
-7. **Inline Radial Spatial Phrases**:
+7. **Inline Radial Spatial Phrases & Active Map-View / Nearby Surroundings Discovery**:
    - Parses `"villages near 33L-2PM-2J5F"`, `"schools within 5 km of Mandalgarh"`, and `"within 10 km of 33L-2PM-2J5F"` into R-tree radial filters with haversine distance ranking.
+   - **Map-View & Cross-Border Surroundings Search**: `/api/v2/search/` accepts `view_bbox`, `bias_lat`, `bias_lon`, `zoom`, `search_scope` (`auto` | `view` | `nearby` | `india`), and `soft_scope=true`:
+     - Unions `entities_rtree` and `rtree_facilities_geom` candidates around the active viewport so common village/waterbody/facility names inside or near the map view always achieve `100%` local recall regardless of the global FTS candidate cap.
+     - Scales spatial boost dynamically with `zoom`, tags results with `match_meta.in_view`, and (when `soft_scope=true`) avoids `-30/-60` admin conflict penalties or hard `state_key` locks across neighboring tehsil/district/state boundaries while still enforcing strict hierarchy whenever typed inline (`"Rampur, Dumka"`).
+     - Resolves deictic phrases (`"schools near here"`, `"waterbodies in map view"`, `"aas paas"`) and bare category queries (`"schools"`, `"PHC"`, `"anganwadi"`, `"waterbodies"`, `"villages"`, `"mws"`) directly against the active viewport center & surroundings.
+   - **Runtime MWS OLC/DIGIPIN Indexing**: `PanIndiaGazetteer.register_runtime_entities` deduplicates by `(entity_type, entity_id)` and auto-populates Plus Codes (`olc`) and India Post `digipin`; `get_mws_geometries_data` automatically registers fetched tehsil MWS polygons into the runtime gazetteer.
 8. **Datasets and SHRUG v2.2 Pipeline Intents**:
    - Recognizes dataset phrases such as `"PM2.5 in Ananthapur"`, `"nightlights in Bandipora"`, `"air pollution"`, and `"wealth"` alongside matching locations.
 

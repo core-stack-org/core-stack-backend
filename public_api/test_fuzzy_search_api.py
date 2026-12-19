@@ -512,6 +512,47 @@ class FuzzySearchApiTests(SimpleTestCase):
             self.assertEqual(len(r_pb.data), 1)
             self.assertEqual(r_pb.data[0]["district"][0]["label"], "Ahamadnagar")
 
+    def test_search_v2_viewport_scope_and_soft_scope_params(self):
+        # Viewport-scoped category discovery via /api/v2/search/
+        req = self.factory.get(
+            "/api/v2/search/",
+            {
+                "q": "schools",
+                "view_bbox": "87.10,24.18,87.40,24.38",
+                "bias_lat": "24.28",
+                "bias_lon": "87.25",
+                "zoom": "13",
+                "search_scope": "nearby",
+                "soft_scope": "true",
+                "state": "Jharkhand",
+                "district": "Dumka",
+                "tehsil": "Masalia",
+                "limit": "5",
+            },
+        )
+        resp = search_v2(req)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.data["data"]
+        self.assertTrue(data["parsed_query"]["viewport_anchored"])
+        self.assertEqual(data["parsed_query"]["search_scope"], "nearby")
+        self.assertTrue(data["parsed_query"]["soft_scope"])
+        self.assertGreaterEqual(len(data["results"]), 1)
+
+        # Strict view_bbox scope clips distant places
+        req_clip = self.factory.get(
+            "/api/v2/search/",
+            {
+                "q": "Kurseong",
+                "view_bbox": "87.10,24.18,87.40,24.38",
+                "zoom": "13",
+                "search_scope": "view",
+                "soft_scope": "true",
+            },
+        )
+        resp_clip = search_v2(req_clip)
+        self.assertEqual(resp_clip.status_code, 200)
+        self.assertEqual(resp_clip.data["data"]["results"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

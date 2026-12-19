@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from utilities.location_codes import encode_digipin, encode_olc
 from utilities.pipelines.admin import format_admin_name
 from utilities.pipelines.data_paths import resolve_data_path, resolve_shrug_resource
 
@@ -300,6 +301,7 @@ class PanIndiaGazetteer:
         self._runtime_entities: list[dict[str, Any]] = []
         self._runtime_bundles: list[NormalizedNameBundle] = []
         self._runtime_id_map: dict[tuple[str, str], list[int]] = {}
+        self._runtime_seen_keys: set[tuple[str, str]] = set()
         self._next_runtime_pk = -1
 
     def close(self) -> None:
@@ -460,6 +462,10 @@ class PanIndiaGazetteer:
                 name = str(item.get("name") or eid).strip()
                 if not (etype and eid and name):
                     continue
+                dedupe_key = (etype, eid)
+                if dedupe_key in self._runtime_seen_keys:
+                    continue
+                self._runtime_seen_keys.add(dedupe_key)
                 pk = self._next_runtime_pk
                 self._next_runtime_pk -= 1
                 st = _clean_disp(item.get("state_name") or item.get("state"))
@@ -481,6 +487,19 @@ class PanIndiaGazetteer:
                     clat = (float(miny) + float(maxy)) * 0.5
                 if clon is None and minx is not None and maxx is not None:
                     clon = (float(minx) + float(maxx)) * 0.5
+                olc_val = str(item.get("olc") or "").strip()
+                dp_val = str(item.get("digipin") or "").strip()
+                if clat is not None and clon is not None:
+                    if not olc_val:
+                        try:
+                            olc_val = encode_olc(float(clat), float(clon), code_length=10)
+                        except Exception:
+                            olc_val = ""
+                    if not dp_val:
+                        try:
+                            dp_val = encode_digipin(float(clat), float(clon), level=10, strict=False) or ""
+                        except Exception:
+                            dp_val = ""
                 ent = {
                     "pk": pk,
                     "entity_type": etype,
@@ -507,8 +526,8 @@ class PanIndiaGazetteer:
                     "maxx": float(maxx) if maxx is not None else None,
                     "miny": float(miny) if miny is not None else None,
                     "maxy": float(maxy) if maxy is not None else None,
-                    "olc": str(item.get("olc") or ""),
-                    "digipin": str(item.get("digipin") or ""),
+                    "olc": olc_val,
+                    "digipin": dp_val,
                     "metadata": dict(item.get("metadata") or {}),
                 }
                 idx = len(self._runtime_entities)

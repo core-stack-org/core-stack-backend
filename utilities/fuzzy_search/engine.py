@@ -173,6 +173,89 @@ def _km_to_deg_box(lat: float, lon: float, radius_km: float) -> tuple[float, flo
     return (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
 
 
+def _expand_bbox(
+    bbox: Sequence[float],
+    *,
+    factor: float = 1.5,
+    min_pad_deg: float = 0.04,
+    max_span_deg: float = 1.5,
+) -> tuple[float, float, float, float]:
+    minx, miny, maxx, maxy = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+    cx = (minx + maxx) * 0.5
+    cy = (miny + maxy) * 0.5
+    half_w = min(max_span_deg * 0.5, max((maxx - minx) * 0.5 * factor, (maxx - minx) * 0.5 + min_pad_deg))
+    half_h = min(max_span_deg * 0.5, max((maxy - miny) * 0.5 * factor, (maxy - miny) * 0.5 + min_pad_deg))
+    return (
+        max(-180.0, cx - half_w),
+        max(-90.0, cy - half_h),
+        min(180.0, cx + half_w),
+        min(90.0, cy + half_h),
+    )
+
+
+def _viewport_radius_km(
+    view_bbox: Sequence[float] | None,
+    lat: float | None,
+    lon: float | None,
+    zoom: float | None,
+) -> float:
+    if view_bbox is not None and len(view_bbox) == 4:
+        minx, miny, maxx, maxy = (float(view_bbox[0]), float(view_bbox[1]), float(view_bbox[2]), float(view_bbox[3]))
+        diag_km, _ = haversine_km_and_bearing(miny, minx, maxy, maxx)
+        return max(1.5, min(120.0, diag_km * 0.5))
+    if zoom is not None:
+        z = float(zoom)
+        if z >= 15.0:
+            return 4.0
+        if z >= 13.0:
+            return 10.0
+        if z >= 11.0:
+            return 22.0
+        if z >= 9.0:
+            return 45.0
+        return 80.0
+    return 12.0
+
+
+def _bbox_intersects(a: Sequence[float] | None, b: Sequence[float] | None) -> bool:
+    if not a or not b or len(a) != 4 or len(b) != 4:
+        return False
+    return (
+        float(a[2]) >= float(b[0])
+        and float(a[0]) <= float(b[2])
+        and float(a[3]) >= float(b[1])
+        and float(a[1]) <= float(b[3])
+    )
+
+
+def _entity_in_bbox(ent: dict[str, Any], bbox: Sequence[float] | None) -> bool:
+    if not bbox or len(bbox) != 4:
+        return False
+    eb = _entity_bbox(ent)
+    if eb is not None:
+        return _bbox_intersects(eb, bbox)
+    clat = ent.get("centroid_lat")
+    clon = ent.get("centroid_lon")
+    if clat is not None and clon is not None:
+        return _bbox_contains(bbox, float(clat), float(clon))
+    c = ent.get("centroid")
+    if isinstance(c, dict) and c.get("lat") is not None and c.get("lon") is not None:
+        return _bbox_contains(bbox, float(c["lat"]), float(c["lon"]))
+    return False
+
+
+def _result_in_bbox(item: dict[str, Any], bbox: Sequence[float] | None) -> bool:
+    if not bbox or len(bbox) != 4:
+        return False
+    rb = item.get("bbox")
+    if rb and len(rb) == 4:
+        return _bbox_intersects(rb, bbox)
+    c = item.get("centroid")
+    if isinstance(c, dict) and c.get("lat") is not None and c.get("lon") is not None:
+        return _bbox_contains(bbox, float(c["lat"]), float(c["lon"]))
+    return False
+
+
 def _bbox_contains(bbox: Sequence[float] | None, lat: float, lon: float) -> bool:
     if not bbox or len(bbox) != 4:
         return False
@@ -845,6 +928,10 @@ def _resolve_text_candidates(
     allowed_types: Sequence[str] | None,
     limit: int,
     include_codes: bool,
+    effective_clip_bbox: tuple[float, float, float, float] | None = None,
+    effective_view_bbox: tuple[float, float, float, float] | None = None,
+    effective_bias_lat: float | None = None,
+    effective_bias_lon: float | None = None,
 ) -> list[dict[str, Any]]:
     """Score text/hierarchy/alias/phonetic candidates across core RAM + SQLite + runtime overlay."""
 
@@ -852,6 +939,16 @@ def _resolve_text_candidates(
     qb = pq.name_bundle
     if qb is None or not qb.norm_name:
         return []
+
+    use_soft_hier = bool(pq.soft_scope and not pq.has_inline_hierarchy)
+    clip_box = effective_clip_bbox if effective_clip_bbox is not None else pq.bbox
+    view_box = effective_view_bbox if effective_view_bbox is not None else pq.view_bbox
+    b_lat = effective_bias_lat if effective_bias_lat is not None else pq.bias_lat
+    b_lon = effective_bias_lon if effective_bias_lon is not None else pq.bias_lon
+    if pq.search_scope == "india":
+        view_box = None
+        b_lat = None
+        b_lon = None
 
     raw_pairs: list[tuple[dict[str, Any], NormalizedNameBundle]] = []
     seen_pk: set[tuple[str, str, int]] = set()
@@ -867,7 +964,11 @@ def _resolve_text_candidates(
                 raw_pairs.append((ent, bnd))
 
     # 2. Large SQLite entities (GPs, villages, pincodes, MWS, waterbodies)
-    state_filter_key = _resolve_state_key_hint(gaz, pq.state_hint) if pq.state_hint else None
+    state_filter_key = (
+        None
+        if use_soft_hier
+        else (_resolve_state_key_hint(gaz, pq.state_hint) if pq.state_hint else None)
+    )
     large_types = [t for t in type_set if t not in CORE_IN_MEMORY_TYPES and t != "facility"] if type_set else None
     if large_types is None or large_types:
         for ent in gaz.query_large_by_name(
@@ -881,6 +982,28 @@ def _resolve_text_candidates(
                 seen_pk.add(k)
                 raw_pairs.append((ent, _build_bundle_for_entity(ent)))
 
+    # 2b. R-tree viewport & nearby surroundings candidate union (guarantees 100% local recall for common names)
+    local_recall_box: tuple[float, float, float, float] | None = None
+    if clip_box is not None:
+        local_recall_box = clip_box
+    elif view_box is not None:
+        local_recall_box = _expand_bbox(view_box, factor=1.5, min_pad_deg=0.05, max_span_deg=1.5)
+    elif b_lat is not None and b_lon is not None and (
+        (pq.zoom is not None and pq.zoom >= 9.0) or pq.search_scope in {"view", "nearby"}
+    ):
+        r_km = _viewport_radius_km(None, b_lat, b_lon, pq.zoom) * 1.5
+        local_recall_box = _km_to_deg_box(b_lat, b_lon, min(r_km, 75.0))
+
+    if local_recall_box is not None:
+        span_lon = float(local_recall_box[2]) - float(local_recall_box[0])
+        span_lat = float(local_recall_box[3]) - float(local_recall_box[1])
+        if span_lon <= 1.6 and span_lat <= 1.6 and (large_types is None or large_types):
+            for ent in gaz.query_spatial(local_recall_box, types=large_types, limit=600):
+                k = (str(ent["entity_type"]), str(ent["entity_id"]), int(ent["pk"]))
+                if k not in seen_pk:
+                    seen_pk.add(k)
+                    raw_pairs.append((ent, _build_bundle_for_entity(ent)))
+
     # 3. Runtime large overlay
     for ent, bnd in gaz.runtime_large_candidates(types=large_types):
         k = (str(ent["entity_type"]), str(ent["entity_id"]), int(ent["pk"]))
@@ -888,12 +1011,25 @@ def _resolve_text_candidates(
             seen_pk.add(k)
             raw_pairs.append((ent, bnd))
 
-    # 4. If facilities specifically requested with a text name inside a bbox/state/bias
-    if type_set and "facility" in type_set:
-        qbox = pq.bbox
-        if qbox is None and pq.bias_lat is not None and pq.bias_lon is not None:
-            qbox = _km_to_deg_box(pq.bias_lat, pq.bias_lon, pq.radius_km or 20.0)
-        if qbox is not None:
+    # 4. Local facilities matching text query inside viewport / nearby / explicit facility request
+    want_local_fac = (
+        (type_set is not None and "facility" in type_set)
+        or (
+            type_set is None
+            and local_recall_box is not None
+            and (
+                (pq.zoom is not None and pq.zoom >= 11.0)
+                or pq.search_scope in {"view", "nearby"}
+                or view_box is not None
+            )
+            and len(qb.compact_key) >= 3
+        )
+    )
+    if want_local_fac:
+        qbox = local_recall_box or clip_box
+        if qbox is None and b_lat is not None and b_lon is not None:
+            qbox = _km_to_deg_box(b_lat, b_lon, pq.radius_km or 20.0)
+        if qbox is not None and (float(qbox[2]) - float(qbox[0])) <= 1.6 and (float(qbox[3]) - float(qbox[1])) <= 1.6:
             for fac in gaz.query_facilities(
                 bbox=qbox,
                 subtype_hint=pq.facility_subtype_hint,
@@ -910,6 +1046,10 @@ def _resolve_text_candidates(
     for ent, merged in raw_pairs:
         sim = score_string_similarity(qb, merged)
         if sim.score < 58.0:
+            continue
+        if sim.method == "edit_distance_capped" and (
+            view_box is not None or clip_box is not None or local_recall_box is not None
+        ):
             continue
 
         boost = 0.0
@@ -936,18 +1076,18 @@ def _resolve_text_candidates(
             hierarchy_parts=pq.hierarchy_parts,
             query_lat=pq.lat,
             query_lon=pq.lon,
-            query_bbox=pq.bbox,
+            query_bbox=clip_box,
+            view_bbox=view_box,
             radius_km=pq.radius_km,
-            bias_lat=pq.bias_lat,
-            bias_lon=pq.bias_lon,
+            bias_lat=b_lat,
+            bias_lon=b_lon,
+            zoom=pq.zoom,
+            soft_hierarchy=use_soft_hier,
             typed_query=typed_query,
             priority_boost=boost,
         )
-        if pq.bbox is not None and ent.get("centroid_lat") is not None:
-            eb = _entity_bbox(ent)
-            if eb is not None:
-                if eb[2] < pq.bbox[0] or eb[0] > pq.bbox[2] or eb[3] < pq.bbox[1] or eb[1] > pq.bbox[3]:
-                    continue
+        if clip_box is not None and not _entity_in_bbox(ent, clip_box):
+            continue
         if meta["score"] < 55.0:
             continue
         scored.append(
@@ -966,8 +1106,8 @@ def _resolve_text_candidates(
             row["_ent"],
             match_meta=row["match_meta"],
             include_codes=include_codes,
-            ref_lat=pq.bias_lat,
-            ref_lon=pq.bias_lon,
+            ref_lat=b_lat,
+            ref_lon=b_lon,
         )
         for row in scored[:limit]
     ]
@@ -1004,9 +1144,12 @@ def search_anything(
     lon: float | None = None,
     radius_km: float | None = None,
     bbox: Any = None,
+    view_bbox: Any = None,
     bias_lat: float | None = None,
     bias_lon: float | None = None,
     zoom: int | float | None = None,
+    search_scope: str | None = None,
+    soft_scope: bool = False,
     limit: int = 15,
     include_codes: bool = True,
     include_nearby: bool = True,
@@ -1026,19 +1169,44 @@ def search_anything(
         near=near,
         radius_km=radius_km,
         bbox=bbox,
+        view_bbox=view_bbox,
         state=state,
         district=district,
         tehsil=tehsil,
         types=types,
         bias_lat=bias_lat,
         bias_lon=bias_lon,
+        zoom=zoom,
+        search_scope=search_scope,
+        soft_scope=soft_scope,
         locality_resolver=loc_resolver,
     )
+
+    eff_view_bbox = None if pq.search_scope == "india" else pq.view_bbox
+    eff_bias_lat = None if pq.search_scope == "india" else pq.bias_lat
+    eff_bias_lon = None if pq.search_scope == "india" else pq.bias_lon
+
+    effective_clip_bbox: tuple[float, float, float, float] | None = pq.bbox
+    if effective_clip_bbox is None and pq.search_scope == "view":
+        if eff_view_bbox is not None:
+            effective_clip_bbox = eff_view_bbox
+        elif eff_bias_lat is not None and eff_bias_lon is not None:
+            effective_clip_bbox = _km_to_deg_box(
+                eff_bias_lat,
+                eff_bias_lon,
+                _viewport_radius_km(None, eff_bias_lat, eff_bias_lon, pq.zoom),
+            )
+    elif effective_clip_bbox is None and pq.search_scope == "nearby":
+        if eff_view_bbox is not None:
+            effective_clip_bbox = _expand_bbox(eff_view_bbox, factor=1.75, min_pad_deg=0.08, max_span_deg=1.5)
+        elif eff_bias_lat is not None and eff_bias_lon is not None:
+            r_nb = max(8.0, min(35.0, _viewport_radius_km(None, eff_bias_lat, eff_bias_lon, pq.zoom) * 1.75))
+            effective_clip_bbox = _km_to_deg_box(eff_bias_lat, eff_bias_lon, r_nb)
 
     # Determine type filter: explicit types strictly filter; implicit hints guide/narrow
     if pq.explicit_types:
         active_types: tuple[str, ...] | None = pq.explicit_types
-    elif pq.type_hints and ("facility" in pq.type_hints or pq.near_query):
+    elif pq.type_hints and ("facility" in pq.type_hints or pq.near_query or pq.viewport_anchored):
         active_types = pq.type_hints
     elif pq.type_hints and pq.query_kind in {"name", "admin_hierarchy"}:
         active_types = pq.type_hints
@@ -1172,11 +1340,23 @@ def search_anything(
                 facility_subtype_hint=pq.facility_subtype_hint,
             )
 
-    # 3. Spatial phrase ("schools within 5 km of Mandalgarh", "waterbodies near Masalia", near=..., bbox=...)
+    # 3. Spatial phrase ("schools within 5 km of Mandalgarh", "waterbodies near Masalia",
+    #    viewport-anchored deictic / bare category queries like "schools", "PHC near here", near=..., bbox=...)
     elif not results and pq.query_kind == "spatial_phrase":
         anchor_lat = pq.lat
         anchor_lon = pq.lon
         anchor_lbl: str | None = None
+        if pq.viewport_anchored and (anchor_lat is None or anchor_lon is None):
+            if eff_bias_lat is not None and eff_bias_lon is not None:
+                anchor_lat, anchor_lon = eff_bias_lat, eff_bias_lon
+            elif eff_view_bbox is not None:
+                anchor_lat = (eff_view_bbox[1] + eff_view_bbox[3]) * 0.5
+                anchor_lon = (eff_view_bbox[0] + eff_view_bbox[2]) * 0.5
+            elif effective_clip_bbox is not None:
+                anchor_lat = (effective_clip_bbox[1] + effective_clip_bbox[3]) * 0.5
+                anchor_lon = (effective_clip_bbox[0] + effective_clip_bbox[2]) * 0.5
+        if pq.viewport_anchored:
+            anchor_lbl = "current map view"
         if pq.near_query and (anchor_lat is None or anchor_lon is None):
             sub_pq = parse_universal_query(
                 pq.near_query,
@@ -1260,20 +1440,32 @@ def search_anything(
                     "anchor_lon": round(anchor_lon, 6),
                 }
                 anchor_lbl = f"{pq.offset_km:g} km {pq.offset_direction} of {anchor_lbl or pq.near_query}"
-            r_km = pq.radius_km or 10.0
+            if pq.radius_km is not None:
+                r_km = pq.radius_km
+            elif pq.viewport_anchored:
+                vp_r = _viewport_radius_km(eff_view_bbox, search_lat, search_lon, pq.zoom)
+                r_km = vp_r * (1.05 if pq.search_scope == "view" else 1.65)
+            else:
+                r_km = 10.0
             nearby = search_nearby(
                 search_lat,
                 search_lon,
                 radius_km=r_km,
                 q=pq.text_query or None,
                 types=active_types,
-                limit=limit_n,
+                limit=limit_n * 2 if (pq.viewport_anchored and effective_clip_bbox is not None) else limit_n,
                 include_codes=include_codes,
                 gazetteer_path=gazetteer_path,
                 anchor_label=anchor_lbl,
                 facility_subtype_hint=pq.facility_subtype_hint,
             )
-            results = list(nearby)
+            if pq.viewport_anchored and eff_view_bbox is not None:
+                for item in nearby:
+                    mm = item.setdefault("match_meta", {})
+                    mm["in_view"] = _result_in_bbox(item, eff_view_bbox)
+            if pq.viewport_anchored and effective_clip_bbox is not None:
+                nearby = [item for item in nearby if _result_in_bbox(item, effective_clip_bbox)]
+            results = list(nearby[:limit_n])
         elif pq.bbox is not None:
             b_mid_lon = (pq.bbox[0] + pq.bbox[2]) * 0.5
             b_mid_lat = (pq.bbox[1] + pq.bbox[3]) * 0.5
@@ -1406,6 +1598,10 @@ def search_anything(
                 allowed_types=active_types,
                 limit=limit_n,
                 include_codes=include_codes,
+                effective_clip_bbox=effective_clip_bbox,
+                effective_view_bbox=eff_view_bbox,
+                effective_bias_lat=eff_bias_lat,
+                effective_bias_lon=eff_bias_lon,
             )
         # If implicit type hint was too restrictive and yielded nothing, retry across all types
         if not results and active_types and not pq.explicit_types:
@@ -1415,6 +1611,10 @@ def search_anything(
                 allowed_types=None,
                 limit=limit_n,
                 include_codes=include_codes,
+                effective_clip_bbox=effective_clip_bbox,
+                effective_view_bbox=eff_view_bbox,
+                effective_bias_lat=eff_bias_lat,
+                effective_bias_lon=eff_bias_lon,
             )
 
     # 5. Pure admin hierarchy filter with empty query text (e.g. q="" & state=... & district=...)

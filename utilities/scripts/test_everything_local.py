@@ -307,6 +307,65 @@ def _build_verification_cases() -> list[tuple[str, str, Callable[[], tuple[bool,
         "5km from Masalia",
         lambda r: (bool(r.get("results") or r.get("nearby")), f"top={_top_hit(r).get('display_title')}"),
     )
+
+    # --- 6b. Map-View & Cross-Border Nearby Surroundings Search ---
+    def _check_viewport_rampur() -> tuple[bool, str]:
+        resp = search_anything(
+            "Rampur",
+            view_bbox=[87.10, 24.18, 87.40, 24.38],
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="auto",
+            soft_scope=True,
+            state="Jharkhand",
+            district="Dumka",
+            tehsil="Masalia",
+            limit=5,
+            include_nearby=False,
+        )
+        top = _top_hit(resp)
+        dist = (top.get("match_meta") or {}).get("distance_km")
+        ok = bool(top) and dist is not None and float(dist) < 35.0
+        return ok, f"top={top.get('display_title')}, dist_km={dist}, in_view={(top.get('match_meta') or {}).get('in_view')}"
+
+    cases.append(("Map-View Common Name (Rampur)", "Rampur @ Masalia view_bbox", _check_viewport_rampur))
+
+    def _check_viewport_category() -> tuple[bool, str]:
+        resp = search_anything(
+            "schools",
+            view_bbox=[87.10, 24.18, 87.40, 24.38],
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="auto",
+            soft_scope=True,
+            limit=5,
+            include_nearby=False,
+        )
+        top = _top_hit(resp)
+        ok = bool(resp.get("results")) and bool((resp.get("parsed_query") or {}).get("viewport_anchored"))
+        return ok, f"hits={len(resp.get('results') or [])}, top={top.get('display_title')}"
+
+    cases.append(("Map-View Bare Category (schools)", "schools @ Masalia view_bbox", _check_viewport_category))
+
+    def _check_viewport_deictic() -> tuple[bool, str]:
+        resp = search_anything(
+            "waterbodies in map view",
+            view_bbox=[87.10, 24.18, 87.40, 24.38],
+            bias_lat=24.28,
+            bias_lon=87.25,
+            zoom=13,
+            search_scope="nearby",
+            soft_scope=True,
+            limit=5,
+            include_nearby=False,
+        )
+        top = _top_hit(resp)
+        ok = bool(resp.get("results")) and bool((resp.get("parsed_query") or {}).get("viewport_anchored"))
+        return ok, f"hits={len(resp.get('results') or [])}, top={top.get('display_title')}"
+
+    cases.append(("Map-View Deictic (waterbodies)", "waterbodies in map view", _check_viewport_deictic))
     add_search_case(
         "Spatial (Around PIN)",
         "around 814 141",
