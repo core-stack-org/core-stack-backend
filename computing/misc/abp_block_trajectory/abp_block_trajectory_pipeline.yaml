@@ -1,0 +1,44 @@
+name: abp_block_trajectory
+title: Aspirational Blocks Programme (ABP) Quarterly Trajectory & Delta Ranks (2023-2026)
+description: >
+  Multilevel longitudinal progress pipeline for NITI Aayog Aspirational Blocks
+  spanning 14 quarters (March 2023 baseline through June 2026), 13-quarter
+  official Composite Scores, 12-quarter Delta Ranks and Zones, fiscal-year-consistent
+  KPI gains, OLS slopes, and Antyodaya-style MiniBatchKMeans momentum archetypes.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/abp/abp_block_trajectory.sqlite
+  crosswalk_sqlite: data/base_resources/abp/cs_admin_abp_crosswalk.sqlite
+
+source_metadata:
+  title: NITI Aayog ABP Quarterly KPIs, Composite Scores & Delta Rankings (2023-2026)
+  release: March 2023 Baseline through June 2026 (14 quarters)
+  metadata_url: https://abp.championsofchange.gov.in/
+  citation: >
+    NITI Aayog, Government of India — Aspirational Blocks Programme (ABP)
+    Quarterly KPI & Ranking Datasets (abp.championsofchange.gov.in).
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: abp_block_trajectory
+  layer_prefix: abp_trajectory
+  geoserver_workspace: abp_block_trajectory
+  dataset_name: ABP Quarterly Trajectory & Delta Ranks
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: abp_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Sparse coverage: applies only to NITI Aayog Aspirational Blocks (484 blocks have historical rankings since 2023-25; West Bengal's 29 blocks entered as baseline in March 2026).
+    - Full-FY KPI gains compare March 2026 to March 2023 Baseline (or March 2025 for the 13 newly added blocks) to avoid April 1 Q1 annual screening reset distortions.
+    - Pass options.quarters='2025-26' or options.detail_level='compact' to reduce columns, or options.include_kpi_deltas=true to include all 38 per-KPI baseline-to-FY26 gains.

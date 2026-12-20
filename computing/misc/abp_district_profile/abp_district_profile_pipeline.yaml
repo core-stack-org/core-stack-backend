@@ -1,0 +1,48 @@
+name: abp_district_profile
+title: Pan-India ABP District Development Profile & Clusters (765 Districts)
+description: >
+  Pan-India multilevel district development profile compiled from NITI Aayog's
+  Champions of Change portal (all 765 districts; 660/660 matched across CoRE
+  Stack's 26 states). Combines 20 multi-ministry indicators (PMJAY, NFHS-5, RHS,
+  UDISE+, SBM, JJM, CGWB, Mission Antyodaya), Aspirational District flags,
+  embedded Aspirational Block summaries, state benchmark gaps, and Antyodaya-style
+  MiniBatchKMeans category and archetype clusters.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/abp/abp_district_profile.sqlite
+  crosswalk_sqlite: data/base_resources/abp/cs_admin_abp_crosswalk.sqlite
+
+source_metadata:
+  title: NITI Aayog Champions of Change — Pan-India District Profile (765 Districts)
+  release: 2020-2023 Multi-Ministry Baseline + 2026 ABP Block Rollups
+  metadata_url: https://abp.championsofchange.gov.in/
+  citation: >
+    NITI Aayog Champions of Change Portal combining PMJAY, NFHS-5 (2019-21),
+    RHS (2021), UDISE+ (2021-22), SBM (2023), JJM (2022), CGWB (2022), and
+    Mission Antyodaya (2020).
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: abp_district_profile
+  layer_prefix: abp_district
+  geoserver_workspace: abp_district_profile
+  dataset_name: Pan-India ABP District Profile & Clusters
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: abp_district_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Unlike the sparse 513-block ABP pipelines, abp_district_profile covers all 765 districts pan-India (100% match across all 660 districts in CoRE Stack's admin boundary).
+    - UDISE+ dropout indicators (6 columns) are inverted during clustering so HIGH school_retention_equity_cat_cluster always denotes low dropout / high retention (fixing NITI Aayog JSON polarity errors).
+    - Village, GP, and MWS outputs inherit their enclosing district profile cleanly (area-weighted when a microwatershed straddles two districts).
+    - Pass options.detail_level='compact' or 'clusters_only' for concise GIS mapping layers.

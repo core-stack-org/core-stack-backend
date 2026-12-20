@@ -1,0 +1,46 @@
+name: abp_block_scorecard
+title: Aspirational Blocks Programme (ABP) Block Scorecard & Clusters
+description: >
+  Multilevel NITI Aayog Aspirational Blocks Programme (ABP) block-level KPI
+  scorecard (all 513 aspirational blocks; canonical FY 2025-26 March 2026
+  snapshot + June 2026 headline freshness) with Antyodaya-style MiniBatchKMeans
+  clusters across 11 sub-categories, 5 official NITI themes, overall index,
+  and 4 block development archetypes.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/abp/abp_block_scorecard.sqlite
+  crosswalk_sqlite: data/base_resources/abp/cs_admin_abp_crosswalk.sqlite
+
+source_metadata:
+  title: NITI Aayog Aspirational Blocks Programme (Champions of Change Portal)
+  release: FY 2025-26 (March 2026 full-FY + June 2026 Q1)
+  metadata_url: https://abp.championsofchange.gov.in/
+  citation: >
+    NITI Aayog, Government of India — Aspirational Blocks Programme (ABP),
+    Champions of Change Dashboard (abp.championsofchange.gov.in).
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: abp_block_scorecard
+  layer_prefix: abp_scorecard
+  geoserver_workspace: abp_block_scorecard
+  dataset_name: ABP Block Scorecard & Clusters
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: abp_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Sparse coverage: ABP covers only the 513 designated Aspirational Blocks across India (~8% of blocks). Non-aspirational areas are marked NOT_ASPIRATIONAL_BLOCK and never imputed.
+    - Multi-block revenue tehsils are linked at exact LGD village granularity so non-aspirational sibling blocks are not contaminated.
+    - District and state rollups summarize only the Aspirational Blocks inside that unit; inspect abp_matched_blocks and abp_aspirational_village_share_pct before interpreting rollups.
+    - Pass options.only_aspirational=true to restrict outputs to matched Aspirational Blocks, or options.detail_level='compact' / 'clusters_only' to simplify columns.
