@@ -1,6 +1,47 @@
 from rest_framework import serializers
 
 
+def _extract_attr(obj, key, default=None):
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _serializer_location_codes(
+    obj,
+    *,
+    entity_type,
+    id_field=None,
+    name_field=None,
+    precise=False,
+):
+    lat = _extract_attr(obj, "latitude")
+    lon = _extract_attr(obj, "longitude")
+    if lat is None or lon is None:
+        return None
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        return None
+
+    from utilities.location_codes import build_point_location_codes
+
+    return build_point_location_codes(
+        lat_f,
+        lon_f,
+        entity_type=entity_type,
+        entity_id=_extract_attr(obj, id_field) if id_field else None,
+        entity_name=_extract_attr(obj, name_field) if name_field else None,
+        state=_extract_attr(obj, "state"),
+        district=_extract_attr(obj, "district"),
+        tehsil=_extract_attr(obj, "tehsil") or _extract_attr(obj, "block_name"),
+        village=_extract_attr(obj, "village_name")
+        or _extract_attr(obj, "beneficiary_settlement"),
+        precise=precise,
+    )
+
+
 class DPRSummarySerializer(serializers.Serializer):
     plan_id = serializers.IntegerField()
     sections = serializers.DictField()
@@ -23,6 +64,14 @@ class VillageBriefSerializer(serializers.Serializer):
     total_settlements = serializers.IntegerField()
     latitude = serializers.FloatField(allow_null=True)
     longitude = serializers.FloatField(allow_null=True)
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="village",
+            name_field="village_name",
+        )
 
 
 class SettlementSerializer(serializers.Serializer):
@@ -41,6 +90,16 @@ class SettlementSerializer(serializers.Serializer):
     nrega_issues = serializers.CharField(allow_null=True)
     latitude = serializers.FloatField(allow_null=True)
     longitude = serializers.FloatField(allow_null=True)
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="settlement",
+            id_field="settlement_id",
+            name_field="settlement_name",
+            precise=True,
+        )
 
 
 class CropSerializer(serializers.Serializer):
@@ -82,6 +141,15 @@ class WellSerializer(serializers.Serializer):
     repair_activities = serializers.CharField(allow_null=True)
     latitude = serializers.FloatField()
     longitude = serializers.FloatField()
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="well",
+            id_field="well_id",
+            precise=True,
+        )
 
 
 class WaterbodySerializer(serializers.Serializer):
@@ -99,6 +167,15 @@ class WaterbodySerializer(serializers.Serializer):
     repair_activities = serializers.CharField(allow_null=True)
     latitude = serializers.FloatField()
     longitude = serializers.FloatField()
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="waterbody_structure",
+            id_field="waterbody_id",
+            precise=True,
+        )
 
 
 class MaintenanceSerializer(serializers.Serializer):
@@ -113,6 +190,15 @@ class MaintenanceSerializer(serializers.Serializer):
     longitude = serializers.FloatField()
     resource_type = serializers.CharField()
     status = serializers.CharField()
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="maintenance",
+            id_field="id",
+            precise=True,
+        )
 
 
 class NRMWorkSerializer(serializers.Serializer):
@@ -128,6 +214,15 @@ class NRMWorkSerializer(serializers.Serializer):
     longitude = serializers.FloatField()
     resource_type = serializers.CharField()
     status = serializers.CharField()
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="groundwater_structure",
+            id_field="id",
+            precise=True,
+        )
 
 
 class StatusTrackingByPlanSerializer(serializers.Serializer):
@@ -154,3 +249,12 @@ class LivelihoodSerializer(serializers.Serializer):
     longitude = serializers.FloatField(allow_null=True)
     resource_type = serializers.CharField()
     status = serializers.CharField()
+    location_codes = serializers.SerializerMethodField()
+
+    def get_location_codes(self, obj):
+        return _serializer_location_codes(
+            obj,
+            entity_type="livelihood",
+            id_field="id",
+            precise=True,
+        )

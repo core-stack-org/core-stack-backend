@@ -182,6 +182,8 @@ class WaterbodiesDesiltingLog(models.Model):
     waterbody_name = models.CharField(max_length=255, null=True)
     lat = models.FloatField(null=True)
     lon = models.FloatField(null=True)
+    olc_code = models.CharField(max_length=20, null=True, blank=True, db_index=True)
+    digipin_code = models.CharField(max_length=10, null=True, blank=True, db_index=True)
     slit_excavated = models.CharField(max_length=255, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     process = models.BooleanField(default=False)
@@ -195,6 +197,21 @@ class WaterbodiesDesiltingLog(models.Model):
     failure_reason = models.TextField(
         null=True, blank=True, help_text="Reason why processing failed"
     )
+
+    def save(self, *args, **kwargs):
+        from utilities.location_codes.model_mixin import compute_model_code_pair
+
+        if self.lat is not None and self.lon is not None:
+            olc, dp = compute_model_code_pair(self.lat, self.lon)
+            self.olc_code = olc
+            self.digipin_code = dp
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                uf = set(update_fields)
+                if "lat" in uf or "lon" in uf:
+                    uf.update({"olc_code", "digipin_code"})
+                    kwargs["update_fields"] = list(uf)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.waterbody_name

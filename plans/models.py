@@ -121,6 +121,8 @@ class PlanApp(models.Model):
     longitude = models.DecimalField(
         max_digits=20, decimal_places=8, null=True, blank=True
     )
+    olc_code = models.CharField(max_length=20, null=True, blank=True, db_index=True)
+    digipin_code = models.CharField(max_length=10, null=True, blank=True, db_index=True)
     plan_status = models.CharField(
         max_length=255,
         choices=PLAN_STATUS_CHOICES,
@@ -128,6 +130,21 @@ class PlanApp(models.Model):
         null=True,
         blank=True,
     )
+
+    def save(self, *args, **kwargs):
+        from utilities.location_codes.model_mixin import compute_model_code_pair
+
+        if self.latitude is not None and self.longitude is not None:
+            olc, dp = compute_model_code_pair(self.latitude, self.longitude)
+            self.olc_code = olc
+            self.digipin_code = dp
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                uf = set(update_fields)
+                if "latitude" in uf or "longitude" in uf:
+                    uf.update({"olc_code", "digipin_code"})
+                    kwargs["update_fields"] = list(uf)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return str(self.plan)

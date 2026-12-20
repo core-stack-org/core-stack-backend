@@ -1,0 +1,43 @@
+name: secc_consumption
+title: SECC Consumption and Poverty
+description: >
+  Multilevel 2012 SECC rural and urban per-capita consumption and poverty rate
+  pipeline joined at runtime to CoRE Stack admin, GP, and MWS boundaries.
+  Source: SECC 2012 small-area estimates via Development Data Lab SHRUG v2.2.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/multilevel/secc_consumption.sqlite
+  crosswalk_sqlite: data/base_resources/multilevel/cs_admin_shrid_crosswalk.sqlite
+
+source_metadata:
+  title: SECC Rural and Urban Consumption and Poverty (2012, via SHRUG v2.2)
+  release: SHRUG 2.2 (Pakora)
+  metadata_url: https://docs.devdatalab.org/SHRUG-Metadata/SECC%20consumption/Tables/secc-cons-rural-metadata/
+  citation: >
+    Asher, Lunt, Matsuura, and Novosad (2021) SHRUG, World Bank Economic Review
+    35(4): 845-871; SECC 2012 small-area consumption estimates.
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: secc_consumption
+  layer_prefix: secc_cons
+  geoserver_workspace: secc_consumption
+  dataset_name: SECC Consumption and Poverty
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: secc_cons_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Consumption values are expressed in 2012 Indian Rupees (INR/year) per capita or per household.
+    - Higher-level averages use Census 2011 population weights.
+    - Pass options.detail_level='compact' or options.sector='rural' to reduce output columns.

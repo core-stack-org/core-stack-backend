@@ -14,6 +14,36 @@ from utilities.gee_utils import (
 )
 
 
+def _canonicalize_stats_admin(request):
+    """Canonicalize state/district/block via utilities.fuzzy_search (with valid_gee_text slug)."""
+    state_raw = (request.query_params.get("state") or "").strip()
+    district_raw = (request.query_params.get("district") or "").strip()
+    block_raw = (request.query_params.get("block") or request.query_params.get("tehsil") or "").strip()
+    q_raw = (request.query_params.get("q") or request.query_params.get("code") or "").strip()
+    if state_raw or district_raw or block_raw or q_raw:
+        try:
+            from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+            res = resolve_admin_hierarchy_fuzzy(
+                q=q_raw if (q_raw and not (state_raw and district_raw and block_raw)) else None,
+                state=state_raw or None,
+                district=district_raw or None,
+                tehsil=block_raw or None,
+                source="soi",
+            )
+            if res.get("resolved"):
+                state_raw = res.get("state") or state_raw
+                district_raw = res.get("district") or district_raw
+                block_raw = res.get("tehsil") or block_raw
+        except Exception:
+            pass
+    return (
+        valid_gee_text(state_raw.lower()) if state_raw else "",
+        valid_gee_text(district_raw.lower()) if district_raw else "",
+        valid_gee_text(block_raw.lower()) if block_raw else "",
+    )
+
+
 def _compute_param(request):
     """Optional `compute` query param: "local" or "gee" (default, GeoServer)."""
     compute = request.query_params.get("compute", "gee").strip().lower() or "gee"
@@ -66,7 +96,30 @@ def list_layer_info(request):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-    return Response({"layers": list(queryset.values(*LAYER_INFO_FIELDS))})
+    rows = list(queryset.values(*LAYER_INFO_FIELDS))
+    search_term = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
+    if search_term:
+        try:
+            from utilities.fuzzy_search import normalize_name_bundle, score_string_similarity
+
+            q_bnd = normalize_name_bundle(search_term)
+            s_low = search_term.lower()
+            scored = []
+            for row in rows:
+                hay = " ".join(str(row.get(k) or "") for k in ("layer_name", "display_name", "workspace", "layer_type")).strip()
+                if s_low in hay.lower():
+                    scored.append((100.0, row))
+                    continue
+                sim = score_string_similarity(q_bnd, normalize_name_bundle(hay))
+                if sim.score >= 65.0:
+                    scored.append((sim.score, row))
+            scored.sort(key=lambda pair: -pair[0])
+            rows = [pair[1] for pair in scored]
+        except Exception:
+            s_low = search_term.lower()
+            rows = [r for r in rows if s_low in str(r).lower()]
+
+    return Response({"layers": rows})
 
 
 @api_view(["GET"])
@@ -75,9 +128,7 @@ def list_layer_info(request):
 def download_stats_excel_file(request):
     print("Inside download_stats_excel_file API.")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        block = valid_gee_text(request.query_params.get("block", "").lower())
+        state, district, block = _canonicalize_stats_admin(request)
         compute = _compute_param(request)
 
         return download_layers_excel_file(state, district, block, compute=compute)
@@ -95,9 +146,7 @@ def download_stats_excel_file(request):
 def generate_stats_excel_file_data(request):
     print("Inside generate_stats_excel_file_data API.")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        block = valid_gee_text(request.query_params.get("block", "").lower())
+        state, district, block = _canonicalize_stats_admin(request)
         # Optional compute=local: build the layer sheets from locally generated
         # layers instead of GeoServer.
         compute = _compute_param(request)
@@ -117,9 +166,7 @@ def generate_stats_excel_file_data(request):
 def add_sheets_in_stats_excel(request):
     print("Inside add sheet to excel API.")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        block = valid_gee_text(request.query_params.get("block", "").lower())
+        state, district, block = _canonicalize_stats_admin(request)
         workspace = request.query_params.get("workspace", "")
 
         response_data = add_sheets_to_excel(state, district, block, workspace)
@@ -138,9 +185,7 @@ def add_sheets_in_stats_excel(request):
 def generate_mws_data_for_kyl(request):
     print("Inside generate_mws_data_for_kyl API.")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        block = valid_gee_text(request.query_params.get("block", "").lower())
+        state, district, block = _canonicalize_stats_admin(request)
         file_type = request.query_params.get("file_type", "").lower().strip()
         regenerate = request.query_params.get("regenerate", "").lower()
 
@@ -161,9 +206,7 @@ def generate_mws_data_for_kyl(request):
 def generate_village_data_for_kyl(request):
     print("Inside generate_filter_data_village API.")
     try:
-        state = valid_gee_text(request.query_params.get("state", "").lower())
-        district = valid_gee_text(request.query_params.get("district", "").lower())
-        block = valid_gee_text(request.query_params.get("block", "").lower())
+        state, district, block = _canonicalize_stats_admin(request)
         regenerate = request.query_params.get("regenerate", "")
 
         return get_generate_filter_data_village(state, district, block, regenerate)

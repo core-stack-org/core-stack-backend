@@ -120,29 +120,121 @@ def admin_name_match_keys(value: Any) -> frozenset[str]:
     return frozenset(keys)
 
 
-def _unique_admin_name_match(
-    candidates: Sequence[str], requested: str, label: str
-) -> str:
-    """Resolve one name without fuzzy spelling or word-order matching."""
+def _score_admin_candidates(
+    candidates: Sequence[str],
+    requested: str,
+    *,
+    is_state: bool = False,
+) -> list[tuple[str, float, str, bool]]:
+    """Score candidate admin names with Indic normalization, aliases, and phonetic similarity."""
 
+    from utilities.fuzzy_search.normalizer import (
+        INDIA_PLACE_ALIASES,
+        canonical_state_key,
+        normalize_name_bundle,
+    )
+    from utilities.fuzzy_search.scorer import score_string_similarity
+
+    unique_cands: list[str] = []
+    seen_c: set[str] = set()
+    for c in candidates:
+        s = str(c or "").strip()
+        if s and s not in seen_c:
+            seen_c.add(s)
+            unique_cands.append(s)
+
+    if not unique_cands or not str(requested or "").strip():
+        return []
+
+    req_bundle = normalize_name_bundle(requested, include_state_abbreviations=is_state)
+    req_sk = canonical_state_key(requested) if is_state else ""
+    req_aliases: set[str] = set(req_bundle.variants) | ({req_bundle.norm_name} if req_bundle.norm_name else set())
+
+    scored: list[tuple[str, float, str, bool]] = []
+    for cand in unique_cands:
+        c_bundle = normalize_name_bundle(cand, include_state_abbreviations=is_state)
+        sim = score_string_similarity(req_bundle, c_bundle)
+        score = float(sim.score)
+        tier = sim.tier
+        auto_ok = bool(sim.auto_eligible)
+
+        if is_state and req_sk:
+            cand_sk = canonical_state_key(cand)
+            # 1-to-1 historic state renames (Orissa<->Odisha, Uttaranchal<->Uttarakhand, Chhatisgarh<->Chhattisgarh, Pondicherry<->Puducherry)
+            cand_aliases: set[str] = set(c_bundle.variants) | ({c_bundle.norm_name} if c_bundle.norm_name else set())
+            alias_matched = any(
+                alt in cand_aliases
+                for v in req_aliases
+                for alt in INDIA_PLACE_ALIASES.get(v, ())
+            )
+            if alias_matched:
+                score = max(score, 99.0)
+                tier = "exact_alias"
+                auto_ok = True
+            elif score < 95.0 and cand_sk == req_sk:
+                # Combined legacy/split states (e.g. Telangana <-> Andhra Pradesh) only as tiebreak fallback
+                score = max(score, 85.0)
+                tier = "state_group"
+
+        scored.append((cand, score, tier, auto_ok))
+
+    scored.sort(key=lambda item: (-item[1], item[0]))
+    return scored
+
+
+def _unique_admin_name_match(
+    candidates: Sequence[str],
+    requested: str,
+    label: str,
+    *,
+    is_state: bool = False,
+) -> str:
+    """Resolve one admin name cleanly: exact first, conservative keys second, Indic fuzzy fallback."""
+
+    unique_cands = list(dict.fromkeys(str(c) for c in candidates if c and str(c).strip()))
     exact = [
         candidate
-        for candidate in candidates
+        for candidate in unique_cands
         if normalize_key(candidate) == normalize_key(requested)
     ]
     if len(exact) == 1:
         return exact[0]
+
     requested_keys = admin_name_match_keys(requested)
     matches = [
         candidate
-        for candidate in candidates
+        for candidate in unique_cands
         if requested_keys & admin_name_match_keys(candidate)
     ]
-    if len(matches) != 1:
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
         raise AdminScopeNotFound(
-            f"Could not uniquely resolve {label} {requested!r}."
+            f"Could not uniquely resolve {label} {requested!r}. "
+            f"Closest matches: {', '.join(matches[:5])}."
         )
-    return matches[0]
+
+    scored = _score_admin_candidates(unique_cands, requested, is_state=is_state)
+    if scored:
+        top_cand, top_score, _top_tier, auto_ok = scored[0]
+        next_score = scored[1][1] if len(scored) > 1 else 0.0
+        margin = top_score - next_score if len(scored) > 1 else top_score
+        high_conf = auto_ok and (
+            (top_score >= 99.0 and (len(scored) == 1 or margin >= 2.0))
+            or (top_score >= 85.0 and (len(scored) == 1 or margin >= 5.0 or top_score >= 96.0 and margin >= 3.0))
+        )
+        if high_conf:
+            return top_cand
+        suggestions = [item[0] for item in scored[:5] if item[1] >= 55.0]
+        if suggestions:
+            raise AdminScopeNotFound(
+                f"Could not uniquely resolve {label} {requested!r}. "
+                f"Closest matches: {', '.join(suggestions)}."
+            )
+
+    raise AdminScopeNotFound(
+        f"Could not uniquely resolve {label} {requested!r}."
+    )
 
 
 def resolve_registration_scope(scope: "AdminScope") -> "AdminScope":
@@ -155,27 +247,36 @@ def resolve_registration_scope(scope: "AdminScope") -> "AdminScope":
 
     from geoadmin.models import DistrictSOI, StateSOI, TehsilSOI
 
-    def unique_match(queryset, field: str, requested: str, label: str):
+    def unique_match(queryset, field: str, requested: str, label: str, *, is_state: bool = False):
         exact = list(queryset.filter(**{f"{field}__iexact": requested})[:2])
         if len(exact) == 1:
             return exact[0]
-        matches = [
-            item
-            for item in queryset
-            if admin_name_match_keys(getattr(item, field))
-            & admin_name_match_keys(requested)
-        ]
-        if len(matches) != 1:
+        rows = list(queryset)
+        by_name: dict[str, Any] = {}
+        names: list[str] = []
+        for item in rows:
+            val = getattr(item, field, None)
+            if val and str(val).strip():
+                s = str(val).strip()
+                if s not in by_name:
+                    by_name[s] = item
+                    names.append(s)
+        try:
+            matched_name = _unique_admin_name_match(names, requested, label, is_state=is_state)
+            return by_name[matched_name]
+        except AdminScopeNotFound as exc:
             raise ValueError(
-                f"Could not uniquely resolve {label} {requested!r} for layer registration."
-            )
-        return matches[0]
+                str(exc).replace(".", " for layer registration.", 1)
+                if str(exc).endswith(".")
+                else f"Could not uniquely resolve {label} {requested!r} for layer registration."
+            ) from exc
 
     state = unique_match(
         StateSOI.objects.all(),
         "state_name",
         scope.state_name,
         "state",
+        is_state=True,
     )
     district = unique_match(
         DistrictSOI.objects.filter(state=state),
@@ -365,6 +466,20 @@ class CSAdminSource:
         base_dir: str | Path | None = None,
     ) -> None:
         self.path = _repo_path(path, base_dir)
+        if not self.path.exists() and str(path) == str(ADMIN_BOUNDARY_GPKG):
+            try:
+                from .data_paths import resolve_data_path
+
+                for candidate_rel in (
+                    str(ADMIN_BOUNDARY_GPKG),
+                    "data/base_resources/cs_admin_standard.gpkg",
+                ):
+                    cand = resolve_data_path(candidate_rel, base_dir=base_dir)
+                    if cand.exists():
+                        self.path = cand
+                        break
+            except Exception:
+                pass
         self.table_name = table_name
 
     @property
@@ -399,33 +514,169 @@ class CSAdminSource:
 
         return ensure_indexes(self.path, self.required_indexes)
 
-    def _resolve_scope_aliases(self, scope: AdminScope) -> AdminScope:
-        """Resolve conservative punctuation/spacing aliases in the GPKG."""
+    def resolve_scope(self, scope: AdminScope) -> AdminScope:
+        """Resolve exact, alias, fuzzy, or parent-inferred admin names in the GPKG."""
 
         level = scope.level.lower()
         if level == "village":
             return scope
+
+        state_in = scope.state_name
+        district_in = scope.district_name
+        tehsil_in = scope.tehsil_name
+
         with sqlite3.connect(self.path) as connection:
             table = quote_identifier(self.table_name)
+            st_col = quote_identifier("state_name")
+            dt_col = quote_identifier("district_name")
+            th_col = quote_identifier("TEHSIL")
+
+            # Case 1: state_name omitted (e.g. district="Anantapur" or tehsil="Kurseong")
+            if not state_in and (district_in or tehsil_in):
+                if district_in and not (level in {"tehsil", "block"} and tehsil_in):
+                    pairs = connection.execute(
+                        f"SELECT DISTINCT {st_col}, {dt_col} FROM {table}"
+                    ).fetchall()
+                    valid_pairs = [(str(s), str(d)) for s, d in pairs if s and d]
+                    exact_p = [
+                        (s, d) for s, d in valid_pairs if normalize_key(d) == normalize_key(district_in)
+                    ]
+                    if len(exact_p) == 1:
+                        return AdminScope(
+                            level=scope.level,
+                            state_name=exact_p[0][0],
+                            district_name=exact_p[0][1],
+                            tehsil_name=None,
+                            village_ids=scope.village_ids,
+                        )
+                    if len(exact_p) > 1:
+                        opts = [f"{d} ({s})" for s, d in exact_p[:5]]
+                        raise AdminScopeNotFound(
+                            f"Ambiguous district {district_in!r} across states. Closest matches: {', '.join(opts)}."
+                        )
+                    scored = _score_admin_candidates([d for _, d in valid_pairs], district_in)
+                    top_name = _unique_admin_name_match([d for _, d in valid_pairs], district_in, "district") if scored else None
+                    matched_p = [(s, d) for s, d in valid_pairs if d == top_name]
+                    if len(matched_p) != 1:
+                        opts = [f"{d} ({s})" for s, d in matched_p[:5]]
+                        raise AdminScopeNotFound(
+                            f"Could not uniquely resolve district {district_in!r}. Closest matches: {', '.join(opts)}."
+                        )
+                    return AdminScope(
+                        level=scope.level,
+                        state_name=matched_p[0][0],
+                        district_name=matched_p[0][1],
+                        tehsil_name=None,
+                        village_ids=scope.village_ids,
+                    )
+
+                if tehsil_in:
+                    triples = connection.execute(
+                        f"SELECT DISTINCT {st_col}, {dt_col}, {th_col} FROM {table}"
+                    ).fetchall()
+                    valid_triples = [
+                        (str(s), str(d), str(t)) for s, d, t in triples if s and d and t
+                    ]
+                    if district_in:
+                        d_cands = [d for _, d, _ in valid_triples]
+                        try:
+                            d_match = _unique_admin_name_match(d_cands, district_in, "district")
+                        except AdminScopeNotFound:
+                            # Disambiguate using both district & tehsil
+                            d_scored = {c: sc for c, sc, _, _ in _score_admin_candidates(d_cands, district_in)}
+                            filtered_triples = [tr for tr in valid_triples if d_scored.get(tr[1], 0.0) >= 80.0]
+                        else:
+                            filtered_triples = [tr for tr in valid_triples if tr[1] == d_match]
+                    else:
+                        filtered_triples = valid_triples
+
+                    exact_t = [
+                        tr for tr in filtered_triples if normalize_key(tr[2]) == normalize_key(tehsil_in)
+                    ]
+                    if len(exact_t) == 1:
+                        return AdminScope(
+                            level=scope.level,
+                            state_name=exact_t[0][0],
+                            district_name=exact_t[0][1],
+                            tehsil_name=exact_t[0][2],
+                            village_ids=scope.village_ids,
+                        )
+                    if len(exact_t) > 1:
+                        opts = [f"{t} ({d}, {s})" for s, d, t in exact_t[:5]]
+                        raise AdminScopeNotFound(
+                            f"Ambiguous tehsil {tehsil_in!r}. Closest matches: {', '.join(opts)}."
+                        )
+                    t_cands = [t for _, _, t in filtered_triples]
+                    t_match = _unique_admin_name_match(t_cands, tehsil_in, "tehsil")
+                    matched_tr = [tr for tr in filtered_triples if tr[2] == t_match]
+                    if len(matched_tr) != 1:
+                        opts = [f"{t} ({d}, {s})" for s, d, t in matched_tr[:5]]
+                        raise AdminScopeNotFound(
+                            f"Could not uniquely resolve tehsil {tehsil_in!r}. Closest matches: {', '.join(opts)}."
+                        )
+                    return AdminScope(
+                        level=scope.level,
+                        state_name=matched_tr[0][0],
+                        district_name=matched_tr[0][1],
+                        tehsil_name=matched_tr[0][2],
+                        village_ids=scope.village_ids,
+                    )
+
+            # Case 2: state_name provided
             state_names = [
                 row[0]
-                for row in connection.execute(
-                    f"SELECT DISTINCT {quote_identifier('state_name')} "
-                    f"FROM {table}"
-                )
+                for row in connection.execute(f"SELECT DISTINCT {st_col} FROM {table}")
                 if row[0]
             ]
             state = _unique_admin_name_match(
-                state_names, scope.state_name or "", "state"
+                state_names, state_in or "", "state", is_state=True
             )
-            district = scope.district_name
-            tehsil = scope.tehsil_name
+            district = district_in
+            tehsil = tehsil_in
+
+            # Case 2a: state + tehsil provided while district omitted
+            if level in {"tehsil", "block"} and tehsil_in and not district_in:
+                dt_pairs = [
+                    (str(r[0]), str(r[1]))
+                    for r in connection.execute(
+                        f"SELECT DISTINCT {dt_col}, {th_col} FROM {table} "
+                        f"WHERE {lower_key_expression('state_name')} = ?",
+                        (normalize_key(state),),
+                    )
+                    if r[0] and r[1]
+                ]
+                exact_dt = [
+                    (d, t) for d, t in dt_pairs if normalize_key(t) == normalize_key(tehsil_in)
+                ]
+                if len(exact_dt) == 1:
+                    district, tehsil = exact_dt[0]
+                elif len(exact_dt) > 1:
+                    opts = [f"{t} ({d})" for d, t in exact_dt[:5]]
+                    raise AdminScopeNotFound(
+                        f"Ambiguous tehsil {tehsil_in!r} in {state}. Closest matches: {', '.join(opts)}."
+                    )
+                else:
+                    t_match = _unique_admin_name_match([t for _, t in dt_pairs], tehsil_in, "tehsil")
+                    m_pairs = [(d, t) for d, t in dt_pairs if t == t_match]
+                    if len(m_pairs) != 1:
+                        opts = [f"{t} ({d})" for d, t in m_pairs[:5]]
+                        raise AdminScopeNotFound(
+                            f"Could not uniquely resolve tehsil {tehsil_in!r} in {state}. Closest matches: {', '.join(opts)}."
+                        )
+                    district, tehsil = m_pairs[0]
+                return AdminScope(
+                    level=scope.level,
+                    state_name=state,
+                    district_name=district,
+                    tehsil_name=tehsil,
+                    village_ids=scope.village_ids,
+                )
+
             if level in {"district", "tehsil", "block"}:
                 district_names = [
                     row[0]
                     for row in connection.execute(
-                        f"SELECT DISTINCT {quote_identifier('district_name')} "
-                        f"FROM {table} WHERE {lower_key_expression('state_name')} = ?",
+                        f"SELECT DISTINCT {dt_col} FROM {table} WHERE {lower_key_expression('state_name')} = ?",
                         (normalize_key(state),),
                     )
                     if row[0]
@@ -437,7 +688,7 @@ class CSAdminSource:
                 tehsil_names = [
                     row[0]
                     for row in connection.execute(
-                        f"SELECT DISTINCT {quote_identifier('TEHSIL')} "
+                        f"SELECT DISTINCT {th_col} "
                         f"FROM {table} "
                         f"WHERE {lower_key_expression('state_name')} = ? "
                         f"AND {lower_key_expression('district_name')} = ?",
@@ -455,6 +706,11 @@ class CSAdminSource:
             tehsil_name=tehsil,
             village_ids=scope.village_ids,
         )
+
+    def _resolve_scope_aliases(self, scope: AdminScope) -> AdminScope:
+        """Backward-compatible alias resolving scope names in the GPKG."""
+
+        return self.resolve_scope(scope)
 
     def _where_for_scope(self, scope: AdminScope) -> tuple[str, tuple[Any, ...]]:
         level = scope.level.lower()
@@ -507,7 +763,15 @@ class CSAdminSource:
         """Read only the admin rows required by a scope."""
 
         created_indexes = self.ensure_indexes()
-        where, params = self._where_for_scope(scope)
+        level = scope.level.lower()
+        effective_scope = scope
+        if level != "village" and (
+            not scope.state_name
+            or (level in {"tehsil", "block"} and not scope.district_name)
+        ):
+            effective_scope = self.resolve_scope(scope)
+
+        where, params = self._where_for_scope(effective_scope)
         read_columns = list(columns or ADMIN_DEFAULT_COLUMNS)
         if include_geometry:
             if ADMIN_GEOMETRY_COLUMN not in read_columns:
@@ -529,7 +793,7 @@ class CSAdminSource:
                 params=params,
             )
         if rows.empty:
-            resolved_scope = self._resolve_scope_aliases(scope)
+            resolved_scope = self.resolve_scope(scope)
             resolved_where, resolved_params = self._where_for_scope(
                 resolved_scope
             )
@@ -559,4 +823,4 @@ class CSAdminSource:
                 resolved_where,
                 resolved_params,
             )
-        return AdminSelection(scope, rows, created_indexes, where, params)
+        return AdminSelection(effective_scope, rows, created_indexes, where, params)

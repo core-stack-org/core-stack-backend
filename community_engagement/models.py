@@ -142,9 +142,34 @@ class Item(models.Model):
     media = models.ManyToManyField(Media, blank=True)
     item_type = models.CharField(max_length=255, choices=Item_type.choices)
     coordinates = models.TextField(blank=True, null=True)
+    olc_code = models.CharField(max_length=20, null=True, blank=True, db_index=True)
+    digipin_code = models.CharField(max_length=10, null=True, blank=True, db_index=True)
     state = models.CharField(max_length=255, choices=Item_state.choices)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     community = models.ForeignKey(Community, on_delete=models.CASCADE)
     misc = models.JSONField(blank=True, null=True, default=dict)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def populate_location_codes_from_coordinates(self):
+        from utilities.location_codes.model_mixin import (
+            compute_model_code_pair,
+            extract_lat_lon_from_raw_coordinates,
+        )
+
+        lat, lon = extract_lat_lon_from_raw_coordinates(self.coordinates)
+        if lat is not None and lon is not None:
+            olc, dp = compute_model_code_pair(lat, lon)
+            self.olc_code = olc
+            self.digipin_code = dp
+
+    def save(self, *args, **kwargs):
+        if self.coordinates:
+            self.populate_location_codes_from_coordinates()
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                uf = set(update_fields)
+                if "coordinates" in uf:
+                    uf.update({"olc_code", "digipin_code"})
+                    kwargs["update_fields"] = list(uf)
+        super().save(*args, **kwargs)

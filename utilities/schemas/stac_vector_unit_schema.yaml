@@ -1,0 +1,715 @@
+schema_version: 1
+usage: >-
+  Infer one canonical unit for each STAC vector attribute from its layer,
+  field name, normalized name, data type, and description. Rules are ordered
+  by descending priority. The first matching rule wins; the final fallback
+  makes missing source semantics explicit instead of leaving the unit blank.
+
+input:
+  required_columns:
+    - ee_layer_name
+    - column_name
+    - column_name_normalized
+    - column_data_type
+    - column_name_description
+    - units
+  searchable_columns:
+    - column_name
+    - column_name_normalized
+    - column_data_type
+    - column_name_description
+  output_column: units
+
+unit_catalog:
+  NA:
+    usage: Identifiers, names, labels, categories, geometry, and other non-measurement attributes.
+  unknown:
+    usage: Numeric or measurement-like attributes whose source metadata does not state a defensible unit.
+  boolean:
+    usage: True/false flags only; categorical yes/no/unknown labels remain NA.
+  count:
+    usage: Discrete totals of people, animals, households, assets, facilities, or observations.
+  count/year:
+    usage: Annualized event counts.
+  dimensionless:
+    usage: Indices, scores, weights, ratios, orders, and normalized values with no physical dimension.
+  percent:
+    usage: Values expressed on a 0-100 percentage scale.
+  degrees:
+    usage: Geographic latitude or longitude in decimal degrees.
+  year:
+    usage: Calendar or construction year values.
+  weeks:
+    usage: Durations or frequencies measured in weeks.
+  days:
+    usage: Durations measured in days.
+  INR:
+    usage: Costs, budgets, or expenditure denominated in Indian rupees.
+  ha:
+    usage: Area measured in hectares.
+  m2:
+    usage: Area measured in square metres.
+  km2:
+    usage: Area measured in square kilometres.
+  m:
+    usage: Length, depth, elevation, or thickness measured in metres.
+  m bgl:
+    usage: Groundwater depth measured in metres below ground level.
+  mm:
+    usage: Rainfall, runoff, evapotranspiration, or water balance depth in millimetres.
+  mm/m:
+    usage: Millimetres of available water per metre of soil depth.
+  km:
+    usage: Length measured in kilometres.
+  km/km2:
+    usage: Drainage density measured as stream kilometres per square kilometre.
+  m2/day:
+    usage: Aquifer transmissivity in square metres per day.
+  m3:
+    usage: Water or storage volume in cubic metres.
+  m3/day:
+    usage: Aquifer or well yield in cubic metres per day.
+  ha-m:
+    usage: Groundwater resource volume measured in hectare-metres.
+  uS/cm:
+    usage: Electrical conductivity in microsiemens per centimetre.
+  kg/dm3:
+    usage: Soil bulk density in kilograms per cubic decimetre.
+  cmol/kg:
+    usage: Soil cation-exchange capacity in centimoles of charge per kilogram.
+  pH:
+    usage: Soil acidity or alkalinity on the pH scale.
+  mg/kg:
+    usage: Soil nutrient concentration in milligrams per kilogram.
+  kg/ha:
+    usage: Soil nutrient stock or application equivalent in kilograms per hectare.
+  MW:
+    usage: Fire radiative power in megawatts.
+  MW/year:
+    usage: Annualized sum of fire radiative power.
+  ug/m3:
+    usage: Surface PM2.5 particulate concentration in micrograms per cubic metre.
+  ug/m3/year:
+    usage: Linear annual rate of change in surface PM2.5 concentration.
+  nW/cm2/sr:
+    usage: Night-time light radiance in nanowatts per square centimetre per steradian.
+  nW/cm2/sr/year:
+    usage: Linear annual rate of change in night-time light radiance.
+  percent/year:
+    usage: Linear annual rate of change in percentage-point tree canopy cover.
+  persons/km2:
+    usage: Population density in persons per square kilometre.
+  INR/year:
+    usage: Annual consumption or expenditure in Indian rupees per year.
+
+rules:
+  - id: forest_fire_annual_count
+    priority: 1000
+    unit: count/year
+    usage: Use for the annual fire-occurrence count field.
+    match:
+      layers: ['^forest_fire$']
+      any: ['\bfire_count_per_year\b']
+
+  - id: pm25_trend
+    priority: 999
+    unit: ug/m3/year
+    usage: Use for linear annual PM2.5 trend slopes.
+    match:
+      layers: ['^pm25$']
+      any: ['\bpm25_trend_per_year\b']
+
+  - id: pm25_concentration
+    priority: 998
+    unit: ug/m3
+    usage: Use for ground-level PM2.5 concentration levels and absolute changes.
+    match:
+      layers: ['^pm25$']
+      any: ['\bpm25_(?:latest_mean|recent_5yr_mean|baseline_5yr_mean|change_abs|peak_mean|overall_max|(?:mean|min|max)_\d{4})\b']
+
+  - id: viirs_trend
+    priority: 997
+    unit: nW/cm2/sr/year
+    usage: Use for linear annual VIIRS night-light radiance trend slopes.
+    match:
+      layers: ['^viirs_nightlights$']
+      any: ['\bviirs_trend_per_year\b']
+
+  - id: viirs_radiance
+    priority: 996
+    unit: nW/cm2/sr
+    usage: Use for VIIRS night-time light radiance means, totals, peaks, and absolute changes.
+    match:
+      layers: ['^viirs_nightlights$']
+      any: ['\bviirs_(?:latest_radiance|latest_sum_allocated|baseline_3yr_mean|recent_3yr_mean|change_abs|peak_radiance|(?:median|average_masked|mean)_(?:mean|sum|max|min)_\d{4})\b']
+
+  - id: vcf_trend
+    priority: 994
+    unit: percent/year
+    usage: Use for linear annual MODIS VCF tree cover trend slopes.
+    match:
+      layers: ['^vcf_forest$']
+      any: ['\bvcf_trend_pp_per_year\b']
+
+  - id: vcf_percent
+    priority: 993
+    unit: percent
+    usage: Use for MODIS VCF percent tree canopy cover, change, and variability metrics.
+    match:
+      layers: ['^vcf_forest$']
+      any: ['\bvcf_(?:latest_mean|baseline_5yr_mean|mid_5yr_mean|recent_5yr_mean|net_change_pp|peak_mean|trough_mean|interannual_sd|(?:mean|min|max)_\d{4})\b']
+
+  - id: rwi_pop_density
+    priority: 992
+    unit: persons/km2
+    usage: Use for satellite-derived 2021 population density per square kilometre.
+    match:
+      layers: ['^rwi$']
+      any: ['\bpop_2021_density_km2\b']
+
+  - id: secc_consumption_inr_year
+    priority: 991
+    unit: INR/year
+    usage: Use for annual SECC per-capita and household consumption estimates in 2012 INR.
+    match:
+      layers: ['^secc_consumption$']
+      any: ['\bsecc_cons(?:_pc)?_(?:combined|rural|urban)\b']
+
+  - id: rwi_and_secc_ratios
+    priority: 989
+    unit: dimensionless
+    usage: Use for standardized relative wealth indices, prediction errors, and 0-1 poverty ratios.
+    match:
+      layers: ['^(?:rwi|secc_consumption)$']
+      any: ['\b(?:rwi_(?:mean|min|max)(?:_error)?|rwi_spread|secc_pov_rate(?:_tend)?_(?:rural|urban))\b']
+
+  - id: multilevel_percent_shares
+    priority: 988
+    unit: percent
+    usage: Use for percentage changes and percentage shares across multilevel socio-environmental layers.
+    match:
+      layers: ['^(?:pm25|viirs_nightlights|secc_consumption|economic_census)$']
+      any: ['(?:_pct|_share_pct)\b']
+
+  - id: viirs_boolean_flags
+    priority: 987
+    unit: boolean
+    usage: Use for binary lit-settlement flags in VIIRS night-lights outputs.
+    match:
+      layers: ['^viirs_nightlights$']
+      any: ['\bviirs_is_lit\b']
+
+  - id: multilevel_peak_years
+    priority: 986
+    unit: year
+    usage: Use for calendar year fields identifying historical peaks in multilevel time series.
+    match:
+      layers: ['^(?:pm25|viirs_nightlights)$']
+      any: ['\b(?:pm25|viirs)_peak_year\b']
+
+  - id: multilevel_counts
+    priority: 985
+    unit: count
+    usage: Use for discrete pixel counts, exceedance year counts, population totals, and firm/employment counts in multilevel socio-environmental layers.
+    match:
+      layers: ['^(?:pm25|rwi|viirs_nightlights|vcf_forest|secc_consumption|economic_census)$']
+      any: ['\b(?:(?:pm25|rwi|rwi_error|pop_2021|viirs|vcf)_num_cells|pm25_years_above_(?:naaqs_40|who_5)|pop_2021_sum|shrid_pc11_pca_tot_p|ec13_(?:emp|count)_[a-z0-9_]+|ec13_mean_firm_size|(?:matched|total)_villages)\b']
+
+  - id: multilevel_tier_and_crosswalk_labels
+    priority: 984
+    unit: NA
+    usage: Use for categorical risk/wealth/activity/canopy tiers, status flags, and crosswalk identifiers in multilevel socio-environmental layers.
+    match:
+      layers: ['^(?:pm25|rwi|viirs_nightlights|vcf_forest|secc_consumption|economic_census)$']
+      any: ['\b(?:(?:pm25|rwi|viirs|vcf|secc_cons|ec13)_status|pm25_risk_tier|rwi_wealth_tier|viirs_activity_tier|vcf_(?:canopy|trajectory)_class|secc_poverty_tier|ec13_enterprise_tier|primary_shrid2|match_(?:method|confidence)|unit_id|gp_id|gp_name|mws_id)\b']
+
+  - id: multilevel_area_km2
+    priority: 983
+    unit: km2
+    usage: Use for metric geographic unit area in square kilometres across multilevel socio-environmental and ABP layers.
+    match:
+      layers: ['^(?:pm25|rwi|viirs_nightlights|vcf_forest|secc_consumption|economic_census|abp_block_scorecard|abp_block_trajectory|abp_district_profile)$']
+      any: ['\barea_km2\b']
+
+  - id: abp_groundwater_volume_ham
+    priority: 990
+    unit: ha-m
+    usage: Use for CGWB annual groundwater recharge volumes in hectare-metres inside the ABP district profile layer.
+    match:
+      layers: ['^abp_district_profile$']
+      any: ['\bcgwb_annual_gw_recharge_ham\b']
+
+  - id: abp_labels_and_clusters
+    priority: 989
+    unit: NA
+    usage: Use for ABP categorical cluster labels, archetypes, strongest/weakest themes, zone names, statuses, and LGD/location identifiers.
+    match:
+      layers: ['^abp_(?:block_scorecard|block_trajectory|district_profile)$']
+      any:
+        - '_cat_cluster\b'
+        - '\b(?:abp_status|abp_district_status|abp_block_type|abp_zone_name|zone_name|abp_strongest_theme|abp_weakest_theme)\b'
+        - '\b(?:abp|trajectory|district)_archetype_label\b'
+        - '\b(?:abp_primary_(?:block|district)_(?:lgd|name)|primary_shrid2|match_(?:method|confidence)|unit_id|gp_id|gp_name|mws_id|olc_code|digipin_code|digipin_display)\b'
+
+  - id: abp_percentages
+    priority: 988
+    unit: percent
+    usage: Use for percentage KPIs, percentage-point gains/gaps, and class-10/12 60%-plus score shares in ABP layers.
+    match:
+      layers: ['^abp_(?:block_scorecard|block_trajectory|district_profile)$']
+      any: ['(?:_pct|_pct_jun26|_pp|_60pct_plus)\b']
+
+  - id: abp_counts
+    priority: 987
+    unit: count
+    usage: Use for discrete block, village, school, Anganwadi, facility, quarter, KPI, and PMJAY/RHS/SBM counts in ABP layers.
+    match:
+      layers: ['^abp_(?:block_scorecard|block_trajectory|district_profile)$']
+      any:
+        - '\b(?:matched_villages|total_villages|abp_matched_blocks|abp_is_pvtg|is_aspirational_district|abp_block_count|abp_pvtg_block_count)\b'
+        - '\b(?:kpis_above_(?:state|india)_avg|kpis_saturated_95pct_count|kpis_(?:improved|regressed)_count)\b'
+        - '\b(?:number_of_(?:schools|anganwadi_centers|villages|gram_panchayats)|shg_hh_added|banking_touchpoints)\b'
+        - '\b(?:cs_quarters_observed|quarters_ranked|quarters_in_top_(?:50|100))\b'
+        - '\b(?:pmjay_(?:hospitals_empanelled|ayushman_cards|hospital_admissions)|rhs_functional_(?:subcentres|phcs)|sbm_odf_plus_villages)\b'
+
+  - id: abp_indices_and_ranks
+    priority: 986
+    unit: dimensionless
+    usage: Use for ABP MiniBatchKMeans category/theme/overall indices, composite scores, delta ranks, density ratios, and archetype IDs.
+    match:
+      layers: ['^abp_(?:block_scorecard|block_trajectory|district_profile)$']
+      any:
+        - '_cat_value\b'
+        - '\b(?:abp|trajectory|district)_archetype_id\b'
+        - '\b(?:schools_per_village|awc_per_village|shg_hh_per_village|banking_touchpoints_per_gp)\b'
+        - '\b(?:cs_(?:baseline|latest|total_gain|fy25_26_gain|latest_delta|ols_slope_per_year|mean|min|max|volatility_sd|\d{4}_\d{2}))\b'
+        - '\b(?:delta_\d{4}_\d{2}|rank_(?:first|latest|net_improvement|best|worst|median|\d{4}_\d{2}))\b'
+        - '\b(?:abp_mean_(?:overall_index|composite_score|composite_gain))\b'
+
+  - id: forest_fire_annual_frp
+    priority: 995
+    unit: MW/year
+    usage: Use for annualized summed fire radiative power.
+    match:
+      layers: ['^forest_fire$']
+      any: ['\bfire_frp_sum_per_year\b']
+
+  - id: forest_fire_frp
+    priority: 990
+    unit: MW
+    usage: Use for mean or maximum fire radiative power.
+    match:
+      layers: ['^forest_fire$']
+      any: ['\bfire_frp_(?:mean|max)\b']
+
+  - id: groundwater_observation_depth
+    priority: 980
+    unit: m bgl
+    usage: Use for borewell and dug-well groundwater-level observations.
+    match:
+      layers: ['^(?:borewells|dugwells)_vector$']
+      any: ['ground water level', 'meters? below ground level', '\bmbgl\b']
+
+  - id: soge_groundwater_volume
+    priority: 970
+    unit: ha-m
+    usage: Use for CGWB annual groundwater recharge, availability, discharge, and extraction volumes.
+    match:
+      layers: ['^soge_vector$']
+      any:
+        - '\b(?:agwd_dom_i|agwd_irr|agwd_tot|ar_gwr_tot|gwr_2011_2|na_gwa|nat_discha)\b'
+
+  - id: soge_stage_of_extraction
+    priority: 965
+    unit: percent
+    usage: Use for the stage of groundwater extraction.
+    match:
+      layers: ['^soge_vector$']
+      any: ['\bsgw_dev_pe\b', 'stage of ground water extraction']
+
+  - id: hydrology_balance_depth
+    priority: 960
+    unit: mm
+    usage: Use for rainfall, runoff, evapotranspiration, and water-balance depth fields.
+    match:
+      layers: ['^(?:filtered_delta_g_fortnight_uid|well_depth_net_value)$']
+      any: ['precipitation \(in mm\)', 'runoff \(in mm\)', 'water balance \(in mm\)']
+
+  - id: annual_groundwater_depth
+    priority: 955
+    unit: m
+    usage: Use for annual well-depth and annual groundwater-depth-change fields.
+    match:
+      layers: ['^(?:well_depth_annual|filtered_delta_g_annual_uid)$']
+      any: ['\b\d{4}_\d{4}\b', 'well depth meters', 'net change in depth']
+
+  - id: groundwater_net_change
+    priority: 952
+    unit: m
+    usage: Use for named multi-year net groundwater-depth changes.
+    match:
+      layers: ['^well_depth_net_value$']
+      any: ['\bnet\d{4}_\d{2}\b', 'net change in depth']
+
+  - id: weighted_aquifer_yield
+    priority: 950
+    unit: m3/day
+    usage: Use for weighted average aquifer yield.
+    match:
+      any: ['weighted average yield of aquifer', 'weighted_avg_yeild', '\bweighted_a\b']
+
+  - id: explicit_transmissivity
+    priority: 930
+    unit: m2/day
+    usage: Use when transmissivity is stated in square metres per day.
+    match:
+      any: ['\bm2_perday\b', 'transmissivity.*m2/day']
+
+  - id: explicit_daily_yield
+    priority: 925
+    unit: m3/day
+    usage: Use when yield is stated in cubic metres per day.
+    match:
+      any: ['\bm3_per_day\b', 'yield.*m3/day']
+
+  - id: electrical_conductivity
+    priority: 920
+    unit: uS/cm
+    usage: Use for groundwater electrical conductivity or quality values.
+    match:
+      any: ['micromhos?/cm', '\bper_cm\b']
+
+  - id: drainage_density
+    priority: 915
+    unit: km/km2
+    usage: Use for stream length divided by watershed area.
+    match:
+      any: ['\bdrainage_density(?:_stream)?\b', 'km/km']
+
+  - id: stream_length
+    priority: 910
+    unit: km
+    usage: Use for stream-length fields stated in kilometres.
+    match:
+      any: ['\bstream_length_km\b', 'stream lengths?.*kilomet']
+
+  - id: available_water_capacity
+    priority: 905
+    unit: mm/m
+    usage: Use for soil available-water capacity per metre of soil depth.
+    match:
+      any: ['\bavailable_water_capacity\b', '\bmm/m\b']
+
+  - id: soil_bulk_density
+    priority: 900
+    unit: kg/dm3
+    usage: Use for topsoil or subsoil bulk density.
+    match:
+      any: ['bulk density', 'kg/dm']
+
+  - id: soil_exchange_capacity
+    priority: 895
+    unit: cmol/kg
+    usage: Use for topsoil or subsoil cation-exchange capacity.
+    match:
+      any: ['exchange capacity', 'cmol/kg']
+
+  - id: soil_ph
+    priority: 890
+    unit: pH
+    usage: Use for topsoil or subsoil pH.
+    match:
+      any: ['\b(?:topsoil|subsoil)_ph\b', '\bsoil ph\b']
+
+  - id: soil_nitrogen
+    priority: 885
+    unit: mg/kg
+    usage: Use for soil nitrogen summary statistics.
+    match:
+      layers: ['^soil_health_vector$']
+      any: ['\bn_(?:mean|p\d{2})\b', 'nitrogen value']
+
+  - id: soil_phosphorus_potassium
+    priority: 880
+    unit: kg/ha
+    usage: Use for soil phosphorus and potassium summary statistics.
+    match:
+      layers: ['^soil_health_vector$']
+      any: ['\b[pk]_(?:mean|p\d{2})\b', '(?:phosphorus|potassium) value']
+
+  - id: soil_organic_carbon
+    priority: 875
+    unit: percent
+    usage: Use for soil-health organic-carbon summary statistics.
+    match:
+      layers: ['^soil_health_vector$']
+      any: ['\boc(?:_olm)?_(?:mean|p\d{2})\b', 'organic carbon.*value']
+
+  - id: coordinate
+    priority: 850
+    unit: degrees
+    usage: Use for latitude and longitude coordinates.
+    match:
+      any: ['\b(?:latitude|longitude|centroid_lat|centroid_lon|lat_dec|long_dec|latitude_d|longitude_)\b']
+
+  - id: facilities_distance
+    priority: 848
+    unit: km
+    usage: Use for nearest-facility distance fields, which the facilities pipeline stores in kilometres.
+    match:
+      layers: ['^facilities_proximity$']
+      any: ['_distance\b', 'distance to nearest', 'minimum distance']
+
+  - id: square_kilometres
+    priority: 845
+    unit: km2
+    usage: Use when an area is explicitly expressed in square kilometres.
+    match:
+      any: ['\b(?:km2|sqkm)\b', 'square kilomet']
+
+  - id: square_metres
+    priority: 840
+    unit: m2
+    usage: Use when an area is explicitly expressed in square metres.
+    match:
+      any: ['\b(?:m2|sq_m)\b', 'square metre', 'square meter']
+
+  - id: hectares
+    priority: 835
+    unit: ha
+    usage: Use for area attributes explicitly named or described in hectares.
+    match:
+      any: ['_in_ha\b', '_in_hac\b', '_area_ha\b', '\bhectares?\b', '\barea_\d{2}-\d{2}\b']
+
+  - id: thematic_land_area
+    priority: 834
+    unit: ha
+    usage: Use for LULC, cropping, ZOI, and land-change area components produced by hectare-based zonal summaries.
+    match:
+      layers:
+        - '^lulc_vector$'
+        - '^cropping_intensity_2017-23$'
+        - '^swb_waterbodies_zoi$'
+        - '^change_vector_(?:afforestation|cropintensity|deforestation|degradation|urbanization)$'
+        - '^tree_health_(?:ccd_vector_2017|overall_change_vector)$'
+      any:
+        - '(?:cropped|cropable|cropland|barren|shrub|tree|forest|water|built|change|afforestation|deforestation|degradation|improvement|no_change|missing data|sum|same)'
+        - '\b(?:fa_fo|sc_fo|ba_fo|bu_fo|fo_fo|fo_fa|fo_ba|fo_sc|fo_bu|f_bu|f_sc|f_ba|f_f|tr_si|si_do|si_tr|do_tr|tr_do|do_si|tr_bu|bu_bu|w_bu|b_bu)\b'
+
+  - id: restoration_area
+    priority: 833
+    unit: ha
+    usage: Use for restoration intervention areas.
+    match:
+      layers: ['^restoration_vector$']
+      any: ['\bprotection\b', '\brestoration\b']
+
+  - id: terrain_area_components
+    priority: 833
+    unit: ha
+    usage: Use for terrain-cluster and terrain-LULC area components.
+    match:
+      layers: ['^(?:terrain_clusters|lulcxplains_clusters)$']
+      any: ['\barea\b', '_area\b', '\bvalley_are\b', '\bhill_slope\b']
+
+  - id: waterbody_area
+    priority: 832
+    unit: ha
+    usage: Use for waterbody area, command-area, encroachment-area, and irrigation-potential fields.
+    match:
+      layers: ['^(?:swb2|swb3|waterbodies_census_vector|first census of water bodies)$']
+      any:
+        - '\barea_ored\b'
+        - '\barea_encro\b'
+        - 'extent_of_area'
+        - '\b(?:cca|ipc)_water'
+        - 'irrigation_potential'
+        - 'potential_revival'
+        - '\b(?:extent_of_|target_pot|water_spre)\b'
+
+  - id: water_volume
+    priority: 830
+    unit: m3
+    usage: Use for waterbody storage-capacity or volume attributes.
+    match:
+      any: ['storage capacity', '\bstorage_(?:ca|_1)\b', '\bvolume\b']
+
+  - id: physical_depth_or_elevation
+    priority: 825
+    unit: m
+    usage: Use for explicitly metric depth, elevation, or thickness values.
+    match:
+      any: ['\b(?:min|max|mean)_elevation\b', '\bzone_m\b', '\b(?:avg_)?mbgl\b', 'depth.*(?:metres?|meters?)', 'thickness.*(?:metres?|meters?)', '\bmax_depth_']
+
+  - id: specific_yield
+    priority: 820
+    unit: percent
+    usage: Use for aquifer specific yield expressed as a percentage.
+    match:
+      layers: ['^aquifer_vector$']
+      any: ['\byeild__\b', 'specific yield']
+
+  - id: percentage
+    priority: 800
+    unit: percent
+    usage: Use for percentages, proportional coverage, and percent-change fields.
+    match:
+      any: ['\bpercent(?:age)?\b', '\bpercentage_of\b', '\bsgw_dev_pe\b', '\bcropping_intensity_\d{4}\b']
+
+  - id: drought_weeks
+    priority: 790
+    unit: weeks
+    usage: Use for drought frequency and number-of-weeks attributes.
+    match:
+      layers: ['^drought_2017_2022$']
+      any: ['\b(?:frth\d|t_wks|w_mld)_?\d{4}\b', 'weeks?']
+
+  - id: count
+    priority: 760
+    unit: count
+    usage: Use for discrete population, household, animal, asset, beneficiary, farmer, facility, or observation totals.
+    match:
+      any:
+        - '\bcount\b'
+        - '\bnumber of\b'
+        - '\bno_of\b'
+        - '\btotal_(?:male|female|population|livestock|animals|cattle|buffalo|sheep|goat|pig|farmers)\b'
+        - '\b(?:population|households?|people|farmers?|livestock|cattle|buffalo|sheep|goat|pig)\b'
+        - '\btotal_(?:no_of|childs?|female_child|male_child|anemic|underweight|shg)\b'
+        - '\b(?:no_village|number_of_|si_no_of_)\b'
+
+  - id: livestock_aggregate_count
+    priority: 759
+    unit: count
+    usage: Use for aggregate large- and small-animal totals.
+    match:
+      layers: ['^cs_village_livestock_census_20$']
+      any: ['\b(?:large|small)_animals_total\b']
+
+  - id: currency
+    priority: 750
+    unit: INR
+    usage: Use for monetary cost, budget, and expenditure fields.
+    match:
+      any: ['\b(?:cost|budget|expenditure)\b']
+
+  - id: year
+    priority: 740
+    unit: year
+    usage: Use for fields that store a calendar, construction, or renovation year rather than a measurement made in that year.
+    match:
+      any: ['\b(?:construction|construcion|renovation|completion|inclusion)_year\b', '\byear of (?:construction|renovation)\b']
+
+  - id: boolean_flag
+    priority: 720
+    unit: boolean
+    usage: Use only for explicit flags or binary availability/existence fields.
+    match:
+      any:
+        - '\bismissing\b'
+        - '(?:^|\| )is_[a-z0-9_]+'
+        - '\b(?:exists|available|availability)_?(?:flag|yn)?\b'
+        - '\bavailability_[a-z0-9_]+\b'
+        - '\bscheme_under_revival_is_done\b'
+        - '\bwater\b.*flags whether water exist'
+
+  - id: antyodaya_derived_feature
+    priority: 710
+    unit: dimensionless
+    usage: Use for Antyodaya derived feature values and category-cluster scores.
+    match:
+      layers: ['^cs_antyodaya_2020$']
+      any: ['_feat_value\b', '_cat_cluster\b']
+
+  - id: dry_spell_duration
+    priority: 705
+    unit: days
+    usage: Use for drought dry-spell duration fields.
+    match:
+      layers: ['^drought_2017_2022$']
+      any: ['\b(?:avg_dryspell|drysp_\d{4})\b', 'dryspell length']
+
+  - id: dimensionless_metric
+    priority: 500
+    unit: dimensionless
+    usage: Use for indices, scores, weights, orders, and normalized metrics.
+    match:
+      any: ['\b(?:index|score|weight|order|intensity|contributions?)\b', '\badi_\d{4}\b', '\by_value\b']
+
+  - id: non_measurement
+    priority: 100
+    unit: NA
+    usage: Use for identifiers, codes, names, labels, categories, classes, statuses, text, dates, and geometry.
+    match:
+      any:
+        - '\b(?:uid|uuid|objectid|fid|id|code|name|label|category|class|status|type|address|email|comments?|geometry|system:index)\b'
+        - '_(?:uid|id|code|name|label|category|class|status|type)\b'
+        - '\bref_[a-z0-9_]+\b'
+        - '\b(?:string|text|datetime|date)\b'
+        - '\b(?:state|district|tehsil|block|village|ward|basin|sub.?basin)\b'
+        - '\b(?:path|icon|visibility|tessellate|extrude|begin|end|timestamp|hyperlink|kml_url|image_path)\b'
+
+  - id: waterbody_category
+    priority: 95
+    unit: NA
+    usage: Use for waterbody ownership, nature, use, storage-state, cadastral, and administrative labels.
+    match:
+      layers: ['^(?:swb2|swb3|waterbodies_census_vector|first census of water bodies)$']
+      any:
+        - '\b(?:nature_of_storage|filled_up_storage|khasra_number|rural_or_urban|reason_water_body_in_use|water_body_nature|water_body_ownership)\b'
+        - '\bref_selection_[a-z0-9_]+\b'
+        - '\b(?:mws_uid|unique_id|any)\b'
+
+  - id: waterbody_remaining_metadata
+    priority: 94
+    unit: NA
+    usage: Use for remaining descriptive or categorical census fields after measurable waterbody fields have been resolved by higher-priority rules.
+    match:
+      layers: ['^(?:swb2|swb3|waterbodies_census_vector|first census of water bodies)$']
+      any: ['.*']
+
+  - id: biogeographic_metadata
+    priority: 93
+    unit: NA
+    usage: Use for biogeographic zone, province, and map-location labels.
+    match:
+      layers: ['^biogeographic_zones_vector$']
+      any: ['.*']
+
+  - id: administrative_metadata
+    priority: 92
+    unit: NA
+    usage: Use for descriptive panchayat, village, district, and administrative layer labels that carry no physical unit.
+    match:
+      layers: ['^(?:panchayat_boundaries_vector|village_boundaries_vector|district_boundaries_vector)$']
+      any: ['.*']
+
+  - id: drought_labels
+    priority: 91
+    unit: NA
+    usage: Use for drought class labels and monsoon-onset markers whose source does not define a physical measurement unit.
+    match:
+      layers: ['^drought_2017_2022$']
+      any: ['\b(?:drlb|m_ons)_?\d{4}\b']
+
+  - id: lithology_metadata
+    priority: 90
+    unit: NA
+    usage: Use for descriptive lithology, stratigraphy, notation, and map metadata.
+    match:
+      layers: ['^lithology_vector$']
+      any: ['.*']
+
+  - id: empty_metadata_row
+    priority: 85
+    unit: NA
+    usage: Use for retained empty separator or placeholder records.
+    match:
+      layers: ['^$|^na$']
+
+  - id: fallback_unknown
+    priority: 0
+    unit: unknown
+    usage: Use when no rule can infer a defensible unit; this is explicit technical debt and must never be blank.
+    match:
+      any: ['.*']

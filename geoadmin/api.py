@@ -20,6 +20,35 @@ from .utils import activated_tehsils, normalize_name, transform_data
 from plans.models import PlanApp
 
 
+def _filter_rows_fuzzy(rows, field_name, search_term, *, is_state=False):
+    """Filter serialized admin rows using exact/alias/phonetic fuzzy similarity."""
+    term = str(search_term or "").strip()
+    if not term:
+        return rows
+    try:
+        from utilities.fuzzy_search import normalize_name_bundle, score_string_similarity
+
+        q_bnd = normalize_name_bundle(term, include_state_abbreviations=is_state)
+        t_low = term.lower()
+        scored = []
+        for row in rows:
+            val = str(row.get(field_name) or "")
+            if t_low in val.lower():
+                scored.append((100.0, row))
+                continue
+            sim = score_string_similarity(
+                q_bnd,
+                normalize_name_bundle(val, include_state_abbreviations=is_state),
+            )
+            if sim.score >= 70.0:
+                scored.append((sim.score, row))
+        scored.sort(key=lambda pair: (-pair[0], str(pair[1].get(field_name) or "")))
+        return [pair[1] for pair in scored]
+    except Exception:
+        t_low = term.lower()
+        return [r for r in rows if t_low in str(r.get(field_name) or "").lower()]
+
+
 # state id is the census code while the district id is the id of the district from the DB
 # block id is the id of the block from the DB
 @api_security_check(auth_type="Auth_free")
@@ -32,10 +61,13 @@ def get_states(request):
 
         for state in states_data:
             state["normalized_state_name"] = normalize_name(state["state_name"])
+        search_q = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+        if search_q:
+            states_data = _filter_rows_fuzzy(states_data, "state_name", search_q, is_state=True)
         return Response({"states": states_data}, status=status.HTTP_200_OK)
     except Exception as e:
         print("Exception in get_states api :: ", e)
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(auth_type="Auth_free")
@@ -50,10 +82,13 @@ def get_districts(request, state_id):
             district["normalized_district_name"] = normalize_name(
                 district["district_name"]
             )
+        search_q = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+        if search_q:
+            districts_data = _filter_rows_fuzzy(districts_data, "district_name", search_q)
         return Response({"districts": districts_data}, status=status.HTTP_200_OK)
     except Exception as e:
         print("Exception in get_districts api :: ", e)
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(auth_type="Auth_free")
@@ -68,10 +103,13 @@ def get_blocks(request, district_id):
             tehsil["normalized_tehsil_name"] = normalize_name(tehsil["tehsil_name"])
             tehsil["normalized_block_name"] = normalize_name(tehsil["tehsil_name"])
             tehsil["block_name"] = tehsil["tehsil_name"]
+        search_q = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+        if search_q:
+            tehsils_data = _filter_rows_fuzzy(tehsils_data, "tehsil_name", search_q)
         return Response({"blocks": tehsils_data}, status=status.HTTP_200_OK)
     except Exception as e:
         print("Exception in get_blocks api :: ", e)
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_security_check(auth_type="Auth_free")
@@ -80,6 +118,35 @@ def proposed_blocks(request):
     try:
         response_data = activated_tehsils()
         transformed_data = transform_data(data=response_data)
+        search_q = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+        if search_q:
+            from utilities.fuzzy_search import normalize_name_bundle, score_string_similarity
+
+            q_bnd = normalize_name_bundle(search_q, include_state_abbreviations=True)
+            t_low = search_q.lower()
+
+            def _hit(label):
+                val = str(label or "")
+                if t_low in val.lower():
+                    return True
+                return score_string_similarity(q_bnd, normalize_name_bundle(val, include_state_abbreviations=True)).score >= 70.0
+
+            filtered = []
+            for st_item in transformed_data:
+                if _hit(st_item.get("label")):
+                    filtered.append(st_item)
+                    continue
+                d_kept = []
+                for dt_item in st_item.get("district") or []:
+                    if _hit(dt_item.get("label")):
+                        d_kept.append(dt_item)
+                        continue
+                    b_kept = [b_item for b_item in (dt_item.get("blocks") or []) if _hit(b_item.get("label"))]
+                    if b_kept:
+                        d_kept.append({**dt_item, "blocks": b_kept})
+                if d_kept:
+                    filtered.append({**st_item, "district": d_kept})
+            transformed_data = filtered
         return Response(transformed_data, status=status.HTTP_200_OK)
     except Exception as e:
         print("Exception in proposed_blocks api :: ", e)
@@ -110,6 +177,45 @@ def activate_location(request):
         location_type = request.data.get("location_type")
         location_id = request.data.get("location_id")
         active = request.data.get("active")
+        location_name = (
+            request.data.get("location_name")
+            or request.data.get("name")
+            or request.data.get("q")
+            or ""
+        ).strip()
+
+        if not location_id and location_name and location_type in ["state", "district", "block"]:
+            try:
+                from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+                st_h = (request.data.get("state") or "").strip() or None
+                dt_h = (request.data.get("district") or "").strip() or None
+                fres = resolve_admin_hierarchy_fuzzy(
+                    state=location_name if location_type == "state" else st_h,
+                    district=location_name if location_type == "district" else dt_h,
+                    tehsil=location_name if location_type == "block" else None,
+                    source="soi",
+                )
+                if fres.get("resolved"):
+                    if location_type == "state" and fres.get("state"):
+                        obj = StateSOI.objects.filter(state_name__iexact=fres["state"]).first()
+                        location_id = obj.id if obj else location_id
+                    elif location_type == "district" and fres.get("district"):
+                        qs = DistrictSOI.objects.filter(district_name__iexact=fres["district"])
+                        if fres.get("state"):
+                            qs = qs.filter(state__state_name__iexact=fres["state"])
+                        obj = qs.first()
+                        location_id = obj.id if obj else location_id
+                    elif location_type == "block" and fres.get("tehsil"):
+                        qs = TehsilSOI.objects.filter(tehsil_name__iexact=fres["tehsil"])
+                        if fres.get("district"):
+                            qs = qs.filter(district__district_name__iexact=fres["district"])
+                        if fres.get("state"):
+                            qs = qs.filter(district__state__state_name__iexact=fres["state"])
+                        obj = qs.first()
+                        location_id = obj.id if obj else location_id
+            except Exception:
+                pass
 
         if not all([location_type, location_id, active is not None]):
             return Response(
@@ -414,22 +520,52 @@ def get_GP(request):
     try:
 
         gp_code = request.query_params.get("gram_panchayat_code")
+        gp_name_q = (request.query_params.get("gp_name") or "").strip()
+        search_q = (request.query_params.get("q") or request.query_params.get("search") or gp_name_q).strip()
+        district_q = (request.query_params.get("district") or "").strip()
+        tehsil_q = (request.query_params.get("tehsil") or request.query_params.get("block") or "").strip()
 
         gp_queryset = GramPanchayat.objects.all()
 
         if gp_code:
             gp_queryset = gp_queryset.filter(gram_panchayat_code=gp_code)
+        if not gp_code and gp_name_q:
+            try:
+                from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
 
-        gp_queryset = gp_queryset.values(
-            "gram_panchayat_code",
-            "gram_panchayat_name",
+                fres = resolve_admin_hierarchy_fuzzy(
+                    state=(request.query_params.get("state") or "").strip() or None,
+                    district=district_q or None,
+                    tehsil=tehsil_q or None,
+                    gp=gp_name_q,
+                    source="soi",
+                )
+                if fres.get("resolved") and fres.get("gp_id"):
+                    matched_qs = gp_queryset.filter(gram_panchayat_code=fres["gp_id"])
+                    if matched_qs.exists():
+                        gp_queryset = matched_qs
+                        search_q = ""
+            except Exception:
+                pass
+        if tehsil_q:
+            gp_queryset = gp_queryset.filter(tehsil__tehsil_name__icontains=tehsil_q)
+        if district_q:
+            gp_queryset = gp_queryset.filter(tehsil__district__district_name__icontains=district_q)
+
+        gp_rows = list(
+            gp_queryset.values(
+                "gram_panchayat_code",
+                "gram_panchayat_name",
+            )
         )
+        if search_q:
+            gp_rows = _filter_rows_fuzzy(gp_rows, "gram_panchayat_name", search_q)
 
         return Response(
             {
                 "success": True,
-                "count": gp_queryset.count(),
-                "data": list(gp_queryset),
+                "count": len(gp_rows),
+                "data": gp_rows,
             },
             status=status.HTTP_200_OK,
         )

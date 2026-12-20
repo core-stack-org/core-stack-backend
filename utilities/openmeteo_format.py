@@ -494,6 +494,7 @@ VILLAGE_BY_LATLON_FIELD_HINTS = {
     "Tehsil": "tehsil_or_block_name",
     "village_id": "village_identifier_for_geometry_and_dataset_routes",
     "village_name": "village_name",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
 }
 
 
@@ -501,6 +502,7 @@ BATCH_ADMIN_LATLON_FIELD_HINTS = {
     "id": "caller_supplied_point_identifier_or_0_based_index",
     "status": "ok_or_error_for_this_point",
     "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
     "tehsils_touched": "distinct_tehsils_resolved_for_this_batch",
 }
 
@@ -512,6 +514,7 @@ BATCH_MWS_LATLON_FIELD_HINTS = {
     "mws_id": "micro_watershed_uid_containing_point",
     "watershed_code": "india_wris_watershed_code_when_available",
     "basin": "india_wris_river_basin_and_sub_basin_for_point",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
     "tehsils_touched": "distinct_tehsils_resolved_for_this_batch",
 }
 
@@ -522,6 +525,7 @@ BATCH_VILLAGE_LATLON_FIELD_HINTS = {
     "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
     "village_id": "village_identifier_containing_point",
     "village_name": "village_name_containing_point",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
     "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
 }
 
@@ -531,6 +535,7 @@ BATCH_WATERBODY_LATLON_FIELD_HINTS = {
     "status": "ok_or_error_for_this_point",
     "location": "soi_state_district_tehsil_names_for_dataset_routes",
     "waterbodies": "nearest_surface_waterbodies_sorted_by_geodesic_distance",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
     "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
 }
 
@@ -539,6 +544,7 @@ ADMIN_DETAIL_FIELD_HINTS = {
     "State": "state_name",
     "District": "district_name",
     "Tehsil": "tehsil_or_block_name",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
 }
 
 
@@ -567,6 +573,7 @@ MWS_BY_LATLON_FIELD_HINTS = {
     "State": "state_name",
     "District": "district_name",
     "Tehsil": "tehsil_or_block_name",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
 }
 
 
@@ -621,6 +628,7 @@ MWS_GEOMETRY_FIELD_HINTS = {
     "district": "normalized_district_name",
     "tehsil": "normalized_tehsil_name",
     "geometry": "geojson_geometry_object",
+    "location_codes": "olc_plus_code_and_digipin_location_bundle",
 }
 
 
