@@ -1449,6 +1449,19 @@
             </div>
             <p class="legend-note" style="margin-bottom: 20px;">Fig: Tehsil map with MWS highlighted. MWS id: {{mws_id}}
             </p>
+            {% if location_codes %}
+            <div class="location-codes-bar" style="margin: 10px 0 18px; padding: 10px 14px; border: 1px solid #d9d7e2; border-radius: 6px; background: #faf9fc; font-size: 13px;">
+                <strong>Location Codes:</strong>
+                <span>Plus Code (OLC): <code>{{ location_codes.olc_locality|default:location_codes.olc }}</code> ({{ location_codes.olc }})</span>
+                {% if location_codes.digipin_display %}
+                &nbsp;|&nbsp;<span>DIGIPIN: <code>{{ location_codes.digipin_display }}</code></span>
+                {% endif %}
+                &nbsp;|&nbsp;<span>CoRE Stack: <code>{{ location_codes.core_stack_code }}</code></span>
+                {% if location_codes.human_phrase %}
+                <div style="margin-top: 4px; color: #5b5768;">{{ location_codes.human_phrase }}</div>
+                {% endif %}
+            </div>
+            {% endif %}
 
             <div class="map-group-3">
                 <div id="demMap" class="map" style="position: relative;">

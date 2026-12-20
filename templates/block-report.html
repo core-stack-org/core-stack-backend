@@ -530,6 +530,13 @@
                 {% if identity.area_ha is not None %}
                 <div><strong>{{ identity.area_ha|floatformat:"0g" }} ha</strong><span>{{ area_km2|floatformat:"0g" }} km²</span></div>
                 {% endif %}
+                {% if location_codes %}
+                <div><strong>{{ location_codes.olc_locality|default:location_codes.olc }}</strong><span>Plus Code (OLC) · {{ location_codes.olc }}</span></div>
+                {% if location_codes.digipin_display %}
+                <div><strong>{{ location_codes.digipin_display }}</strong><span>DIGIPIN · {{ location_codes.digipin }}</span></div>
+                {% endif %}
+                <div><strong>{{ location_codes.core_stack_code }}</strong><span>CoRE Stack Code</span></div>
+                {% endif %}
             </div>
             <button type="button" class="print-button" onclick="window.print()">Save as PDF</button>
         </header>
