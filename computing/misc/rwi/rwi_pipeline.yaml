@@ -1,0 +1,44 @@
+name: rwi
+title: Relative Wealth Index and Population 2021
+description: >
+  Multilevel 2021 Relative Wealth Index (2.4 km) and HRSL satellite population
+  (30 m) pipeline joined at runtime to CoRE Stack admin, GP, and MWS
+  boundaries. Source: Chi et al. (2022) and CIESIN HRSL via Development Data
+  Lab SHRUG v2.2.
+
+sources:
+  admin_gpkg: data/base_resources/cs_admin_standard.gpkg
+  dataset_sqlite: data/base_resources/multilevel/rwi.sqlite
+  crosswalk_sqlite: data/base_resources/multilevel/cs_admin_shrid_crosswalk.sqlite
+
+source_metadata:
+  title: Relative Wealth Index and HRSL Population (2021, via SHRUG v2.2)
+  release: SHRUG 2.2 (Pakora)
+  metadata_url: https://docs.devdatalab.org/SHRUG-Metadata/
+  citation: >
+    Chi, Fang, Chatterjee, and Blumenstock (2022), PNAS 119(3): e2113658119;
+    CIESIN, Columbia University (2016; 2021 update) HRSL; Asher et al. (2021) SHRUG.
+
+output:
+  root: "{DATA_DIR}/layers"
+  directory_name: rwi
+  layer_prefix: rwi
+  geoserver_workspace: rwi
+  dataset_name: Relative Wealth Index and Population 2021
+
+default_outputs:
+  gpkg: true
+  readme: true
+  metadata: true
+  geoserver: true
+
+output_contract:
+  status_column:
+    name: rwi_status
+    outputs: [gpkg, geoserver]
+
+readme:
+  cautions:
+    - Relative wealth index values are standardized z-scores (mean 0, SD 1 across India) and are not direct income amounts.
+    - Population totals allocate multi-village source units (SHRID2) using Census 2011 shares so higher-level sums do not double-count people.
+    - Pass options.detail_level='compact' or options.include_error_metrics=false to reduce output columns.
