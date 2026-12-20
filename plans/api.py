@@ -71,17 +71,47 @@ def get_plans(request):
     """
     try:
         block_id = request.query_params.get("block_id", None)
+        q_val = (request.query_params.get("q") or request.query_params.get("code") or "").strip()
+        state_val = (request.query_params.get("state") or "").strip()
+        district_val = (request.query_params.get("district") or "").strip()
+        tehsil_val = (request.query_params.get("tehsil") or request.query_params.get("block") or "").strip()
+
+        plans = Plan.objects.all()
         if block_id is not None:
-            plans = Plan.objects.filter(block=block_id)
-        else:
-            plans = Plan.objects.all()
+            plans = plans.filter(block=block_id)
+        elif q_val or state_val or district_val or tehsil_val:
+            try:
+                from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+                res = resolve_admin_hierarchy_fuzzy(
+                    q=q_val if (q_val and not (state_val or district_val or tehsil_val)) else None,
+                    state=state_val or None,
+                    district=district_val or None,
+                    tehsil=tehsil_val or None,
+                    source="soi",
+                )
+                if res.get("resolved"):
+                    if res.get("tehsil"):
+                        plans = plans.filter(block__tehsil_name__iexact=res["tehsil"])
+                    elif res.get("district"):
+                        plans = plans.filter(block__district__district_name__iexact=res["district"])
+                    elif res.get("state"):
+                        plans = plans.filter(block__district__state__state_name__iexact=res["state"])
+                elif tehsil_val:
+                    plans = plans.filter(block__tehsil_name__icontains=tehsil_val)
+                elif district_val:
+                    plans = plans.filter(block__district__district_name__icontains=district_val)
+                elif state_val:
+                    plans = plans.filter(block__district__state__state_name__icontains=state_val)
+            except Exception:
+                pass
         serializer = PlanAppSerializer(plans, many=True)
         response = {"plans": serializer.data}
 
         return Response(response, status=status.HTTP_200_OK)
     except Exception as e:
         print("Exception in get_plans api :: ", e)
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 @api_view(["POST"])
@@ -113,13 +143,31 @@ def _extract_payload(request, kind: str) -> Tuple[Optional[Dict[str, Any]], List
     def _lower(value: Any) -> Any:
         return value.lower() if isinstance(value, str) else value
 
+    raw_district = request.data.get("district_name")
+    raw_block = request.data.get("block_name")
+    raw_state = request.data.get("state_name")
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        res = resolve_admin_hierarchy_fuzzy(
+            state=str(raw_state).strip() if raw_state else None,
+            district=str(raw_district).strip() if raw_district else None,
+            tehsil=str(raw_block).strip() if raw_block else None,
+            source="soi",
+        )
+        if res.get("resolved"):
+            raw_district = res.get("district") or raw_district
+            raw_block = res.get("tehsil") or raw_block
+    except Exception:
+        pass
+
     return {
         "layer_name": _lower(request.data.get("layer_name")),
         "item_type": _lower(request.data.get(type_field)),
         "plan_id": request.data.get("plan_id"),
         "plan_name": _lower(request.data.get("plan_name")),
-        "district": _lower(request.data.get("district_name")),
-        "block": _lower(request.data.get("block_name")),
+        "district": _lower(raw_district),
+        "block": _lower(raw_block),
     }, []
 
 

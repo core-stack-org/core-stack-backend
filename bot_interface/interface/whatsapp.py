@@ -751,7 +751,7 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
             communities = get_communities(
                 state_name=location_data.get("State", ""),
                 district_name=location_data.get("District", ""),
-                block_name=location_data.get("Block", ""),
+                block_name=location_data.get("Tehsil") or location_data.get("Block", ""),
             )
 
             if not communities or communities == "no_communities":

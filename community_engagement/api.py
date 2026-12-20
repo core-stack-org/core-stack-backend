@@ -737,21 +737,52 @@ def get_communities_by_location(request):
         print("Request query params:", request.query_params, request)
         state_id = request.query_params.get("state_id")
         district_id = request.query_params.get("district_id")
-        block_id = request.query_params.get("block_id")
+        block_id = request.query_params.get("block_id") or request.query_params.get("tehsil_id")
+        q_val = (request.query_params.get("q") or request.query_params.get("code") or "").strip()
 
-        state_name = district_name = block_name = ""
+        state_name = (request.query_params.get("state") or "").strip()
+        district_name = (request.query_params.get("district") or "").strip()
+        block_name = (request.query_params.get("block") or request.query_params.get("tehsil") or "").strip()
 
         if state_id:
             state = State.objects.filter(pk=state_id).first()
-            state_name = state.state_name if state else ""
+            state_name = state.state_name if state else state_name
 
         if district_id:
             district = District.objects.filter(id=district_id).first()
-            district_name = district.district_name if district else ""
+            district_name = district.district_name if district else district_name
 
         if block_id:
             block = Block.objects.filter(id=block_id).first()
-            block_name = block.block_name if block else ""
+            block_name = block.block_name if block else block_name
+
+        if q_val and not (state_name or district_name or block_name):
+            try:
+                from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+                res = resolve_admin_hierarchy_fuzzy(q=q_val, source="soi")
+                if res.get("resolved"):
+                    state_name = res.get("state") or state_name
+                    district_name = res.get("district") or district_name
+                    block_name = res.get("tehsil") or block_name
+            except Exception:
+                pass
+        elif state_name or district_name or block_name:
+            try:
+                from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+                res = resolve_admin_hierarchy_fuzzy(
+                    state=state_name or None,
+                    district=district_name or None,
+                    tehsil=block_name or None,
+                    source="soi",
+                )
+                if res.get("resolved"):
+                    state_name = res.get("state") or state_name
+                    district_name = res.get("district") or district_name
+                    block_name = res.get("tehsil") or block_name
+            except Exception:
+                pass
         print(
             f"Fetching communities for State: '{state_id}', District: '{district_id}'"
         )
@@ -851,19 +882,58 @@ def get_communities_by_location(request):
 @auth_free
 def get_communities_by_lat_lon(request):
     try:
-        lat = float(request.query_params.get("latitude"))
-        lon = float(request.query_params.get("longitude"))
-        if lat is None or lon is None:
+        q_val = (request.query_params.get("q") or request.query_params.get("code") or "").strip()
+        lat_raw = request.query_params.get("latitude")
+        lon_raw = request.query_params.get("longitude")
+        lat = lon = None
+        resolved_admin = None
+
+        if lat_raw not in (None, "") and lon_raw not in (None, ""):
+            lat = float(lat_raw)
+            lon = float(lon_raw)
+        elif q_val:
+            from utilities.fuzzy_search import search_anything
+
+            sres = search_anything(q_val, limit=3, include_nearby=False, include_codes=False)
+            pq = sres.get("parsed_query") or {}
+            if pq.get("lat") is not None and pq.get("lon") is not None:
+                lat, lon = float(pq["lat"]), float(pq["lon"])
+            elif sres.get("results"):
+                top = next((r for r in sres["results"] if r.get("entity_type") != "pipeline"), None)
+                if top:
+                    cent = top.get("centroid") or {}
+                    if cent.get("lat") is not None and cent.get("lon") is not None:
+                        lat, lon = float(cent["lat"]), float(cent["lon"])
+                    h = top.get("hierarchy") or {}
+                    if h.get("state") or h.get("district") or h.get("tehsil"):
+                        resolved_admin = {
+                            "State": h.get("state") or "",
+                            "District": h.get("district") or "",
+                            "Tehsil": h.get("tehsil") or "",
+                        }
+            if lat is None or lon is None:
+                warns = pq.get("warnings") or []
+                return Response(
+                    {"error": warns[0] if warns else f"Could not resolve location query: {q_val!r}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
             return Response(
-                {"error": "Both 'latitude' and 'longitude' parameters are required."},
+                {"error": "Provide 'latitude' and 'longitude' (or 'q'/'code')."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return Response(
                 {"error": "Latitude or longitude out of bounds."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         location = get_location_info_by_lat_lon(lat, lon)
+        if isinstance(location, Response):
+            if resolved_admin:
+                location = resolved_admin
+            else:
+                return location
         state_name = location.get("State", "")
         district_name = location.get("District", "")
         tehsil_name = location.get("Tehsil", "")
@@ -1995,6 +2065,30 @@ def get_items_by_community(request):
                 )
             )
 
+            from utilities.location_codes import build_point_location_codes
+            from utilities.location_codes.model_mixin import (
+                extract_lat_lon_from_raw_coordinates,
+            )
+
+            eff_lat, eff_lon = lat, lon
+            if eff_lat is None or eff_lon is None:
+                eff_lat, eff_lon = extract_lat_lon_from_raw_coordinates(
+                    item.coordinates
+                )
+            item_codes = None
+            if eff_lat is not None and eff_lon is not None:
+                try:
+                    item_codes = build_point_location_codes(
+                        float(eff_lat),
+                        float(eff_lon),
+                        entity_type="commons_item",
+                        entity_id=item.id,
+                        entity_name=item.title,
+                        precise=True,
+                    )
+                except Exception:
+                    item_codes = None
+
             data.append(
                 {
                     "id": item.id,
@@ -2003,8 +2097,12 @@ def get_items_by_community(request):
                     "item_type": item.item_type,
                     "state": item.state,
                     "created_at": item.created_at.strftime("%Y-%m-%d %H:%M:%S"),
-                    "latitude": lat,
-                    "longitude": lon,
+                    "latitude": eff_lat,
+                    "longitude": eff_lon,
+                    "olc_code": item.olc_code or (item_codes["olc"] if item_codes else None),
+                    "digipin_code": item.digipin_code
+                    or (item_codes["digipin"] if item_codes else None),
+                    "location_codes": item_codes,
                     "images": images,
                     "audios": audios,
                 }
@@ -2179,6 +2277,8 @@ def get_items_status(request):
                 "title": item.title,
                 "transcription": item.transcript,
                 "status": item.state,
+                "olc_code": item.olc_code,
+                "digipin_code": item.digipin_code,
             }
             for item in items_qs
         ]

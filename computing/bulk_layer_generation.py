@@ -67,6 +67,51 @@ STANDARD_PIPELINES = {
         _standard_payload,
         ("Livestock Census 2019",),
     ),
+    "pm25": PipelineSpec(
+        "computing.misc.pm25.run_pm25_request",
+        _standard_payload,
+        ("PM2.5 Air Pollution",),
+    ),
+    "rwi": PipelineSpec(
+        "computing.misc.rwi.run_rwi_request",
+        _standard_payload,
+        ("Relative Wealth Index and Population 2021",),
+    ),
+    "viirs_nightlights": PipelineSpec(
+        "computing.misc.viirs_nightlights.run_viirs_nightlights_request",
+        _standard_payload,
+        ("VIIRS Night Lights",),
+    ),
+    "vcf_forest": PipelineSpec(
+        "computing.misc.vcf_forest.run_vcf_forest_request",
+        _standard_payload,
+        ("VCF Tree Cover",),
+    ),
+    "secc_consumption": PipelineSpec(
+        "computing.misc.secc_consumption.run_secc_consumption_request",
+        _standard_payload,
+        ("SECC Consumption and Poverty",),
+    ),
+    "economic_census": PipelineSpec(
+        "computing.misc.economic_census.run_economic_census_request",
+        _standard_payload,
+        ("Economic Census 2013",),
+    ),
+    "abp_block_scorecard": PipelineSpec(
+        "computing.misc.abp_block_scorecard.run_abp_block_scorecard_request",
+        _standard_payload,
+        ("ABP Block Scorecard & Clusters",),
+    ),
+    "abp_block_trajectory": PipelineSpec(
+        "computing.misc.abp_block_trajectory.run_abp_block_trajectory_request",
+        _standard_payload,
+        ("ABP Quarterly Trajectory & Delta Ranks",),
+    ),
+    "abp_district_profile": PipelineSpec(
+        "computing.misc.abp_district_profile.run_abp_district_profile_request",
+        _standard_payload,
+        ("Pan-India ABP District Profile & Clusters",),
+    ),
 }
 
 LOCAL_TASK_DATASETS = {
@@ -213,6 +258,33 @@ LOCAL_TASK_DATASETS = {
     "computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local.high_wind_rt_re_vector_local": (
         "High Wind Resistance Resilience",
     ),
+    "computing.misc.pm25.pipeline.generate_pm25_layer_task": (
+        "PM2.5 Air Pollution",
+    ),
+    "computing.misc.rwi.pipeline.generate_rwi_layer_task": (
+        "Relative Wealth Index and Population 2021",
+    ),
+    "computing.misc.viirs_nightlights.pipeline.generate_viirs_nightlights_layer_task": (
+        "VIIRS Night Lights",
+    ),
+    "computing.misc.vcf_forest.pipeline.generate_vcf_forest_layer_task": (
+        "VCF Tree Cover",
+    ),
+    "computing.misc.secc_consumption.pipeline.generate_secc_consumption_layer_task": (
+        "SECC Consumption and Poverty",
+    ),
+    "computing.misc.economic_census.pipeline.generate_economic_census_layer_task": (
+        "Economic Census 2013",
+    ),
+    "computing.misc.abp_block_scorecard.pipeline.generate_abp_block_scorecard_layer_task": (
+        "ABP Block Scorecard & Clusters",
+    ),
+    "computing.misc.abp_block_trajectory.pipeline.generate_abp_block_trajectory_layer_task": (
+        "ABP Quarterly Trajectory & Delta Ranks",
+    ),
+    "computing.misc.abp_district_profile.pipeline.generate_abp_district_profile_layer_task": (
+        "Pan-India ABP District Profile & Clusters",
+    ),
 }
 
 # Task-to-dataset mappings used by get_layer_sync_filter when a pipeline is
@@ -239,6 +311,33 @@ SYNC_TASK_DATASETS = {
     "computing.misc.livestocks.pipeline.generate_livestocks_layer_task": (
         "Livestock Census",
         "Livestock Census 2019",
+    ),
+    "computing.misc.pm25.pipeline.generate_pm25_layer_task": (
+        "PM2.5 Air Pollution",
+    ),
+    "computing.misc.rwi.pipeline.generate_rwi_layer_task": (
+        "Relative Wealth Index and Population 2021",
+    ),
+    "computing.misc.viirs_nightlights.pipeline.generate_viirs_nightlights_layer_task": (
+        "VIIRS Night Lights",
+    ),
+    "computing.misc.vcf_forest.pipeline.generate_vcf_forest_layer_task": (
+        "VCF Tree Cover",
+    ),
+    "computing.misc.secc_consumption.pipeline.generate_secc_consumption_layer_task": (
+        "SECC Consumption and Poverty",
+    ),
+    "computing.misc.economic_census.pipeline.generate_economic_census_layer_task": (
+        "Economic Census 2013",
+    ),
+    "computing.misc.abp_block_scorecard.pipeline.generate_abp_block_scorecard_layer_task": (
+        "ABP Block Scorecard & Clusters",
+    ),
+    "computing.misc.abp_block_trajectory.pipeline.generate_abp_block_trajectory_layer_task": (
+        "ABP Quarterly Trajectory & Delta Ranks",
+    ),
+    "computing.misc.abp_district_profile.pipeline.generate_abp_district_profile_layer_task": (
+        "Pan-India ABP District Profile & Clusters",
     ),
 }
 

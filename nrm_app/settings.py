@@ -22,6 +22,29 @@ env = environ.Env()
 ENV_FILE = Path(__file__).resolve().parent / ".env"
 environ.Env.read_env(str(ENV_FILE))
 
+CORESTACK_LOCAL_MODE = os.environ.get("CORESTACK_LOCAL_MODE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+CORESTACK_LOCAL_SQLITE = os.environ.get("CORESTACK_LOCAL_SQLITE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+
+
+def _opt_env(name, default=""):
+    if CORESTACK_LOCAL_MODE:
+        return env(name, default=default)
+    return env(name)
+
+
+def _opt_env_list(name, default=None):
+    if CORESTACK_LOCAL_MODE:
+        return env.list(name, default=list(default or []))
+    return env.list(name)
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 os.environ.setdefault("BACKEND_DIR", str(BASE_DIR))
@@ -59,11 +82,11 @@ def resolve_env_path(name, default="", *, trailing_sep=False):
 # See https://docs.djangoproject.com/en/4.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = env("SECRET_KEY")
+SECRET_KEY = _opt_env("SECRET_KEY", default="local-dev-insecure-corestack-key")
 
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env.bool("DEBUG", default=False)
+DEBUG = env.bool("DEBUG", default=CORESTACK_LOCAL_MODE)
 
 # TMP File location
 TMP_LOCATION = resolve_env_path(
@@ -71,31 +94,31 @@ TMP_LOCATION = resolve_env_path(
 )
 
 # MARK: ODK Login Creds
-ODK_USERNAME = env("ODK_USERNAME")
-AUTH_TOKEN_FB_META = env("AUTH_TOKEN_FB_META")
-ODK_PASSWORD = env("ODK_PASSWORD")
+ODK_USERNAME = _opt_env("ODK_USERNAME")
+AUTH_TOKEN_FB_META = _opt_env("AUTH_TOKEN_FB_META")
+ODK_PASSWORD = _opt_env("ODK_PASSWORD")
 DEPLOYMENT_DIR = resolve_env_path("DEPLOYMENT_DIR", default="$BACKEND_DIR")
 # MARK: ODK Sync Creds
-ODK_USER_EMAIL_SYNC = env("ODK_USER_EMAIL_SYNC")
-ODK_USER_PASSWORD_SYNC = env("ODK_USER_PASSWORD_SYNC")
+ODK_USER_EMAIL_SYNC = _opt_env("ODK_USER_EMAIL_SYNC")
+ODK_USER_PASSWORD_SYNC = _opt_env("ODK_USER_PASSWORD_SYNC")
 
 # MARK: DB settings
-DB_NAME = env("DB_NAME")
-DB_USER = env("DB_USER")
-DB_PASSWORD = env("DB_PASSWORD")
+DB_NAME = _opt_env("DB_NAME", default="corestack_local")
+DB_USER = _opt_env("DB_USER", default="postgres")
+DB_PASSWORD = _opt_env("DB_PASSWORD")
 DB_HOST = env("DB_HOST", default="127.0.0.1")
 DB_PORT = env("DB_PORT", default="5432")
 
-USERNAME_GESDISC = env("USERNAME_GESDISC")
-PASSWORD_GESDISC = env("PASSWORD_GESDISC")
+USERNAME_GESDISC = _opt_env("USERNAME_GESDISC")
+PASSWORD_GESDISC = _opt_env("PASSWORD_GESDISC")
 
 STATIC_ROOT = BASE_DIR / "static"
-GEE_HELPER_ACCOUNT_ID = env("GEE_HELPER_ACCOUNT_ID")
-GEE_DEFAULT_ACCOUNT_ID = env("GEE_DEFAULT_ACCOUNT_ID")
-ADMIN_GROUP_ID = env("ADMIN_GROUP_ID")
-ALLOWED_HOSTS = env.list("ALLOWED_HOSTS")
-CE_API_URL = env("CE_API_URL")
-CE_BUCKET_NAME = env("CE_BUCKET_NAME")
+GEE_HELPER_ACCOUNT_ID = _opt_env("GEE_HELPER_ACCOUNT_ID")
+GEE_DEFAULT_ACCOUNT_ID = _opt_env("GEE_DEFAULT_ACCOUNT_ID")
+ADMIN_GROUP_ID = _opt_env("ADMIN_GROUP_ID")
+ALLOWED_HOSTS = _opt_env_list("ALLOWED_HOSTS", default=["127.0.0.1", "localhost", "testserver"])
+CE_API_URL = _opt_env("CE_API_URL", default="http://127.0.0.1:8000/api/v1")
+CE_BUCKET_NAME = _opt_env("CE_BUCKET_NAME")
 # MARK: Django Apps
 
 INSTALLED_APPS = [
@@ -267,17 +290,25 @@ DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 # MARK: Database
 # https://docs.djangoproject.com/en/4.2/ref/settings/#databases
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": DB_NAME,
-        "USER": DB_USER,
-        "PASSWORD": DB_PASSWORD,
-        "HOST": DB_HOST,
-        "PORT": DB_PORT,
-        "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60),
+if CORESTACK_LOCAL_MODE and CORESTACK_LOCAL_SQLITE:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": DB_NAME,
+            "USER": DB_USER,
+            "PASSWORD": DB_PASSWORD,
+            "HOST": DB_HOST,
+            "PORT": DB_PORT,
+            "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60),
+        }
+    }
 
 # Password validation
 # https://docs.djangoproject.com/en/4.2/ref/settings/#auth-password-validators
@@ -313,9 +344,13 @@ CELERY_BROKER_URL = env(
     "CELERY_BROKER_URL", default="amqp://guest:guest@127.0.0.1:5672//"
 )
 CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", default="rpc://")
-CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
-CELERY_TASK_EAGER_PROPAGATES = env.bool(
-    "CELERY_TASK_EAGER_PROPAGATES", default=False
+CELERY_TASK_ALWAYS_EAGER = (
+    True if CORESTACK_LOCAL_MODE else env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
+)
+CELERY_TASK_EAGER_PROPAGATES = (
+    True
+    if CORESTACK_LOCAL_MODE
+    else env.bool("CELERY_TASK_EAGER_PROPAGATES", default=False)
 )
 CELERY_TIMEZONE = "Asia/Kolkata"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
@@ -421,8 +456,8 @@ LOGGING = {
 }
 
 # MARK: Report requirements
-OVERPASS_URL = env("OVERPASS_URL")
-BASE_API_URL = env("BASE_API_URL")
+OVERPASS_URL = _opt_env("OVERPASS_URL")
+BASE_API_URL = _opt_env("BASE_API_URL", default="http://127.0.0.1:8000")
 # Ask CoRE Stack API, the source of the tehsil report (see API.md)
 ASK_CORESTACK_API_URL = env(
     "ASK_CORESTACK_API_URL", default="http://localhost:8000"
@@ -431,15 +466,19 @@ ASK_CORESTACK_API_KEY = env("ASK_CORESTACK_API_KEY", default="")
 ASK_CORESTACK_USER_ID = env("ASK_CORESTACK_USER_ID", default="tehsil-report")
 
 # MARK: Email Settings
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_BACKEND = (
+    "django.core.mail.backends.console.EmailBackend"
+    if CORESTACK_LOCAL_MODE
+    else "django.core.mail.backends.smtp.EmailBackend"
+)
 EMAIL_HOST = env("EMAIL_HOST", default="smtpout.secureserver.net")
 EMAIL_PORT = env.int("EMAIL_PORT", default=465)
 EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=True)
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=False)
-EMAIL_HOST_USER = env("EMAIL_HOST_USER")
-EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD")
+EMAIL_HOST_USER = _opt_env("EMAIL_HOST_USER")
+EMAIL_HOST_PASSWORD = _opt_env("EMAIL_HOST_PASSWORD")
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=100)
-MISSING_LAYER_RECIPIENTS = env.list("MISSING_LAYER_RECIPIENTS")
+MISSING_LAYER_RECIPIENTS = _opt_env_list("MISSING_LAYER_RECIPIENTS", default=[])
 PASSWORD_RESET_TIMEOUT = 259200  # 3 days in seconds
 
 GEOSERVER_URL = env("GEOSERVER_URL", default="")
@@ -461,18 +500,18 @@ PROD_BACKEND_URL = env("PROD_BACKEND_URL", default="")
 PROD_BACKEND_API_KEY = env("PROD_BACKEND_API_KEY", default="")
 
 
-CE_BUCKET_URL = env("CE_BUCKET_URL")
-EARTH_DATA_USER = env("EARTH_DATA_USER")
-EARTH_DATA_PASSWORD = env("EARTH_DATA_PASSWORD")
+CE_BUCKET_URL = _opt_env("CE_BUCKET_URL")
+EARTH_DATA_USER = _opt_env("EARTH_DATA_USER")
+EARTH_DATA_PASSWORD = _opt_env("EARTH_DATA_PASSWORD")
 
-GEE_SERVICE_ACCOUNT_KEY_PATH = env("GEE_SERVICE_ACCOUNT_KEY_PATH")
-GEE_HELPER_SERVICE_ACCOUNT_KEY_PATH = env("GEE_HELPER_SERVICE_ACCOUNT_KEY_PATH")
-GEE_DATASETS_SERVICE_ACCOUNT_KEY_PATH = env("GEE_DATASETS_SERVICE_ACCOUNT_KEY_PATH")
+GEE_SERVICE_ACCOUNT_KEY_PATH = _opt_env("GEE_SERVICE_ACCOUNT_KEY_PATH")
+GEE_HELPER_SERVICE_ACCOUNT_KEY_PATH = _opt_env("GEE_HELPER_SERVICE_ACCOUNT_KEY_PATH")
+GEE_DATASETS_SERVICE_ACCOUNT_KEY_PATH = _opt_env("GEE_DATASETS_SERVICE_ACCOUNT_KEY_PATH")
 
 # gcs bucket
-GCS_BUCKET_NAME = env("GCS_BUCKET_NAME")
+GCS_BUCKET_NAME = _opt_env("GCS_BUCKET_NAME")
 
-LOCAL_COMPUTE_API_URL = env("LOCAL_COMPUTE_API_URL")
+LOCAL_COMPUTE_API_URL = _opt_env("LOCAL_COMPUTE_API_URL", default="http://127.0.0.1:8000")
 
 # Signed download serving for locally generated (unsynced) layers
 LOCAL_LAYER_DOWNLOAD_BASE_URL = env("LOCAL_LAYER_DOWNLOAD_BASE_URL", default="").rstrip("/")
@@ -493,15 +532,15 @@ MONGODB_PUBLIC_API_V2_COLLECTION = env(
 )
 
 # NREGA settings
-NREGA_BUCKET = env("NREGA_BUCKET")
+NREGA_BUCKET = _opt_env("NREGA_BUCKET")
 
 # S3 access keys
-S3_SECRET_KEY = env("S3_SECRET_KEY")
-S3_ACCESS_KEY = env("S3_ACCESS_KEY")
+S3_SECRET_KEY = _opt_env("S3_SECRET_KEY")
+S3_ACCESS_KEY = _opt_env("S3_ACCESS_KEY")
 
 # S3 settings
-S3_BUCKET = env("S3_BUCKET")
-S3_REGION = env("S3_REGION")
+S3_BUCKET = _opt_env("S3_BUCKET")
+S3_REGION = _opt_env("S3_REGION")
 
 # DPR S3 settings
 DPR_S3_SECRET_KEY = env("DPR_S3_SECRET_KEY", default="")
@@ -511,9 +550,9 @@ DPR_S3_BUCKET = env("DPR_S3_BUCKET", default="")
 DPR_S3_FOLDER = env("DPR_S3_FOLDER", default="")
 
 # bot_interface settings
-AUTH_TOKEN_360 = env("AUTH_TOKEN_360")
-ES_AUTH = env("ES_AUTH")
-CALL_PATCH_API_KEY = env("CALL_PATCH_API_KEY")
+AUTH_TOKEN_360 = _opt_env("AUTH_TOKEN_360")
+ES_AUTH = _opt_env("ES_AUTH")
+CALL_PATCH_API_KEY = _opt_env("CALL_PATCH_API_KEY")
 
 # Community Engagement API Configuration
 WHATSAPP_MEDIA_PATH = resolve_env_path(
@@ -527,7 +566,7 @@ DEFAULT_FROM_EMAIL = "CoRE Stack Support <support@core-stack.org>"
 
 PLAN_REPORT_RECIPIENTS = env.list("PLAN_REPORT_RECIPIENTS", default=[])
 
-FERNET_KEY = env("FERNET_KEY")
+FERNET_KEY = _opt_env("FERNET_KEY")
 
 API_KEY = env("API_KEY", default="")
 RECAPTCHA_SECRET_KEY = env("RECAPTCHA_SECRET_KEY", default="")
@@ -544,8 +583,8 @@ lulc_years = [
 ]
 water_classes = [2, 3, 4]
 
-GEE_STORAGE_PROJECT = env("GEE_STORAGE_PROJECT")
-GEE_STORAGE_PROJECT_HELPER = env("GEE_STORAGE_PROJECT_HELPER")
+GEE_STORAGE_PROJECT = _opt_env("GEE_STORAGE_PROJECT")
+GEE_STORAGE_PROJECT_HELPER = _opt_env("GEE_STORAGE_PROJECT_HELPER")
 
 ARCHIVE_DATA_DIR = env("ARCHIVE_DATA_DIR", default="")
 BASE_DATA_DIR = env("BASE_DATA_DIR", default="")

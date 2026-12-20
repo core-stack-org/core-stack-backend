@@ -663,6 +663,63 @@ class SuperAdminPlanPermission(permissions.BasePermission):
         ).exists()
 
 
+def _apply_plan_fuzzy_filters(queryset, query_params):
+    """Filter PlanApp queryset by ID or fuzzy q=/code=/state/district/tehsil names."""
+    tehsil_val = (query_params.get("tehsil") or "").strip()
+    district_val = (query_params.get("district") or "").strip()
+    state_val = (query_params.get("state") or "").strip()
+    q_val = (query_params.get("q") or query_params.get("code") or "").strip()
+
+    if not (tehsil_val or district_val or state_val or q_val):
+        return queryset
+
+    # Keep fast exact PK filtering when numeric/UUID IDs are provided
+    def _is_pk_like(v):
+        return bool(v) and (v.isdigit() or ("-" in v and len(v) >= 32))
+
+    if _is_pk_like(tehsil_val):
+        return queryset.filter(tehsil_soi_id=tehsil_val)
+    if _is_pk_like(district_val):
+        return queryset.filter(district_soi_id=district_val)
+    if _is_pk_like(state_val):
+        return queryset.filter(state_soi_id=state_val)
+
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        res = resolve_admin_hierarchy_fuzzy(
+            q=q_val if (q_val and not (state_val or district_val or tehsil_val)) else None,
+            state=state_val or None,
+            district=district_val or None,
+            tehsil=tehsil_val or None,
+            source="soi",
+        )
+        if res.get("resolved"):
+            if res.get("tehsil"):
+                return queryset.filter(tehsil_soi__tehsil_name__iexact=res["tehsil"])
+            if res.get("district"):
+                return queryset.filter(district_soi__district_name__iexact=res["district"])
+            if res.get("state"):
+                return queryset.filter(state_soi__state_name__iexact=res["state"])
+    except Exception:
+        pass
+
+    if tehsil_val:
+        queryset = queryset.filter(tehsil_soi__tehsil_name__icontains=tehsil_val)
+    elif district_val:
+        queryset = queryset.filter(district_soi__district_name__icontains=district_val)
+    elif state_val:
+        queryset = queryset.filter(state_soi__state_name__icontains=state_val)
+    elif q_val:
+        queryset = queryset.filter(
+            Q(plan__icontains=q_val)
+            | Q(village_name__icontains=q_val)
+            | Q(tehsil_soi__tehsil_name__icontains=q_val)
+            | Q(district_soi__district_name__icontains=q_val)
+        )
+    return queryset
+
+
 class GlobalPlanViewSet(viewsets.ReadOnlyModelViewSet):
     """
     ViewSet for global watershed planning operations
@@ -683,16 +740,7 @@ class GlobalPlanViewSet(viewsets.ReadOnlyModelViewSet):
             "created_by",
         )
 
-        tehsil_id = self.request.query_params.get("tehsil", None)
-        district_id = self.request.query_params.get("district", None)
-        state_id = self.request.query_params.get("state", None)
-
-        if tehsil_id:
-            queryset = queryset.filter(tehsil_soi_id=tehsil_id)
-        elif district_id:
-            queryset = queryset.filter(district_soi_id=district_id)
-        elif state_id:
-            queryset = queryset.filter(state_soi_id=state_id)
+        queryset = _apply_plan_fuzzy_filters(queryset, self.request.query_params)
 
         # FIX 2: icontains is slow — only run when rows are already filtered
         # by state/district/tehsil so it scans fewer rows
@@ -1108,6 +1156,8 @@ class OrganizationPlanViewSet(viewsets.ReadOnlyModelViewSet):
         else:
             return PlanApp.objects.none()
 
+        queryset = _apply_plan_fuzzy_filters(queryset, self.request.query_params)
+
         filter_test_demo = (
             self.request.query_params.get("filter_test_plan", "").lower() == "true"
         )
@@ -1430,10 +1480,7 @@ class PlanViewSet(viewsets.ModelViewSet):
             else:
                 return PlanApp.objects.none()
 
-        tehsil_id = self.request.query_params.get("tehsil", None)
-
-        if tehsil_id:
-            base_queryset = base_queryset.filter(tehsil_soi_id=tehsil_id)
+        base_queryset = _apply_plan_fuzzy_filters(base_queryset, self.request.query_params)
 
         filter_test_demo = (
             self.request.query_params.get("filter_test_plan", "").lower() == "true"

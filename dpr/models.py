@@ -23,7 +23,34 @@ DEMAND_STATUS_CHOICES = [
 ]
 
 
-class ODK_settlement(models.Model):
+class ODKLocationCodeMixin(models.Model):
+    """Abstract mixin adding indexed OLC and DIGIPIN codes auto-computed from latitude/longitude."""
+
+    olc_code = models.CharField(max_length=20, null=True, blank=True, db_index=True)
+    digipin_code = models.CharField(max_length=10, null=True, blank=True, db_index=True)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        from utilities.location_codes.model_mixin import compute_model_code_pair
+
+        lat = getattr(self, "latitude", None)
+        lon = getattr(self, "longitude", None)
+        if lat is not None and lon is not None:
+            olc, dp = compute_model_code_pair(lat, lon)
+            self.olc_code = olc
+            self.digipin_code = dp
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                uf = set(update_fields)
+                if "latitude" in uf or "longitude" in uf:
+                    uf.update({"olc_code", "digipin_code"})
+                    kwargs["update_fields"] = list(uf)
+        super().save(*args, **kwargs)
+
+
+class ODK_settlement(ODKLocationCodeMixin):
     settlement_id = models.CharField(max_length=255, primary_key=True)
     settlement_name = models.TextField()
     submission_time = models.DateTimeField()
@@ -85,7 +112,7 @@ class ODK_settlement(models.Model):
         return self.settlement_name or self.settlement_id or "Unknown"
 
 
-class ODK_well(models.Model):
+class ODK_well(ODKLocationCodeMixin):
     well_id = models.CharField(max_length=255, primary_key=True)
     uuid = models.TextField(unique=True)
     submission_time = models.DateTimeField()
@@ -135,7 +162,7 @@ class ODK_well(models.Model):
         return self.well_id
 
 
-class ODK_waterbody(models.Model):
+class ODK_waterbody(ODKLocationCodeMixin):
     waterbody_id = models.CharField(max_length=255, primary_key=True)
     uuid = models.TextField(unique=True)
     submission_time = models.DateTimeField()
@@ -191,7 +218,7 @@ class ODK_waterbody(models.Model):
         return self.waterbody_id
 
 
-class ODK_groundwater(models.Model):
+class ODK_groundwater(ODKLocationCodeMixin):
     recharge_structure_id = models.CharField(max_length=255, primary_key=True)
     uuid = models.TextField(unique=True)
     submission_time = models.DateTimeField()
@@ -244,7 +271,7 @@ class ODK_groundwater(models.Model):
         self.save()
 
 
-class ODK_agri(models.Model):
+class ODK_agri(ODKLocationCodeMixin):
     irrigation_work_id = models.CharField(max_length=255, primary_key=True)
     uuid = models.TextField(unique=True)
     submission_time = models.DateTimeField()
@@ -297,7 +324,7 @@ class ODK_agri(models.Model):
         self.save()
 
 
-class ODK_crop(models.Model):
+class ODK_crop(ODKLocationCodeMixin):
     crop_grid_id = models.CharField(max_length=255, primary_key=True)
     uuid = models.TextField(max_length=255, unique=True)
     beneficiary_settlement = models.TextField()
@@ -347,7 +374,7 @@ class ODK_crop(models.Model):
         return self.crop_grid_id
 
 
-class ODK_livelihood(models.Model):
+class ODK_livelihood(ODKLocationCodeMixin):
     livelihood_id = models.AutoField(primary_key=True)
     uuid = models.CharField(max_length=255, unique=True)
     beneficiary_settlement = models.TextField()
@@ -405,7 +432,7 @@ class ODK_livelihood(models.Model):
         return str(self.livelihood_id)
 
 
-class GW_maintenance(models.Model):
+class GW_maintenance(ODKLocationCodeMixin):
     gw_maintenance_id = models.AutoField(primary_key=True)
     uuid = models.CharField(max_length=255, unique=True)
     plan_id = models.TextField()
@@ -448,7 +475,7 @@ class GW_maintenance(models.Model):
         return self.uuid or str(self.gw_maintenance_id)
 
 
-class SWB_RS_maintenance(models.Model):
+class SWB_RS_maintenance(ODKLocationCodeMixin):
     swb_rs_maintenance_id = models.AutoField(primary_key=True)
     uuid = models.CharField(max_length=255, unique=True)
     plan_id = models.TextField()
@@ -491,7 +518,7 @@ class SWB_RS_maintenance(models.Model):
         return self.uuid or str(self.swb_rs_maintenance_id)
 
 
-class SWB_maintenance(models.Model):
+class SWB_maintenance(ODKLocationCodeMixin):
     swb_maintenance_id = models.AutoField(primary_key=True)
     uuid = models.CharField(max_length=255, unique=True)
     plan_id = models.TextField()
@@ -534,7 +561,7 @@ class SWB_maintenance(models.Model):
         return self.uuid or str(self.swb_maintenance_id)
 
 
-class Agri_maintenance(models.Model):
+class Agri_maintenance(ODKLocationCodeMixin):
     agri_maintenance_id = models.AutoField(primary_key=True)
     uuid = models.CharField(max_length=255, unique=True)
     plan_id = models.TextField()
@@ -577,7 +604,7 @@ class Agri_maintenance(models.Model):
         return self.uuid or str(self.agri_maintenance_id)
 
 
-class ODK_agrohorticulture(models.Model):
+class ODK_agrohorticulture(ODKLocationCodeMixin):
     agrohorticulture_id = models.AutoField(primary_key=True)
     uuid = models.CharField(max_length=255, unique=True)
     plan_id = models.TextField()

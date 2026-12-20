@@ -81,6 +81,26 @@ def get_section_b_data(plan, total_settlements, mws_fortnight):
         if not intersecting_mws.empty:
             centroid = intersecting_mws.geometry.unary_union.centroid
 
+    village_location_codes = None
+    if centroid is not None:
+        try:
+            from public_api.location_code_service import build_point_codes_with_admin
+
+            village_location_codes = build_point_codes_with_admin(
+                float(centroid.y),
+                float(centroid.x),
+                admin_details={
+                    "State": to_utf8(plan.state_soi.state_name),
+                    "District": to_utf8(plan.district_soi.district_name),
+                    "Tehsil": to_utf8(plan.tehsil_soi.tehsil_name),
+                },
+                entity_type="village",
+                entity_name=to_utf8(plan.village_name),
+                village=to_utf8(plan.village_name),
+            )
+        except Exception:
+            village_location_codes = None
+
     return (
         {
             "village_name": to_utf8(plan.village_name),
@@ -93,6 +113,7 @@ def get_section_b_data(plan, total_settlements, mws_fortnight):
             "village_coordinates": (
                 f"{centroid.y:.8f}, {centroid.x:.8f}" if centroid else "Not available"
             ),
+            "village_location_codes": village_location_codes,
         },
         settlement_mws_ids,
         mws_gdf,

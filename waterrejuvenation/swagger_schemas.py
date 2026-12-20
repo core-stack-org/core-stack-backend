@@ -98,6 +98,18 @@ nearest_waterbodies_limit_param = openapi.Parameter(
     required=False,
 )
 
+location_code_param = openapi.Parameter(
+    "code",
+    openapi.IN_QUERY,
+    description=(
+        "Optional location code alternative to latitude/longitude: full Open Location Code "
+        "(Plus Code), short Plus Code + locality, India Post DIGIPIN (levels 1..10), or "
+        "CoRE Stack handle ('CS-...')."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
 # File Type Parameters
 file_type_param = openapi.Parameter(
     "file_type",
@@ -434,6 +446,7 @@ List remotely sensed waterbodies · Get waterbody and ZOI geometries · Retrieve
     "manual_parameters": [
         latitude_param,
         longitude_param,
+        location_code_param,
         nearest_waterbodies_limit_param,
         authorization_param,
     ],

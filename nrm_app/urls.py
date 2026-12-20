@@ -21,6 +21,7 @@ from rest_framework import permissions
 from drf_yasg.views import get_schema_view
 from drf_yasg import openapi
 from bot_interface.api import whatsapp_webhook
+from public_api.llms_txt import llms_txt_view
 from public_api.schema import PublicAPISchemaGenerator
 
 
@@ -54,13 +55,16 @@ v2 tehsil sheets accept `data=croppingdrought_kharif,stream_order`, plus optiona
 
 # First request
 
+0. **Universal Pan-India Search & Spatial Discovery** (`search`, `nearby`) — `GET/POST /api/v2/search/` and `/api/v2/nearby/` (`AllowAny`, optional `X-API-Key`) resolve any Indian place or spelling variant (`Ananthapur`, `Kurseong`, `Bandipora`, `Mandlgarh`), DIGIPIN, Plus Code (OLC), `CS-*` handle, `lat,lon`, `shrid2`, 6-digit PIN code, Gram Panchayat, village, river basin, facility, or spatial phrase (`"schools within 5 km of Mandalgarh"`), plus CoRE Stack datasets/pipelines (`"PM2.5 in Ananthapur"`).
 1. **List tehsils and dataset availability** (`list_tehsils`) — list every SOI tehsil in a state (or district) with its ID, micro-watershed count, and boolean availability flags for every dataset.
 2. **List and describe river basins** (`list_basins`, `describe_basin`) — list all India-WRIS river basins and sub-basins, or describe any basin/sub-basin (with fuzzy name matching) including its overlapping SOI tehsils, dataset availability, and optional deduplicated micro-watersheds.
 3. **Retrieve state summary** (`get_state_summary`) — fetch one server-side area-weighted aggregated row per tehsil across a whole state (or district) for one dataset, with optional `fields=` and `years=`.
 3. **Check dataset coverage** (`get_dataset_coverage`) — cheaply check whether a specific dataset exists across a state's tehsils or Pan-India without downloading dataset payloads.
-4. **Resolve coordinates by entity** (`get_admin_details_by_latlon`, `get_mwsid_by_latlon`, `get_villageid_by_latlon`, `get_waterbodies_by_latlon`) — use `GET` for a single coordinate or `POST` with `{"points": [...]}` (up to 500 points per call) for batch resolution.
-5. **List tehsil datasets** or **List MWS geometries** — query any Pan-India tehsil with pre-generated data using those place names (pass `summary=tehsil` for tehsil-level rollups).
-6. **List app-enabled locations** (`get_active_locations`) — optional list of tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface (**not** a dataset coverage list; Pan-India tehsils beyond this list also have generated data).
+4. **Resolve coordinates or location codes by entity** (`get_admin_details_by_latlon`, `get_mwsid_by_latlon`, `get_villageid_by_latlon`, `get_waterbodies_by_latlon`) — use `GET` with `latitude`/`longitude` or a location `code` (Open Location Code / Plus Code, locality short Plus Code, or DIGIPIN) for a single point, or `POST` with `{"points": [...]}` (up to 500 points/codes per call) for batch resolution.
+5. **One-call Place Dossier & Data Catalog** (`place_dossier`, `data_catalog`, `/llms.txt`) — pass **any** free-text place/fuzzy query (`q=`), DIGIPIN, Open Location Code (Plus Code), CoRE Stack handle (`CS-MWS:...`), lat/lon, or full/partial `state`/`district`/`tehsil` to `place_dossier` and get everything (codes, Admin, Basin, MWS, Village, Waterbodies, KYL & multilevel socio-environmental indicators, filtered datasets, Explorer links, and governance metadata) in **one request** as JSON or tidy CSV (`output_format=csv`) — no multi-turn MCP loop required. Browse all variable definitions and units with fuzzy/synonym `data_catalog` (`?search=`) or read the compact guide at `/llms.txt`.
+6. **Encode and resolve Open Location Codes (Plus Codes) & DIGIPIN** (`location_codes`, `resolve_location_code`, `precompute_recommendations`) — encode coordinates or polygons (`state`, `district`, `tehsil`, `mws`, `village`, `waterbody`, `zoi`) into multi-resolution ordered & area-weighted OLC and DIGIPIN cells, locality-pasteable strings, and queryable CoRE Stack entity handles (`CS-MWS:...`), or resolve any code back to matching CoRE Stack entities and STAC/Explorer query templates (pass `include_data=true` to include the full dossier). Geographies accessed before precomputation are automatically queued for background precomputation.
+6. **List tehsil datasets** or **List MWS geometries** — query any Pan-India tehsil with pre-generated data using those place names (pass `summary=tehsil` for tehsil-level rollups; pass `include_codes=true` on geometry routes for full multi-resolution OLC & DIGIPIN polygon coverage).
+7. **List app-enabled locations** (`get_active_locations`) — optional list of tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) interface (**not** a dataset coverage list; Pan-India tehsils beyond this list also have generated data).
 
 # Prefer tabular APIs over geometries, layers, and reports
 
@@ -110,6 +114,9 @@ urlpatterns = [
     path("api/v1/", include("moderation.urls")),
     # Status page
     path("status/", include("status_monitor.urls")),
+    # Public low-token / zero-MCP discovery guide
+    path("llms.txt", llms_txt_view, name="llms-txt"),
+    path("api/v2/llms.txt", llms_txt_view, name="llms-txt-v2"),
     # Swagger Doc
     path(
         "swagger<format>/", schema_view.without_ui(cache_timeout=0), name="schema-json"

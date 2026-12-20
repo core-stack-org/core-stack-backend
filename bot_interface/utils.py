@@ -341,6 +341,52 @@ status_map = {
 #         print("Exception in set_user_profile_data : ", str(e))
 
 
+def resolve_text_location_for_bot(text):
+    """Resolve free-text WhatsApp location input (Hindi, address, DIGIPIN, OLC, PIN, coords, URL) offline."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None, None
+    try:
+        from utilities.fuzzy_search import search_anything
+
+        res = search_anything(raw, limit=3, include_nearby=False, include_codes=False)
+        pq = res.get("parsed_query") or {}
+        if pq.get("query_kind") == "short_map_url":
+            warns = pq.get("warnings") or [
+                "Shortened map URLs cannot be expanded offline; please paste coordinates, Plus Code, DIGIPIN, or place name."
+            ]
+            return None, warns[0]
+
+        lat = pq.get("lat")
+        lon = pq.get("lon")
+        top = next((r for r in (res.get("results") or []) if r.get("entity_type") != "pipeline"), None)
+        if lat is None or lon is None:
+            if not top:
+                return None, None
+            mm = top.get("match_meta") or {}
+            cent = top.get("centroid") or {}
+            if cent.get("lat") is None or cent.get("lon") is None:
+                return None, None
+            if mm.get("confidence") not in {"exact", "high"} and pq.get("query_kind") != "domain_id":
+                return None, None
+            lat = float(cent["lat"])
+            lon = float(cent["lon"])
+
+        h = (top.get("hierarchy") or {}) if top else {}
+        return {
+            "latitude": round(float(lat), 6),
+            "longitude": round(float(lon), 6),
+            "name": (top.get("display_title") or top.get("name")) if top else raw,
+            "address": ", ".join(p for p in (h.get("village"), h.get("tehsil"), h.get("district"), h.get("state")) if p) or raw,
+            "admin_hierarchy": h,
+            "raw_text": raw,
+            "resolved_via": "fuzzy_search",
+        }, None
+    except Exception as exc:
+        logger.warning("resolve_text_location_for_bot failed for %r: %s", raw, exc)
+        return None, None
+
+
 def check_event_type(
     app_instance_config_id,
     event_packet,
@@ -406,8 +452,22 @@ def check_event_type(
                 text = "माफ़ कीजिये, कृपया फोटो अपलोड कर अपनी बात रखें।"
                 fp_text = "Sorry, we are expecting a image response from you."
             elif expected_response_type == "location":
-                text = "माफ़ कीजिये, कृपया अपना स्थान भेजें।"
-                fp_text = "Sorry, we are expecting a location response from you."
+                if response_type == "text":
+                    resolved_loc, loc_warning = resolve_text_location_for_bot(
+                        event_packet.get("data", "")
+                    )
+                    if resolved_loc is not None:
+                        event_packet["type"] = "location"
+                        event_packet["data"] = (
+                            f"{resolved_loc['latitude']},{resolved_loc['longitude']}"
+                        )
+                        event_packet["misc"] = resolved_loc
+                        return True
+                    text = loc_warning or "माफ़ कीजिये, कृपया अपना स्थान भेजें।"
+                    fp_text = loc_warning or "Sorry, we are expecting a location response from you."
+                else:
+                    text = "माफ़ कीजिये, कृपया अपना स्थान भेजें।"
+                    fp_text = "Sorry, we are expecting a location response from you."
             else:
                 text = "अमान्य विकल्प!! "
                 fp_text = "Sorry, we are expecting a different input."
@@ -1464,7 +1524,7 @@ def get_community_by_lat_lon(
     try:
         response = requests.get(
             f"{base_url}/get_communities_by_lat_lon/",
-            params={"latitude": "24.8000", "longitude": "85.0000"},
+            params={"latitude": str(lat), "longitude": str(lon)},
             timeout=30,
         )
         logger.info(

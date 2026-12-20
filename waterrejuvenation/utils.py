@@ -1151,6 +1151,157 @@ def get_merged_waterbodies_with_zoi(
     return merged
 
 
+def _extract_waterbody_bbox_and_anchor(geom):
+    """Extract (bbox, anchor_lat, anchor_lon) with a strictly interior polygon anchor."""
+    if not isinstance(geom, dict):
+        return None, None, None
+    try:
+        from shapely.geometry import shape
+
+        shp = shape(geom)
+        if not shp.is_empty:
+            minx, miny, maxx, maxy = (float(v) for v in shp.bounds)
+            if shp.geom_type == "Point":
+                clat, clon = float(shp.y), float(shp.x)
+            else:
+                c = shp.centroid
+                pt = c if shp.covers(c) else shp.representative_point()
+                clat, clon = float(pt.y), float(pt.x)
+            if -180.0 <= clon <= 180.0 and -90.0 <= clat <= 90.0:
+                return (
+                    (round(minx, 6), round(miny, 6), round(maxx, 6), round(maxy, 6)),
+                    round(clat, 6),
+                    round(clon, 6),
+                )
+    except Exception:
+        pass
+
+    coords = geom.get("coordinates")
+    if not coords:
+        return None, None, None
+    minx = miny = float("inf")
+    maxx = maxy = float("-inf")
+    stack = [coords]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (list, tuple)) and node:
+            if (
+                isinstance(node[0], (int, float))
+                and len(node) >= 2
+                and isinstance(node[1], (int, float))
+            ):
+                lon, lat = float(node[0]), float(node[1])
+                if -180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0:
+                    if lon < minx:
+                        minx = lon
+                    if lon > maxx:
+                        maxx = lon
+                    if lat < miny:
+                        miny = lat
+                    if lat > maxy:
+                        maxy = lat
+            else:
+                stack.extend(node)
+    if minx <= maxx and miny <= maxy:
+        return (
+            (round(minx, 6), round(miny, 6), round(maxx, 6), round(maxy, 6)),
+            round((miny + maxy) * 0.5, 6),
+            round((minx + maxx) * 0.5, 6),
+        )
+    return None, None, None
+
+
+def _register_waterbodies_geojson_in_gazetteer(features, state, district, tehsil):
+    """Best-effort deduplicated runtime indexing of fetched waterbodies with OLC/DIGIPIN."""
+    try:
+        if not features:
+            return 0
+        from utilities.fuzzy_search.gazetteer import get_gazetteer
+
+        st_disp = str(state or "").replace("_", " ").strip()
+        dt_disp = str(district or "").replace("_", " ").strip()
+        th_disp = str(tehsil or "").replace("_", " ").strip()
+
+        entities = []
+        for feat in features:
+            if not isinstance(feat, dict):
+                continue
+            props = feat.get("properties") or {}
+            uid_s = _extract_feature_uid(props)
+            if not uid_s:
+                continue
+            bbox, clat, clon = _extract_waterbody_bbox_and_anchor(feat.get("geometry"))
+            if bbox is None or clat is None or clon is None:
+                continue
+
+            raw_name = None
+            for nk in ("waterbody_name", "water_body_name", "water_body_loc_name"):
+                cand = props.get(nk)
+                if cand is not None and not is_nan_value(cand):
+                    s = str(cand).strip()
+                    if s and s.upper() not in ("N/A", "NAN", "NONE", "NULL"):
+                        raw_name = s
+                        break
+            name_str = raw_name or f"Waterbody {uid_s}"
+
+            vname = ""
+            for vk in ("covering_village_names", "village_name", "Village Name"):
+                vc = props.get(vk)
+                if vc is not None and not is_nan_value(vc):
+                    vs = str(vc).strip()
+                    if vs and vs.upper() not in ("N/A", "NAN", "NONE", "NULL"):
+                        vname = vs
+                        break
+
+            st_f = st_disp or str(props.get("State Name") or props.get("state_name") or "").strip()
+            dt_f = dt_disp or str(props.get("District Name") or props.get("district_name") or "").strip()
+            th_f = th_disp or str(props.get("Block/Tehsil Name") or props.get("tehsil_name") or "").strip()
+
+            ctx = ", ".join(p for p in (vname, th_f, dt_f, st_f) if p)
+            display_title = f"{name_str} ({ctx})" if ctx else f"{name_str} (UID {uid_s})"
+
+            alias_bits = [uid_s, f"wb:{uid_s}", f"waterbody:{uid_s}", f"CS-WB:{uid_s}"]
+            extra_ids = []
+            for ak in ("wb_id", "unique_id", "census_id"):
+                av = id_text(props.get(ak))
+                if av and av != uid_s:
+                    alias_bits.append(av)
+                    extra_ids.append(("waterbody_id", av))
+            if vname:
+                alias_bits.append(vname.lower())
+
+            meta = {
+                "waterbody_id": uid_s,
+                "mws_uid": props.get("MWS_UID") or props.get("mws_uid"),
+                "mws_uid_list": props.get("mws_uid_list"),
+                "area_ored": props.get("area_ored"),
+                "village_name": vname or None,
+                "source": "runtime_swb",
+            }
+            entities.append(
+                {
+                    "entity_type": "waterbody",
+                    "entity_id": uid_s,
+                    "name": name_str,
+                    "display_title": display_title,
+                    "aliases_text": " | ".join(dict.fromkeys(alias_bits)),
+                    "state_name": st_f,
+                    "district_name": dt_f,
+                    "tehsil_name": th_f,
+                    "bbox": bbox,
+                    "centroid_lat": clat,
+                    "centroid_lon": clon,
+                    "extra_ids": extra_ids,
+                    "metadata": meta,
+                }
+            )
+        if not entities:
+            return 0
+        return get_gazetteer().register_runtime_entities(entities)
+    except Exception:
+        return 0
+
+
 def get_waterbody_geometries_data(
     state, district, block, *, uid=None, layer="waterbody", max_features=50000
 ):
@@ -1202,6 +1353,7 @@ def get_waterbody_geometries_data(
     wanted_digits = wanted_uid.replace("_", "") if wanted_uid else None
 
     features = []
+    raw_matched_features = []
     for feat in (fc or {}).get("features", []):
         if not isinstance(feat, dict):
             continue
@@ -1215,6 +1367,9 @@ def get_waterbody_geometries_data(
                 and feat_uid.replace("_", "") != wanted_digits
             ):
                 continue
+
+        if layer_norm == "waterbody":
+            raw_matched_features.append(feat)
 
         clean_props = {}
         if feat_uid is not None:
@@ -1251,12 +1406,17 @@ def get_waterbody_geometries_data(
             }
         )
 
-    return json_safe_geojson(
+    safe_fc = json_safe_geojson(
         {
             "type": "FeatureCollection",
             "features": features,
         }
     )
+    if layer_norm == "waterbody" and raw_matched_features:
+        _register_waterbodies_geojson_in_gazetteer(
+            raw_matched_features, state, district, block
+        )
+    return safe_fc
 
 
 _WGS84_GEOD = None

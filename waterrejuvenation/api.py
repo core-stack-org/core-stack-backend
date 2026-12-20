@@ -72,6 +72,9 @@ def _success_response_for_admin(
         data = []
     timeseries_data = [waterbody_structure_from_dict(item) for item in data]
     req_params = echo_query_params(request) if request is not None else None
+    resolved_loc = getattr(request, "_resolved_location", None) if request is not None else None
+    if resolved_loc:
+        req_params = {**(req_params or {}), "resolved_location": resolved_loc}
     body = success_envelope(timeseries_data, request_params=req_params)
     body["location"] = {
         "state": state_norm,
@@ -107,10 +110,32 @@ def _extract_uid_list(request):
 
 
 def _extract_admin_params(request):
+    from public_api.views import is_valid_string
+    from public_api.location_code_service import canonicalize_soi_admin_params
+
     state = request.query_params.get("state")
     district = request.query_params.get("district")
     block = request.query_params.get("tehsil") or request.query_params.get("block")
     uid = request.query_params.get("uid")
+
+    setattr(request, "_geo_verified", False)
+    setattr(request, "_geo_suggestions", [])
+    if block and (state or district) and all(
+        is_valid_string(v) for v in (state, district, block) if v
+    ):
+        st_s, dt_s, bl_s, verified, res_meta, suggestions = canonicalize_soi_admin_params(
+            state=state,
+            district=district,
+            tehsil=block,
+        )
+        setattr(request, "_geo_verified", verified)
+        setattr(request, "_geo_suggestions", suggestions)
+        if res_meta:
+            setattr(request, "_resolved_location", res_meta)
+        if verified and st_s and dt_s and bl_s:
+            state = st_s
+            district = dt_s
+            block = bl_s
     return state, district, block, uid
 
 
@@ -258,6 +283,23 @@ def _handle_waterbodies_request(request):
             state_norm, district_l, block_l, regenerate=regenerate
         )
     except WaterbodyLayerNotFoundError as exc:
+        from public_api.location_code_service import record_geography_demand
+
+        if not getattr(request, "_geo_verified", False):
+            sugg = getattr(request, "_geo_suggestions", None) or []
+            return _error_response(
+                f"Unknown geography state={state!r}, district={district!r}, tehsil={block!r}.",
+                status.HTTP_404_NOT_FOUND,
+                details={"suggestions": sugg} if sugg else None,
+                code="UNKNOWN_LOCATION",
+            )
+        record_geography_demand(
+            state_norm,
+            district_l,
+            block_l,
+            artifact_type="waterbodies",
+            sample_query={"endpoint": "get_waterbodies_by_admin"},
+        )
         primary_layer = exc.layers[0] if exc.layers else expected_layers[0]
         return _error_response(
             str(exc),
@@ -266,6 +308,7 @@ def _handle_waterbodies_request(request):
                 "code": "DATA_NOT_GENERATED",
                 "layer": primary_layer,
                 "layers": exc.layers,
+                "precompute_queued": True,
             },
             code="DATA_NOT_GENERATED",
             layer=primary_layer,
@@ -426,8 +469,29 @@ def _handle_waterbody_geometries_request(request, *, wrap_v2=False):
         return Response({"error": msg}, status=status.HTTP_404_NOT_FOUND)
 
     if wrap_v2:
+        include_codes = str(request.query_params.get("include_codes", "")).strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        if include_codes or uid:
+            from public_api.location_code_service import enrich_geojson_with_location_codes
+
+            geojson = enrich_geojson_with_location_codes(
+                geojson,
+                entity_type=layer,
+                state=state,
+                district=district,
+                tehsil=block,
+                include_full_coverage=include_codes,
+                max_cells=32,
+            )
+        req_params = echo_query_params(request)
+        resolved_loc = getattr(request, "_resolved_location", None)
+        if resolved_loc:
+            req_params = {**(req_params or {}), "resolved_location": resolved_loc}
         return Response(
-            success_envelope(geojson, request_params=echo_query_params(request)),
+            success_envelope(geojson, request_params=req_params),
             status=status.HTTP_200_OK,
         )
     return Response(geojson, status=status.HTTP_200_OK)
@@ -497,32 +561,21 @@ def get_waterbodies_by_latlon_v2(request):
             response.renderer_context = {}
             return response
 
+        from public_api.location_code_service import (
+            build_point_codes_with_admin,
+            record_geography_demand,
+            resolve_request_coordinates,
+        )
         from public_api.views import get_location_info_by_lat_lon
 
-        lat_param = request.query_params.get("latitude")
-        lon_param = request.query_params.get("longitude")
-        if lat_param is None or lon_param is None:
+        lat, lon, _parsed_code, err_msg, err_code = resolve_request_coordinates(
+            request.query_params
+        )
+        if err_msg is not None:
             return _error_response(
-                "Both 'latitude' and 'longitude' parameters are required.",
+                err_msg,
                 status.HTTP_400_BAD_REQUEST,
-            )
-        try:
-            lat = float(lat_param)
-            lon = float(lon_param)
-        except (ValueError, TypeError):
-            return _error_response(
-                "Latitude and longitude must be valid numbers(float).",
-                status.HTTP_400_BAD_REQUEST,
-            )
-        if not (
-            math.isfinite(lat)
-            and math.isfinite(lon)
-            and -90 <= lat <= 90
-            and -180 <= lon <= 180
-        ):
-            return _error_response(
-                "Latitude must be between -90 and 90, longitude must be between -180 and 180.",
-                status.HTTP_400_BAD_REQUEST,
+                code=err_code if err_code == "INVALID_LOCATION_CODE" else None,
             )
 
         limit_raw = request.query_params.get("limit")
@@ -575,6 +628,13 @@ def get_waterbodies_by_latlon_v2(request):
                 limit=limit,
             )
         except WaterbodyLayerNotFoundError as exc:
+            record_geography_demand(
+                state,
+                district,
+                tehsil,
+                artifact_type="waterbodies",
+                sample_query={"endpoint": "get_waterbodies_by_latlon_v2", "lat": lat, "lon": lon},
+            )
             primary_layer = exc.layers[0] if exc.layers else None
             return _error_response(
                 str(exc),
@@ -583,6 +643,7 @@ def get_waterbodies_by_latlon_v2(request):
                     "code": "DATA_NOT_GENERATED",
                     "layer": primary_layer,
                     "layers": exc.layers,
+                    "precompute_queued": True,
                 },
                 code="DATA_NOT_GENERATED",
                 layer=primary_layer,
@@ -595,17 +656,39 @@ def get_waterbodies_by_latlon_v2(request):
                 code="UPSTREAM_UNAVAILABLE",
             )
 
+        admin_meta = {
+            "State": state,
+            "District": district,
+            "Tehsil": tehsil,
+        }
+        enriched_waterbodies = []
+        for wb in waterbodies:
+            wb_item = dict(wb) if isinstance(wb, dict) else wb
+            if (
+                isinstance(wb_item, dict)
+                and wb_item.get("latitude") is not None
+                and wb_item.get("longitude") is not None
+            ):
+                wb_item["location_codes"] = build_point_codes_with_admin(
+                    wb_item["latitude"],
+                    wb_item["longitude"],
+                    admin_details=admin_meta,
+                    entity_type="waterbody",
+                    entity_id=wb_item.get("UID"),
+                    entity_name=wb_item.get("waterbody_name"),
+                )
+            enriched_waterbodies.append(wb_item)
+
         payload = {
-            "location": {
-                "State": state,
-                "District": district,
-                "Tehsil": tehsil,
-            },
+            "location": admin_meta,
             "query_point": {
                 "latitude": round(lat, 6),
                 "longitude": round(lon, 6),
+                "location_codes": build_point_codes_with_admin(
+                    lat, lon, admin_details=admin_meta
+                ),
             },
-            "waterbodies": waterbodies,
+            "waterbodies": enriched_waterbodies,
             "waterbody_units": units,
         }
         req_params = echo_query_params(request)
@@ -655,8 +738,18 @@ def generate_result_excel(request):
             )
 
         #  Build rows for pandas
+        from utilities.location_codes import encode_digipin, encode_olc, format_digipin_display
+
         rows = []
         for idx, obj in enumerate(queryset, start=1):
+            olc_val = getattr(obj, "olc_code", None)
+            dp_val = getattr(obj, "digipin_code", None)
+            if not olc_val and obj.lat is not None and obj.lon is not None:
+                try:
+                    olc_val = encode_olc(float(obj.lat), float(obj.lon), code_length=10)
+                    dp_val = encode_digipin(float(obj.lat), float(obj.lon), level=10, strict=False)
+                except Exception:
+                    pass
             rows.append(
                 {
                     "sr no.": idx,
@@ -668,6 +761,9 @@ def generate_result_excel(request):
                     "name of the waterbody": obj.waterbody_name,
                     "latitude": obj.lat,
                     "longitude": obj.lon,
+                    "olc": olc_val or "",
+                    "digipin": dp_val or "",
+                    "digipin_display": format_digipin_display(dp_val) if dp_val else "",
                     "silt excavated as per app": obj.slit_excavated,
                     "intervention_year": obj.intervention_year,
                 }

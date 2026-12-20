@@ -27,17 +27,52 @@ def get_community_summary_data(community_id):
     }
 
 
+def _canonicalize_ce_admin(state_name, district_name, block_name):
+    """Resolve misspelled/renamed admin names via utilities.fuzzy_search as fallback."""
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        res = resolve_admin_hierarchy_fuzzy(
+            state=state_name or None,
+            district=district_name or None,
+            tehsil=block_name or None,
+            source="soi",
+        )
+        if res.get("resolved"):
+            return (
+                res.get("state") or state_name or "",
+                res.get("district") or district_name or "",
+                res.get("tehsil") or block_name or "",
+            )
+    except Exception:
+        pass
+    return state_name or "", district_name or "", block_name or ""
+
+
 def get_communities(state_name, district_name, block_name):
-    state_obj = State.objects.filter(state_name__iexact=state_name).first()
-    district_obj = District.objects.filter(district_name__iexact=district_name).first()
-    block_obj = Block.objects.filter(block_name__iexact=block_name).first()
+    st_in = str(state_name or "").strip()
+    dt_in = str(district_name or "").strip()
+    bl_in = str(block_name or "").strip()
+
+    state_obj = State.objects.filter(state_name__iexact=st_in).first() if st_in else None
+    district_obj = District.objects.filter(district_name__iexact=dt_in).first() if dt_in else None
+    block_obj = Block.objects.filter(block_name__iexact=bl_in).first() if bl_in else None
+
+    if (st_in and not state_obj) or (dt_in and not district_obj) or (bl_in and not block_obj):
+        st_c, dt_c, bl_c = _canonicalize_ce_admin(st_in, dt_in, bl_in)
+        if not state_obj and st_c:
+            state_obj = State.objects.filter(state_name__iexact=st_c).first()
+        if not district_obj and dt_c:
+            district_obj = District.objects.filter(district_name__iexact=dt_c).first()
+        if not block_obj and bl_c:
+            block_obj = Block.objects.filter(block_name__iexact=bl_c).first()
 
     if state_obj and not district_obj and not block_obj:
-        communities = Community.objects.filter(locations__state=state_obj)
+        communities = Community.objects.filter(locations__state=state_obj).distinct()
     elif district_obj and not state_obj and not block_obj:
-        communities = Community.objects.filter(locations__district=district_obj)
+        communities = Community.objects.filter(locations__district=district_obj).distinct()
     elif block_obj and not state_obj and not district_obj:
-        communities = Community.objects.filter(locations__block=block_obj)
+        communities = Community.objects.filter(locations__block=block_obj).distinct()
     elif state_obj and district_obj and not block_obj:
         communities1 = Community.objects.filter(
             locations__state=state_obj, locations__district=district_obj
@@ -49,12 +84,8 @@ def get_communities(state_name, district_name, block_name):
         ).distinct()
         communities = communities1 | communities2
     elif state_obj and block_obj and not district_obj:
-        communities = Community.objects.filter(locations__state=state_obj)
-    elif district_obj and block_obj and not state_obj:
-        communities = Community.objects.filter(locations__district=district_obj)
-    elif block_obj and district_obj and state_obj:
         communities1 = Community.objects.filter(
-            locations__state=state_obj, locations__district=district_obj
+            locations__state=state_obj, locations__block=block_obj
         ).distinct()
         communities2 = Community.objects.filter(
             locations__state=state_obj,
@@ -62,8 +93,33 @@ def get_communities(state_name, district_name, block_name):
             locations__block__isnull=True,
         ).distinct()
         communities = communities1 | communities2
+    elif district_obj and block_obj and not state_obj:
+        communities1 = Community.objects.filter(
+            locations__district=district_obj, locations__block=block_obj
+        ).distinct()
+        communities2 = Community.objects.filter(
+            locations__district=district_obj,
+            locations__block__isnull=True,
+        ).distinct()
+        communities = communities1 | communities2
+    elif block_obj and district_obj and state_obj:
+        communities1 = Community.objects.filter(
+            locations__state=state_obj,
+            locations__district=district_obj,
+            locations__block=block_obj,
+        ).distinct()
+        communities2 = Community.objects.filter(
+            locations__state=state_obj,
+            locations__district=district_obj,
+            locations__block__isnull=True,
+        ).distinct()
+        communities3 = Community.objects.filter(
+            locations__state=state_obj,
+            locations__district__isnull=True,
+            locations__block__isnull=True,
+        ).distinct()
+        communities = communities1 | communities2 | communities3
     else:
-        # communities = Community.objects.all()
         return "no_communities"
 
     data = [get_community_summary_data(c.id) for c in communities]

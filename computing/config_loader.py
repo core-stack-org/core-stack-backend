@@ -493,3 +493,14 @@ HIGH_WIND_RT_RE_RASTER_DIR: Path = _base_layer_path(
     fallback="{DATA_DIR}/base_layers/Hazard/highwind_cog.tif",
 )
 LOCAL_HIGH_WIND_RT_RE_OUTPUT = _derived_output_dir("high wind resistance resilience")
+
+# Multilevel socio-environmental derived outputs
+LOCAL_PM25_OUTPUT = _derived_output_dir("generate_pm25")
+LOCAL_RWI_OUTPUT = _derived_output_dir("generate_rwi")
+LOCAL_VIIRS_NIGHTLIGHTS_OUTPUT = _derived_output_dir("generate_viirs_nightlights")
+LOCAL_VCF_FOREST_OUTPUT = _derived_output_dir("generate_vcf_forest")
+LOCAL_SECC_CONSUMPTION_OUTPUT = _derived_output_dir("generate_secc_consumption")
+LOCAL_ECONOMIC_CENSUS_OUTPUT = _derived_output_dir("generate_economic_census")
+LOCAL_ABP_BLOCK_SCORECARD_OUTPUT = _derived_output_dir("generate_abp_block_scorecard")
+LOCAL_ABP_BLOCK_TRAJECTORY_OUTPUT = _derived_output_dir("generate_abp_block_trajectory")
+LOCAL_ABP_DISTRICT_PROFILE_OUTPUT = _derived_output_dir("generate_abp_district_profile")

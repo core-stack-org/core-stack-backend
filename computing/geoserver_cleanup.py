@@ -78,6 +78,15 @@ TEHSIL_VECTOR_WORKSPACES = (
     "forest_fire",
     "crop_grid_layers",
     "facilities_proximity",
+    "pm25",
+    "rwi",
+    "viirs_nightlights",
+    "vcf_forest",
+    "secc_consumption",
+    "economic_census",
+    "abp_block_scorecard",
+    "abp_block_trajectory",
+    "abp_district_profile",
     "ndvi_timeseries",
 )
 
@@ -257,6 +266,19 @@ def extract_district_block(workspace: str, store_name: str) -> str | None:
     if workspace == "antyodaya_2020":
         prefix = "antyodaya20_"
         return l[len(prefix) :] if l.startswith(prefix) else None
+    for ws_name, ws_prefix in (
+        ("pm25", "pm25_"),
+        ("rwi", "rwi_"),
+        ("viirs_nightlights", "viirs_"),
+        ("vcf_forest", "vcf_"),
+        ("secc_consumption", "secc_cons_"),
+        ("economic_census", "ec13_"),
+        ("abp_block_scorecard", "abp_scorecard_"),
+        ("abp_block_trajectory", "abp_trajectory_"),
+        ("abp_district_profile", "abp_district_"),
+    ):
+        if workspace == ws_name:
+            return l[len(ws_prefix) :] if l.startswith(ws_prefix) else None
     if workspace == "mws_centroid":
         suf = "_mws_centroid"
         return l[: -len(suf)] if l.endswith(suf) else None

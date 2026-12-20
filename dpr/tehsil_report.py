@@ -101,28 +101,54 @@ def _call_api(method, path, **kwargs):
 
 def resolve_location(state, district, block):
     """
-    The official spelling of a location. The API matches names exactly, while
-    report links carry variants such as "uttar_pradesh". Names we don't know
-    are returned unchanged, for the API to accept or reject.
+    The official spelling of a location. Exact DB match first, then Pan-India
+    fuzzy search fallback (handles typos, Indic scripts, renames, abbreviations).
+    Names we don't know are returned unchanged, for the API to accept or reject.
     """
 
     def slug(name):
-        return valid_gee_text(name.strip().lower())
+        return valid_gee_text(str(name or "").strip().lower())
 
-    wanted = (slug(state), slug(district), slug(block))
-    # The first letters only narrow the search; the slugs decide.
-    tehsils = TehsilSOI.objects.select_related("district__state").filter(
-        district__state__state_name__istartswith=state.strip()[:1],
-        tehsil_name__istartswith=block.strip()[:1],
-    )
-    for tehsil in tehsils:
-        names = (
-            tehsil.district.state.state_name,
-            tehsil.district.district_name,
-            tehsil.tehsil_name,
+    st_in = str(state or "").strip()
+    dt_in = str(district or "").strip()
+    bl_in = str(block or "").strip()
+
+    wanted = (slug(st_in), slug(dt_in), slug(bl_in))
+    if all(wanted):
+        try:
+            tehsils = TehsilSOI.objects.select_related("district__state").filter(
+                district__state__state_name__istartswith=st_in[:1],
+                tehsil_name__istartswith=bl_in[:1],
+            )
+            for tehsil in tehsils:
+                names = (
+                    tehsil.district.state.state_name,
+                    tehsil.district.district_name,
+                    tehsil.tehsil_name,
+                )
+                if tuple(slug(name) for name in names) == wanted:
+                    return names
+        except Exception:
+            pass
+
+    # Fuzzy / Indic / alias fallback
+    try:
+        from utilities.fuzzy_search import resolve_admin_hierarchy_fuzzy
+
+        res = resolve_admin_hierarchy_fuzzy(
+            state=st_in or None,
+            district=dt_in or None,
+            tehsil=bl_in or None,
+            source="soi",
         )
-        if tuple(slug(name) for name in names) == wanted:
-            return names
+        if res.get("resolved"):
+            return (
+                res.get("state") or st_in,
+                res.get("district") or dt_in,
+                res.get("tehsil") or bl_in,
+            )
+    except Exception:
+        pass
     return state, district, block
 
 
@@ -302,9 +328,27 @@ def build_pattern_maps(block_patterns):
 def build_report_context(analysis, block_patterns):
     identity = analysis["identity"]
     area_ha = identity.get("area_ha")
+    location_codes = None
+    try:
+        from public_api.location_code_service import encode_entity_location_codes
+
+        lc_payload, _, _, _ = encode_entity_location_codes(
+            entity_type="tehsil",
+            state=identity["state"],
+            district=identity["district"],
+            tehsil=identity["tehsil"],
+            adaptive=False,
+            max_cells=16,
+        )
+        if lc_payload:
+            location_codes = lc_payload.get("location_codes")
+    except Exception:
+        location_codes = None
+
     return {
         "identity": identity,
         "area_km2": area_ha / 100 if area_ha is not None else None,
+        "location_codes": location_codes,
         "intro_note": analysis.get("intro_note"),
         "mix": _build_mix(analysis["mix"]),
         "setting": _build_setting(analysis["context"]),
