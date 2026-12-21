@@ -204,19 +204,47 @@ def _empty(ee, names):
     return ee.Image.constant([0] * len(names)).rename(names).updateMask(ee.Image(0))
 
 
-def features(ee, region, start, end, centre):
-    """The slot's bands, plus where it has a clear optical look and where it has radar."""
-    s1 = (
+def _base_collections(ee, region, all_slots):
+    """Pre-filter Sentinel-1 and Sentinel-2 collections once over region.bounds() and the outer date span."""
+    bounds = region.bounds(1)
+    s1_start = ee.Date(str(all_slots[0][2])).advance(-(S1_DAYS + 1), "day")
+    s1_end = ee.Date(str(all_slots[-1][2])).advance(S1_DAYS + 1, "day")
+    s1_col = (
         ee.ImageCollection("COPERNICUS/S1_GRD")
-        .filterBounds(region)
-        .filterDate(
-            ee.Date(str(centre)).advance(-S1_DAYS, "day"),
-            ee.Date(str(centre)).advance(S1_DAYS, "day"),
-        )
+        .filterBounds(bounds)
+        .filterDate(s1_start, s1_end)
         .filter(ee.Filter.eq("instrumentMode", "IW"))
         .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VV"))
         .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VH"))
         .select(["VV", "VH"])
+    )
+
+    s2_start = str(all_slots[0][0])
+    s2_end = str(all_slots[-1][1])
+    s2_col = (
+        ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
+        .filterBounds(bounds)
+        .filterDate(s2_start, s2_end)
+    )
+    return s1_col, s2_col
+
+
+def features(ee, region, start, end, centre, s1_col=None, s2_col=None):
+    """The slot's bands, plus where it has a clear optical look and where it has radar."""
+    if s1_col is None:
+        s1_col = (
+            ee.ImageCollection("COPERNICUS/S1_GRD")
+            .filterBounds(region)
+            .filter(ee.Filter.eq("instrumentMode", "IW"))
+            .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VV"))
+            .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VH"))
+            .select(["VV", "VH"])
+        )
+    s1 = (
+        s1_col.filterDate(
+            ee.Date(str(centre)).advance(-S1_DAYS, "day"),
+            ee.Date(str(centre)).advance(S1_DAYS, "day"),
+        )
         .merge(ee.ImageCollection([_empty(ee, ["VV", "VH"])]))
         .median()
     )
@@ -225,10 +253,10 @@ def features(ee, region, start, end, centre):
         ok = img.select("SCL").remap(BAD_SCL, [0] * len(BAD_SCL), 1)
         return img.select(OPTICAL).updateMask(ok)
 
+    if s2_col is None:
+        s2_col = ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED").filterBounds(region)
     opt = (
-        ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
-        .filterBounds(region)
-        .filterDate(str(start), str(end))
+        s2_col.filterDate(str(start), str(end))
         .map(clear)
         .merge(ee.ImageCollection([_empty(ee, OPTICAL)]))
         .median()
@@ -264,49 +292,89 @@ def with_means(ee, img, bands):
 
 def _twins(entry):
     """A sensor case holds a pixel model and a neighbourhood model."""
+    if "_twins" in entry:
+        return entry["_twins"]
     return [entry[k] for k in ("pixel", "neighbourhood") if k in entry] or [entry]
 
 
-def _water(img, entry):
-    """Water if either of the case's linear models says so."""
+def _prepare_model(ee, model):
+    """Attach pre-built constant weight images per linear model without mutating `model`."""
+    prepared = {}
+    needed_bands = set()
+    for case in ("fusion", "s1", "s2"):
+        twins = []
+        for m in _twins(model[case]):
+            bands = list(m["bands"])
+            weights = list(m["weights"])
+            needed_bands.update(bands)
+            twins.append(
+                {
+                    "bands": bands,
+                    "weights": weights,
+                    "intercept": m["intercept"],
+                    "_weights_img": ee.Image.constant(weights),
+                }
+            )
+        prepared[case] = {"_twins": twins}
+    return prepared, needed_bands
+
+
+def _water(img, entry, ee_mod=ee):
+    """Water if either of the case's linear models says so (vectorized dot product)."""
     out = None
     for m in _twins(entry):
-        score = None
-        for band, w in zip(m["bands"], m["weights"]):
-            term = img.select(band).multiply(w)
-            score = term if score is None else score.add(term)
+        weights_img = m.get("_weights_img")
+        if weights_img is None:
+            weights_img = ee_mod.Image.constant(m["weights"])
+        score = (
+            img.select(m["bands"])
+            .multiply(weights_img)
+            .reduce(ee_mod.Reducer.sum())
+        )
         v = score.add(m["intercept"]).gt(0)
         out = v if out is None else out.Or(v)
     return out
 
 
 def water_band(
-    ee, region, slot, model, built_up_rule=False, mask=None, feature_mask=None
+    ee,
+    region,
+    slot,
+    model,
+    built_up_rule=False,
+    mask=None,
+    feature_mask=None,
+    s1_col=None,
+    s2_col=None,
+    needed_bands=None,
+    built_up_mask=None,
 ):
     """One fortnight: 1 water, 0 not, 255 nothing to go on."""
-    img, has_opt, has_sar = features(ee, region, *slot)
+    img, has_opt, has_sar = features(
+        ee, region, *slot, s1_col=s1_col, s2_col=s2_col
+    )
     if feature_mask is not None:
         img = img.updateMask(feature_mask)
-    img = with_means(
-        ee,
-        img,
-        {
+    if needed_bands is None:
+        needed_bands = {
             b
             for case in ("fusion", "s1", "s2")
             for m in _twins(model[case])
             for b in m["bands"]
-        },
-    )
+        }
+    img = with_means(ee, img, needed_bands)
     opt, sar, filled = has_opt.unmask(0), has_sar.unmask(0), img.unmask(0)
     verdict = (
-        _water(filled, model["fusion"])
-        .where(sar.And(opt.Not()), _water(filled, model["s1"]))
-        .where(opt.And(sar.Not()), _water(filled, model["s2"]))
+        _water(filled, model["fusion"], ee_mod=ee)
+        .where(sar.And(opt.Not()), _water(filled, model["s1"], ee_mod=ee))
+        .where(opt.And(sar.Not()), _water(filled, model["s2"], ee_mod=ee))
     )
     if (
         built_up_rule
     ):  # optional: WorldCover built-up is never water (cleaner towns, one more input)
-        verdict = verdict.where(ee.Image(WORLDCOVER).select("Map").eq(50).unmask(0), 0)
+        if built_up_mask is None:
+            built_up_mask = ee.Image(WORLDCOVER).select("Map").eq(50).unmask(0)
+        verdict = verdict.where(built_up_mask, 0)
     out = verdict.where(sar.Not().And(opt.Not()), NODATA).toUint8()
     return out.updateMask(mask) if mask is not None else out
 
@@ -459,8 +527,16 @@ def water(
 ):
     """The fortnight stack for one region and range: one band per asked slot, named by its dates.
     window=None skips the correction. `water_mask` restricts computation and output to masked water pixels."""
-    model = model or load_model()
+    raw_model = model or load_model()
+    prepared_model, needed_bands = _prepare_model(ee, raw_model)
     pad = PAD if window else 0
+    all_slots = padded(start, end, pad)
+    s1_col, s2_col = _base_collections(ee, region, all_slots)
+    built_up_mask = (
+        ee.Image(WORLDCOVER).select("Map").eq(50).unmask(0)
+        if built_up_rule
+        else None
+    )
     feature_mask = (
         water_mask.unmask(0)
         .focal_max(
@@ -477,12 +553,16 @@ def water(
             ee,
             region,
             sl,
-            model,
+            prepared_model,
             built_up_rule=built_up_rule,
             mask=water_mask,
             feature_mask=feature_mask,
+            s1_col=s1_col,
+            s2_col=s2_col,
+            needed_bands=needed_bands,
+            built_up_mask=built_up_mask,
         )
-        for sl in padded(start, end, pad)
+        for sl in all_slots
     ]
     bands = correct(raw, window) if window else raw
     bands = bands[pad : len(bands) - pad] if pad else bands
@@ -623,6 +703,79 @@ def _resolve_time_window(
     return s.isoformat(), e.isoformat(), resolved_start_year, resolved_end_year
 
 
+def _add_one_year(d):
+    """Same calendar month/day one year later (Feb 29 -> Feb 28 on non-leap years)."""
+    try:
+        return d.replace(year=d.year + 1)
+    except ValueError:
+        return d.replace(year=d.year + 1, day=28)
+
+
+def _year_label_for_window(s, e):
+    """Hydrological start-year labels (Jul -> Jun) for a date window."""
+    sy = s.year if s.month >= 7 else s.year - 1
+    ey = e.year if e.month >= 7 else e.year - 1
+    return sy, max(sy, ey)
+
+
+def _split_time_windows(
+    start_date=None,
+    end_date=None,
+    start_year=None,
+    end_year=None,
+    per_year=True,
+):
+    """Resolve and optionally split a requested range into ~1-year windows.
+
+    Splitting multi-year requests into ~26-fortnight yearly assets (each still padded
+    with `PAD` fortnights on both ends across year seams) avoids coupling hundreds of
+    fortnights into a single deep GEE DAG and allows yearly tasks to run in parallel.
+    """
+    has_explicit_dates = bool(start_date or end_date)
+    start_str, end_str, resolved_start_year, resolved_end_year = _resolve_time_window(
+        start_date=start_date,
+        end_date=end_date,
+        start_year=start_year,
+        end_year=end_year,
+    )
+
+    if not per_year:
+        return (
+            [(start_str, end_str, resolved_start_year, resolved_end_year)],
+            resolved_start_year,
+            resolved_end_year,
+        )
+
+    if not has_explicit_dates:
+        windows = [
+            (f"{y}-07-01", f"{y + 1}-06-30", y, y)
+            for y in range(resolved_start_year, resolved_end_year + 1)
+        ]
+        return windows, resolved_start_year, resolved_end_year
+
+    s = _d(start_str)
+    final_e = _d(end_str)
+    if (final_e - s).days <= 370:
+        return (
+            [(start_str, end_str, resolved_start_year, resolved_end_year)],
+            resolved_start_year,
+            resolved_end_year,
+        )
+
+    windows = []
+    cur_s = s
+    while cur_s <= final_e:
+        next_s = _add_one_year(cur_s)
+        cur_e = min(next_s - timedelta(days=1), final_e)
+        if (final_e - cur_e).days <= 45:
+            cur_e = final_e
+        sy, ey = _year_label_for_window(cur_s, cur_e)
+        windows.append((cur_s.isoformat(), cur_e.isoformat(), sy, ey))
+        cur_s = cur_e + timedelta(days=1)
+
+    return windows, resolved_start_year, resolved_end_year
+
+
 def _ensure_dataset(dataset_name=DATASET_NAME, workspace=GEOSERVER_WORKSPACE):
     try:
         Dataset.objects.get_or_create(
@@ -649,6 +802,7 @@ def fortnightly_water_for_AEZ(
     built_up_rule=False,
     use_lulc_water_mask=True,
     lulc_mask_years=None,
+    per_year=True,
     gee_account_id=7,
     overwrite=False,
     wait_for_export=True,
@@ -670,6 +824,7 @@ def fortnightly_water_for_AEZ(
         built_up_rule=built_up_rule,
         use_lulc_water_mask=use_lulc_water_mask,
         lulc_mask_years=lulc_mask_years,
+        per_year=per_year,
         app_type="fortnightly_water",
         gee_account_id=gee_account_id,
         sync_to_db=False,
@@ -703,6 +858,7 @@ def generate_fortnightly_water(
     built_up_rule=False,
     use_lulc_water_mask=True,
     lulc_mask_years=None,
+    per_year=True,
     app_type="MWS",
     gee_account_id=None,
     sync_to_db=True,
@@ -710,15 +866,16 @@ def generate_fortnightly_water(
     overwrite=False,
     wait_for_export=True,
 ):
-    """Generate fortnightly water raster at 10 m on GEE and sync to DB, GCS, and GeoServer."""
+    """Generate fortnightly water raster(s) at 10 m on GEE and sync to DB, GCS, and GeoServer."""
     if layer not in LAYERS:
         raise ValueError(f"Invalid layer {layer!r}; choose from {LAYERS}.")
 
-    start_str, end_str, resolved_start_year, resolved_end_year = _resolve_time_window(
+    windows, _overall_start_year, overall_end_year = _split_time_windows(
         start_date=start_date or start,
         end_date=end_date or end,
         start_year=start_year,
         end_year=end_year,
+        per_year=per_year,
     )
 
     ee_initialize(gee_account_id)
@@ -765,96 +922,119 @@ def generate_fortnightly_water(
         gee_obj = GEEAccount.objects.get(pk=gee_account_id)
         asset_path = f"projects/{gee_obj.name}/assets/"
 
+    base_dir_path = get_gee_dir_path(asset_folder_list, asset_path=asset_path)
     prefix = "fortnightly_water_weeks" if weeks_only else "fortnightly_water"
     mask_tag = "_lulc_mask" if use_lulc_water_mask else ""
     layer_tag = f"_{layer}" if layer != "none" else ""
-    start_tag = start_str.replace("-", "")
-    end_tag = end_str.replace("-", "")
-    description = f"{prefix}_{asset_suffix}{mask_tag}{layer_tag}_{start_tag}_{end_tag}"
-    layer_name = description
-    asset_id = get_gee_dir_path(asset_folder_list, asset_path=asset_path) + description
 
-    print(f"Fortnightly Water pipeline started: {asset_id=}")
-
-    band_names = (
-        ["water_weeks", "observed_weeks"]
-        if weeks_only
-        else [label(s, e) for s, e, _ in slots(start_str, end_str)]
-    )
-
-    asset_exists = is_gee_asset_exists(asset_id)
-    if asset_exists and overwrite:
-        ee.data.deleteAsset(asset_id)
-        time.sleep(2)
-        asset_exists = False
+    window_specs = []
+    for w_start, w_end, w_sy, w_ey in windows:
+        start_tag = w_start.replace("-", "")
+        end_tag = w_end.replace("-", "")
+        description = (
+            f"{prefix}_{asset_suffix}{mask_tag}{layer_tag}_{start_tag}_{end_tag}"
+        )
+        asset_id = base_dir_path + description
+        band_names = (
+            ["water_weeks", "observed_weeks"]
+            if weeks_only
+            else [label(s, e) for s, e, _ in slots(w_start, w_end)]
+        )
+        asset_exists = is_gee_asset_exists(asset_id)
+        if asset_exists and overwrite:
+            ee.data.deleteAsset(asset_id)
+            time.sleep(2)
+            asset_exists = False
+        window_specs.append(
+            {
+                "start_date": w_start,
+                "end_date": w_end,
+                "start_year": w_sy,
+                "end_year": w_ey,
+                "description": description,
+                "layer_name": description,
+                "asset_id": asset_id,
+                "band_names": band_names,
+                "needs_export": not asset_exists,
+            }
+        )
 
     mask_years_used = []
-    if not asset_exists:
+    gee_export_tasks = []
+    if any(spec["needs_export"] for spec in window_specs):
         mask_img = None
         if use_lulc_water_mask:
             mask_img, mask_years_used = lulc_water_mask(
                 ee,
                 region=region_geom,
-                end_year=resolved_end_year,
+                end_year=overall_end_year,
                 years=lulc_mask_years,
             )
 
         loaded_model = model if isinstance(model, dict) else load_model(model or MODEL)
-        img = water(
-            ee,
-            region_geom,
-            start_str,
-            end_str,
-            layer=layer,
-            model=loaded_model,
-            built_up_rule=built_up_rule,
-            water_mask=mask_img,
-        )
-        if weeks_only:
-            img = weeks_of_water(img)
-        img = img.set(
-            {
-                "start_date": start_str,
-                "end_date": end_str,
-                "layer": layer,
-                "weeks_only": int(bool(weeks_only)),
-                "built_up_rule": int(bool(built_up_rule)),
-                "use_lulc_water_mask": int(bool(use_lulc_water_mask)),
-                "lulc_mask_years": ",".join(
-                    f"{y}_{y + 1}" for y in mask_years_used
-                ),
-                "band_names": ",".join(band_names),
-            }
-        )
+        for spec in window_specs:
+            if not spec["needs_export"]:
+                continue
+            print(f"Fortnightly Water export starting: asset_id={spec['asset_id']}")
+            img = water(
+                ee,
+                region_geom,
+                spec["start_date"],
+                spec["end_date"],
+                layer=layer,
+                model=loaded_model,
+                built_up_rule=built_up_rule,
+                water_mask=mask_img,
+            )
+            if weeks_only:
+                img = weeks_of_water(img)
+            img = img.set(
+                {
+                    "start_date": spec["start_date"],
+                    "end_date": spec["end_date"],
+                    "layer": layer,
+                    "weeks_only": int(bool(weeks_only)),
+                    "built_up_rule": int(bool(built_up_rule)),
+                    "use_lulc_water_mask": int(bool(use_lulc_water_mask)),
+                    "lulc_mask_years": ",".join(
+                        f"{y}_{y + 1}" for y in mask_years_used
+                    ),
+                    "band_names": ",".join(spec["band_names"]),
+                }
+            )
 
-        task_id = export_raster_asset_to_gee(
-            image=img,
-            description=description,
-            asset_id=asset_id,
-            scale=SCALE,
-            region=region_geom,
-            crs="EPSG:4326",
-        )
+            task_id = export_raster_asset_to_gee(
+                image=img,
+                description=spec["description"],
+                asset_id=spec["asset_id"],
+                scale=SCALE,
+                region=region_geom,
+                crs="EPSG:4326",
+            )
+            spec["task_id"] = task_id
+            if task_id:
+                gee_export_tasks.append(task_id)
+
         if not wait_for_export and not sync_to_geoserver and not sync_to_db:
-            return task_id, asset_id
-        if task_id:
-            check_task_status([task_id])
-            print("Fortnightly Water raster exported to GEE.")
+            asset_ids = [spec["asset_id"] for spec in window_specs]
+            if len(window_specs) == 1:
+                return window_specs[0].get("task_id"), asset_ids[0]
+            return gee_export_tasks, asset_ids
 
-    return _save_to_db_and_sync_to_geoserver(
-        layer_name=layer_name,
-        asset_id=asset_id,
+        if gee_export_tasks:
+            check_task_status(gee_export_tasks)
+            print(
+                f"Fortnightly Water exported {len(gee_export_tasks)} raster asset(s) to GEE."
+            )
+
+    return _sync_windows_to_db_and_geoserver(
+        window_specs=window_specs,
         region_geom=region_geom,
-        start_year=resolved_start_year,
-        end_year=resolved_end_year,
-        start_date=start_str,
-        end_date=end_str,
         layer=layer,
         weeks_only=weeks_only,
         built_up_rule=built_up_rule,
         use_lulc_water_mask=use_lulc_water_mask,
         lulc_mask_years=mask_years_used,
-        band_names=band_names,
         state=state,
         district=district,
         block=block,
@@ -864,20 +1044,14 @@ def generate_fortnightly_water(
     )
 
 
-def _save_to_db_and_sync_to_geoserver(
-    layer_name,
-    asset_id,
+def _sync_windows_to_db_and_geoserver(
+    window_specs,
     region_geom=None,
-    start_year=None,
-    end_year=None,
-    start_date=None,
-    end_date=None,
     layer="none",
     weeks_only=False,
     built_up_rule=False,
     use_lulc_water_mask=True,
     lulc_mask_years=None,
-    band_names=None,
     state=None,
     district=None,
     block=None,
@@ -885,62 +1059,84 @@ def _save_to_db_and_sync_to_geoserver(
     sync_to_geoserver=True,
     overwrite=False,
 ):
-    """Persist layer metadata in DB, export GeoTIFF to GCS, and publish to GeoServer."""
-    if not is_gee_asset_exists(asset_id):
+    """Persist yearly/window layer metadata in DB, batch-export GeoTIFFs to GCS, and publish to GeoServer."""
+    ready_specs = []
+    for spec in window_specs:
+        if is_gee_asset_exists(spec["asset_id"]):
+            ready_specs.append(spec)
+
+    if len(ready_specs) != len(window_specs):
         return False
 
-    make_asset_public(asset_id)
-
-    layer_id = None
     if sync_to_db and state and district and block:
         _ensure_dataset()
-        layer_id = save_layer_info_to_db(
-            state=state,
-            district=district,
-            block=block,
-            layer_name=layer_name,
-            asset_id=asset_id,
-            dataset_name=DATASET_NAME,
-            algorithm="sentinel1_sentinel2_linear_svc",
-            algorithm_version="1.0",
-            misc={
-                "start_year": start_year,
-                "end_year": end_year,
-                "start_date": start_date,
-                "end_date": end_date,
-                "layer": layer,
-                "weeks_only": bool(weeks_only),
-                "built_up_rule": bool(built_up_rule),
-                "use_lulc_water_mask": bool(use_lulc_water_mask),
-                "lulc_mask_years": [f"{y}_{y + 1}" for y in (lulc_mask_years or [])],
-                "bands": band_names or [],
-            },
-            is_override=bool(overwrite),
-        )
+
+    gcs_tasks = []
+    for spec in ready_specs:
+        asset_id = spec["asset_id"]
+        layer_name = spec["layer_name"]
+        make_asset_public(asset_id)
+
+        layer_id = None
+        if sync_to_db and state and district and block:
+            layer_id = save_layer_info_to_db(
+                state=state,
+                district=district,
+                block=block,
+                layer_name=layer_name,
+                asset_id=asset_id,
+                dataset_name=DATASET_NAME,
+                algorithm="sentinel1_sentinel2_linear_svc",
+                algorithm_version="1.0",
+                misc={
+                    "start_year": spec["start_year"],
+                    "end_year": spec["end_year"],
+                    "start_date": spec["start_date"],
+                    "end_date": spec["end_date"],
+                    "layer": layer,
+                    "weeks_only": bool(weeks_only),
+                    "built_up_rule": bool(built_up_rule),
+                    "use_lulc_water_mask": bool(use_lulc_water_mask),
+                    "lulc_mask_years": [
+                        f"{y}_{y + 1}" for y in (lulc_mask_years or [])
+                    ],
+                    "bands": spec["band_names"],
+                },
+                is_override=bool(overwrite),
+            )
+        spec["layer_id"] = layer_id
+
+        if sync_to_geoserver and (overwrite or not gcs_file_exists(layer_name)):
+            gcs_task_id = sync_raster_to_gcs(
+                ee.Image(asset_id), SCALE, layer_name, region=region_geom
+            )
+            if gcs_task_id:
+                gcs_tasks.append(gcs_task_id)
 
     if not sync_to_geoserver:
-        return asset_id
+        asset_ids = [spec["asset_id"] for spec in ready_specs]
+        return asset_ids[0] if len(asset_ids) == 1 else asset_ids
 
-    if overwrite or not gcs_file_exists(layer_name):
-        gcs_task_id = sync_raster_to_gcs(
-            ee.Image(asset_id), SCALE, layer_name, region=region_geom
+    if gcs_tasks:
+        check_task_status(gcs_tasks)
+
+    all_synced = True
+    for spec in ready_specs:
+        layer_name = spec["layer_name"]
+        layer_id = spec.get("layer_id")
+        res = sync_raster_gcs_to_geoserver(
+            GEOSERVER_WORKSPACE,
+            layer_name,
+            layer_name,
+            style_name=GEOSERVER_STYLE,
         )
-        if gcs_task_id:
-            check_task_status([gcs_task_id])
+        print(f"Fortnightly Water GeoServer sync response ({layer_name}): {res}")
 
-    res = sync_raster_gcs_to_geoserver(
-        GEOSERVER_WORKSPACE,
-        layer_name,
-        layer_name,
-        style_name=GEOSERVER_STYLE,
-    )
-    print(f"Fortnightly Water GeoServer sync response: {res}")
+        is_skipped = isinstance(res, dict) and res.get("skipped")
+        if res and not is_skipped:
+            if layer_id:
+                update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
+        elif not is_skipped:
+            all_synced = False
 
-    is_skipped = isinstance(res, dict) and res.get("skipped")
-    if res and not is_skipped:
-        if layer_id:
-            update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
-        return True
-    if is_skipped:
-        return True
-    return False
+    return all_synced

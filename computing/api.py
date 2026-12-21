@@ -4053,8 +4053,9 @@ def fortnightly_water(request):
                 "weeks_only": parse_bool(request.data.get("weeks_only", False)),
                 "built_up_rule": parse_bool(request.data.get("built_up_rule", False)),
                 "use_lulc_water_mask": parse_bool(
-                    request.data.get("use_lulc_water_mask", True)
+                    request.data.get("use_lulc_water_mask", False)
                 ),
+                "per_year": parse_bool(request.data.get("per_year", True)),
                 "overwrite": parse_bool(request.data.get("overwrite", False)),
                 "gee_account_id": request.data.get("gee_account_id"),
             },
