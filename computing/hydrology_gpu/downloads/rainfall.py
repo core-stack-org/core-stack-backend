@@ -15,6 +15,7 @@ import concurrent.futures
 
 import geopandas as gpd
 import zarr
+from rasterio.crs import CRS
 from rasterio.enums import Resampling
 from shapely.geometry import box
 from rasterio.transform import Affine, from_origin
@@ -297,11 +298,25 @@ def transform_from_center_coords(x_values: np.ndarray, y_values: np.ndarray) -> 
     return Affine.translation(float(x_values[0]) - dx / 2, float(y_values[0]) - dy / 2) * Affine.scale(dx, dy)
 
 
+def archive_crs(ds: xr.Dataset) -> CRS | str:
+    """The coordinate system of the rainfall archive `ds`.
+
+    Ingest stores it in the archive's `spatial_ref` variable, but `xr.open_zarr` brings that back as a plain variable,
+    not a coordinate, so `ds.rio.crs` is None for an archive that was read back. Read it from `spatial_ref.crs_wkt`
+    then, and only fall back to "EPSG:4326" (lat/lon, which the GSMaP source is) when the archive stores none.
+    """
+    crs = ds.rio.crs
+    if crs is not None:
+        return crs
+    wkt = ds["spatial_ref"].attrs.get("crs_wkt") if "spatial_ref" in ds.variables else None
+    return CRS.from_wkt(wkt) if wkt else "EPSG:4326"
+
+
 def build_reference_index_map(
     source_shape: tuple[int, int],
     original_size: int,
     src_transform: Affine,
-    src_crs: Any,
+    src_crs: CRS | str,
     tif_handler: GeoTIFFHandler,
 ) -> np.ndarray:
     source_indices = np.arange(original_size, dtype=np.int32).reshape(source_shape)
@@ -372,7 +387,7 @@ class Load_from_database(DownloaderBase):
             self.ds.x.values,
             self.ds.y.values,
         )
-        self.src_crs = self.ds.rio.crs or "EPSG:4326"
+        self.src_crs = archive_crs(self.ds)
         self.source_shape = (self.ds.sizes["y"], self.ds.sizes["x"])
         self.original_size = self.source_shape[0] * self.source_shape[1]
         self.GPU_LUT = shared_lut(self, lut_from)
@@ -438,7 +453,7 @@ class LoadTile_from_database(DownloaderBase):
             self.ds.x.values,
             self.ds.y.values,
         )
-        self.src_crs = self.ds.rio.crs or "EPSG:4326"
+        self.src_crs = archive_crs(self.ds)
         self.source_shape = (self.ds.sizes["y"], self.ds.sizes["x"])
         self.original_size = self.source_shape[0] * self.source_shape[1]
         self.GPU_LUT = shared_lut(self, lut_from)
