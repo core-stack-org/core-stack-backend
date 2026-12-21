@@ -97,8 +97,8 @@ class GenericDownloader:
         return region
 
     @staticmethod
-    # `collection` is an ee.Image that also has the geedim `.gd` accessor (added at runtime), so it is typed Any
-    def save_from_gee(collection: Any, region: ee.Geometry, tif_file_path: str) -> None:
+    # `image` is an ee.Image; geedim adds its `.gd` accessor at runtime
+    def save_from_gee(image: ee.Image, region: ee.Geometry, tif_file_path: str) -> None:
         logger = utils.tif_handler.logger if utils.tif_handler else None
         os.makedirs(os.path.dirname(tif_file_path) or ".", exist_ok=True)
 
@@ -107,7 +107,7 @@ class GenericDownloader:
             if logger:
                 logger.info(f"Requesting Earth Engine download URL for {tif_file_path}")
 
-            url = collection.getDownloadURL({
+            url = image.getDownloadURL({
                 'format': 'GEO_TIFF',
                 'scale': cfg.GEE_SCALE,
                 'region': region
@@ -145,7 +145,7 @@ class GenericDownloader:
             # fails for district-scale rasters over the 50 MB limit. geedim
             # splits the same image into smaller computePixels requests and
             # stitches them into one local GeoTIFF.
-            prepared_image = collection.gd.prepareForExport(
+            prepared_image = image.gd.prepareForExport(  # pyrefly: ignore[missing-attribute]  (geedim adds `.gd`)
                 scale=cfg.GEE_SCALE,
                 region=region,
                 resampling="near",
