@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Iterator
+from typing import Any, Iterator
 import pathlib
 import warnings
 import os
@@ -73,7 +73,14 @@ class Runoff(GenericAlgorithm):
             if mapped_lulc is not raw_lulc:
                 del mapped_lulc
 
-    def sr_for(self, sr_state, soil, raw_lulc, slope, timestamp):
+    def sr_for(
+        self,
+        sr_state: dict[str, Any],
+        soil: cp.ndarray,
+        raw_lulc: cp.ndarray,
+        slope: cp.ndarray,
+        timestamp: date | str,
+    ) -> tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
         """(sr1, sr2, sr3) for the LULC of timestamp, kept in sr_state and made again only when
         the LULC key changes (the previous ones are freed first)."""
         sr_key = self.sr_cache_key(timestamp)
@@ -384,7 +391,7 @@ class LegacyCodes:
 
         return sr
 
-    def sum_tif_images(images, start, end):
+    def sum_tif_images(images: cp.ndarray | list[cp.ndarray], start: int, end: int) -> cp.ndarray:
         """
         Sum multiple TIFF images using CuPy on the GPU.
         """
@@ -401,7 +408,9 @@ class LegacyCodes:
         return total_sum, mid_sum
 
     @staticmethod
-    def calculate_runoff_cupy(P, P5, sr1, sr2, sr3):
+    def calculate_runoff_cupy(
+        P: cp.ndarray, P5: cp.ndarray, sr1: cp.ndarray, sr2: cp.ndarray, sr3: cp.ndarray
+    ) -> cp.ndarray:
         """
         Daily runoff by the standard SCS-CN method (NEH-4; Model 2 in Mishra et al. 2005, Hydrol.
         Process. 19:2701, Table I):
