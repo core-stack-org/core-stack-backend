@@ -17,7 +17,6 @@ import pytest
 from hypothesis import assume, given, strategies as st
 from hypothesis.extra.numpy import array_shapes, arrays
 
-from computing.hydrology_gpu import lulc_mapping
 from computing.hydrology_gpu.conftest import as_numpy, to_device
 from computing.hydrology_gpu.lulc_mapping import (
     LULC_SOURCE_DYNAMICWORLD,
@@ -106,20 +105,6 @@ def raster_with_one_pixel_changed(draw):
     changed = raster.copy()
     changed[row, col] = draw(RAW_LULC_VALUES)
     return raster, changed, (row, col)
-
-
-# ----------------------------------------------------------------------------------------------------
-# 0. An example test (no Hypothesis), to show the imports and the stand-in work.
-# ----------------------------------------------------------------------------------------------------
-
-def test_the_module_uses_the_published_dynamic_world_numbers():
-    """lulc_mapping.py's constants equal the Dynamic World class numbers written out above."""
-    assert lulc_mapping.DW_WATER == DW_WATER
-    assert lulc_mapping.DW_TREES == DW_TREES
-    assert lulc_mapping.DW_CROPS == DW_CROPS
-    assert lulc_mapping.DW_SHRUB_AND_SCRUB == DW_SHRUB_AND_SCRUB
-    assert lulc_mapping.DW_BUILT == DW_BUILT
-    assert lulc_mapping.DW_BARE == DW_BARE
 
 
 # ----------------------------------------------------------------------------------------------------
@@ -239,6 +224,34 @@ def test_crop_classes_are_cropland_only_in_their_seasons(season, shape):
         out = as_numpy(map_indiasatv3_to_dynamic_world(to_device(np.full(shape, code, dtype=np.uint8)), season))
         expected = DW_CROPS if season in seasons else DW_SHRUB_AND_SCRUB
         assert (out == expected).all(), (code, season)
+
+
+# The classes whose Dynamic World class does not depend on the season, each written from what the class IS (its name in
+# `LulcClass`) and the Dynamic World class of that name, using the numbers written out at the top of this file. The
+# cropping classes are in the test above, and CROPS (5) is left to the xfail test below, since where it belongs is an
+# open question. The numbers 14-20 are not classes at all: they must not become anything but the catch-all.
+SEASON_INDEPENDENT_MAPPING = {
+    LulcClass.BACKGROUND: DW_SHRUB_AND_SCRUB,           # "background/unknown stays shrub/scrub instead of becoming water"
+    LulcClass.BUILT_UP: DW_BUILT,
+    LulcClass.KHARIF_WATER: DW_WATER,
+    LulcClass.KHARIF_RABI_WATER: DW_WATER,
+    LulcClass.KHARIF_RABI_ZAID_WATER: DW_WATER,
+    LulcClass.TREES: DW_TREES,
+    LulcClass.BARREN_LAND: DW_BARE,
+    LulcClass.SHRUBS_SCRUBS: DW_SHRUB_AND_SCRUB,
+    LulcClass.PLANTATION: DW_TREES,                     # v4 only: tea, coffee, rubber and orchards count as trees
+    **{code: DW_SHRUB_AND_SCRUB for code in range(14, 21)},
+}
+
+
+@pytest.mark.parametrize("season", SEASONS)
+@pytest.mark.parametrize("code", sorted(SEASON_INDEPENDENT_MAPPING), ids=lambda code: f"code{int(code)}")
+def test_each_class_maps_to_its_dynamic_world_class(code, season):
+    """A raster full of one IndiaSAT class maps to the one Dynamic World class that class stands for, in every season.
+    This is also the only test that pins the module's numbers for water, trees, built-up and bare ground: swapping two of
+    them would still give a legal output (the test of the output classes only checks the set), and a wrong runoff."""
+    out = as_numpy(map_indiasatv3_to_dynamic_world(to_device(np.full((2, 3), code, dtype=np.uint8)), season))
+    assert (out == SEASON_INDEPENDENT_MAPPING[code]).all(), (code, season, np.unique(out))
 
 
 @pytest.mark.xfail(

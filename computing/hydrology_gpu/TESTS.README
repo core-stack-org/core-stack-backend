@@ -1,8 +1,8 @@
 Tests for computing/hydrology_gpu
 =================================
 
-105 tests: 100 pass, 5 are expected failures (xfail, strict) that document findings (see "Findings the tests record").
-94 of them are the property-based suite described here; 11 are the maintainers' own test_runoff_method.py, which pytest
+152 tests: 147 pass, 5 are expected failures (xfail, strict) that document findings (see "Findings the tests record").
+141 of them are the suite described here (the per-class mapping test is plain parametrized tests, the rest are property-based); 11 are the maintainers' own test_runoff_method.py, which pytest
 also collects (see "How the pieces fit").
 They are property-based (Hypothesis): each test states something that must hold for ANY input in a range, and Hypothesis
 tries many generated inputs, shrinking a failure to a small example. Run from the repository root:
@@ -108,8 +108,11 @@ test_reference_watersheds.py (13 tests): the oracle, over time and over a waters
   - a run of n days has n - 5 windows, each the sum of the five days before; a run of 5 days or fewer has none
   - steady rain gives a steady 5-day total; runoff by day equals the single-day formula; no rain means no runoff
 
-test_lulc_mapping.py (15 tests; 14 pass, 1 xfail): lulc_mapping.py, the land-cover translation
-  - the module's Dynamic World class numbers equal the published ones (written out in the test, not imported)
+test_lulc_mapping.py (62 tests; 61 pass, 1 xfail): lulc_mapping.py, the land-cover translation
+  - each IndiaSAT class that does not depend on the season (built-up, the three water classes, trees, plantation, barren
+    land, shrubs/scrub, background, and the unknown codes 14-20) maps to its Dynamic World class, in every season; the
+    Dynamic World numbers are written out in the test (from the published dataset), not imported, so this also pins the
+    module's own numbers for water, trees, built-up and bare ground
   - every month is in a season; a non-month is rejected
   - a source name is accepted in any case and with spaces, normalizing twice changes nothing, an unknown name is rejected
   - every spelling of a timestamp (datetime, date, "%Y%m%d", "%Y%m%d_%H", ISO) gives the same month
