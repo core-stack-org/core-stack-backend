@@ -1,8 +1,8 @@
 Tests for computing/hydrology_gpu
 =================================
 
-100 tests: 95 pass, 5 are expected failures (xfail, strict) that document findings (see "Findings the tests record").
-89 of them are the property-based suite described here; 11 are the maintainers' own test_runoff_method.py, which pytest
+105 tests: 100 pass, 5 are expected failures (xfail, strict) that document findings (see "Findings the tests record").
+94 of them are the property-based suite described here; 11 are the maintainers' own test_runoff_method.py, which pytest
 also collects (see "How the pieces fit").
 They are property-based (Hypothesis): each test states something that must hold for ANY input in a range, and Hypothesis
 tries many generated inputs, shrinking a failure to a small example. Run from the repository root:
@@ -51,6 +51,8 @@ This follows the same pattern as computing/forest_fire.
     test_clipping.py            real spatial code: outlines -> a raster of watershed ids, rasters placed or read onto the grid,
                                 a raster file clipped to a boundary
     test_tiling.py              real spatial code: cutting the grid into tiles and combining the pieces
+    test_per_watershed_avg.py   timeseries.per_watershed_avg called directly: group-by means, sorted ids, NaN, and a host
+                                raster against a device raster (the `cp.ndarray | np.ndarray` annotation)
     test_end_to_end.py          the whole real pipeline (files -> daily series per watershed) on a tiny made-up area,
                                 untiled and tiled, against the oracle
     test_runoff_method.py       NOT part of this suite: the maintainers' own tests of the runoff method (land-cover classes, soil
@@ -262,5 +264,17 @@ Checks on the tests themselves
   - Type checking: `pyrefly check computing/hydrology_gpu --baseline hardening/baselines/hydrology-gpu-pyrefly.json`
     reports 0 new errors. The errors it still lists (the baseline file) are in the pipeline code, apart from one in upstream's
     test_runoff_method.py (a stub logger passed where `logging.Logger` is annotated); none are in the property-based tests.
-  - pytest.ini turns typeguard on for computing.hydrology_gpu, so every annotation in the package is checked against
-    the real values during these tests.
+  - pytest.ini turns typeguard on for computing.hydrology_gpu, so the annotations in the package are checked against
+    the real values during these tests, with these exceptions:
+      * pytest prints "typeguard cannot check these packages because they are already imported: computing.hydrology_gpu".
+        pytest-django sets Django up before typeguard installs its import hook, and Django's app loading imports a few
+        hydrology_gpu modules (through computing.mws.runoff_gpu). typeguard only instruments modules imported after its hook,
+        so the ones already imported are NOT checked: watershed_boundary.py (none of its 26 annotated functions),
+        et_download.py (1 of 23) and the package __init__.py. Everything else is checked, including algorithms/timeseries
+        (a wrong-type call to per_watershed_avg raises TypeCheckError).
+      * Installing the hook before Django sets up (a tiny plugin loaded with `-p`, calling
+        `typeguard.install_import_hook(packages=["computing.hydrology_gpu"])`, with --typeguard-packages removed) checks those
+        modules too; the suite still passes with it (100 passed, 5 xfailed). It is not applied here because a bare `pytest`
+        cannot find a plugin at the repository root (it would need `python -m pytest` or PYTHONPATH).
+      * Under the NumPy stand-in, `cp.ndarray` is a NumPy type, so the check cannot tell a host array from a device array.
+        On a machine with cupy, and for every `cp.ndarray` in the annotations, it can.
