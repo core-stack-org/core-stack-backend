@@ -1,20 +1,19 @@
-import os
-import shutil
-from pathlib import Path
-from logging import Logger
-from dataclasses import dataclass
 import ee
-from typing import Any
 import geedim
 import geopandas as gpd
 import requests
-
-from .. import config as cfg
-from pydrive2.auth import GoogleAuth
-from pydrive2.drive import GoogleDrive
+import os
+import shutil
 
 from .. import utils
 from ..utils import GeoTIFFHandler
+from pathlib import Path
+from logging import Logger
+from dataclasses import dataclass
+from typing import Any
+from .. import config as cfg
+from pydrive2.auth import GoogleAuth
+from pydrive2.drive import GoogleDrive
 
 
 def _initialize_earth_engine() -> None:
