@@ -3,6 +3,16 @@ from decimal import Decimal
 
 from rest_framework.renderers import JSONRenderer
 
+try:
+    import numpy as _np
+except ImportError:
+    _np = None
+
+try:
+    import pandas as _pd
+except ImportError:
+    _pd = None
+
 
 def round_floats(payload, precision=2):
     if isinstance(payload, dict):
@@ -28,28 +38,18 @@ def round_floats(payload, precision=2):
         if not math.isfinite(payload):
             return None
         return round(payload, precision)
-    try:
-        import numpy as np
-
-        if isinstance(payload, np.generic):
-            if np.issubdtype(type(payload), np.floating):
-                val = float(payload)
-                if not math.isfinite(val):
-                    return None
-                return round(val, precision)
-            if np.issubdtype(type(payload), np.integer):
-                return int(payload)
-            if np.issubdtype(type(payload), np.bool_):
-                return bool(payload)
-    except ImportError:
-        pass
-    try:
-        import pandas as pd
-
-        if payload is pd.NA:
-            return None
-    except ImportError:
-        pass
+    if _np is not None and isinstance(payload, _np.generic):
+        if _np.issubdtype(type(payload), _np.floating):
+            val = float(payload)
+            if not math.isfinite(val):
+                return None
+            return round(val, precision)
+        if _np.issubdtype(type(payload), _np.integer):
+            return int(payload)
+        if _np.issubdtype(type(payload), _np.bool_):
+            return bool(payload)
+    if _pd is not None and payload is _pd.NA:
+        return None
     return payload
 
 

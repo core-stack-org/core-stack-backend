@@ -116,6 +116,10 @@ def update_submission(request, form_name, uuid):
         update_fields.extend(model_fields.keys())
 
     obj.save(update_fields=update_fields)
+    from dpr.demand_summary import DEMAND_MODELS, safe_refresh_plan_demand_summary
+
+    if Model in DEMAND_MODELS and getattr(obj, "plan_id", None):
+        safe_refresh_plan_demand_summary([obj.plan_id])
     return Response({"success": True})
 
 
@@ -132,6 +136,10 @@ def delete_submission(request, form_name, uuid):
         obj.deleted_at = timezone.now()
         obj.deleted_by = request.user if request.user.is_authenticated else None
         obj.save(update_fields=["is_deleted", "deleted_at", "deleted_by"])
+        from dpr.demand_summary import DEMAND_MODELS, safe_refresh_plan_demand_summary
+
+        if Model in DEMAND_MODELS and getattr(obj, "plan_id", None):
+            safe_refresh_plan_demand_summary([obj.plan_id])
         return Response({"success": True})
     except Model.DoesNotExist:
         return Response({"success": False, "message": "Not found"}, status=404)

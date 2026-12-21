@@ -20,6 +20,14 @@ PLAN_STATUS_CHOICES = [
     ("REJECTED", "REJECTED"),
 ]
 
+COORD_SOURCE_CHOICES = [
+    ("odk_gps", "ODK GPS"),
+    ("village_polygon", "Village Polygon"),
+    ("gp_centroid", "Gram Panchayat Centroid"),
+    ("tehsil_centroid", "Tehsil Centroid"),
+    ("manual", "Manual"),
+]
+
 
 class ODKSyncLog(models.Model):
     class SyncCategory(models.TextChoices):
@@ -120,6 +128,12 @@ class PlanApp(models.Model):
     )
     longitude = models.DecimalField(
         max_digits=20, decimal_places=8, null=True, blank=True
+    )
+    coord_source = models.CharField(
+        max_length=32,
+        choices=COORD_SOURCE_CHOICES,
+        null=True,
+        blank=True,
     )
     plan_status = models.CharField(
         max_length=255,

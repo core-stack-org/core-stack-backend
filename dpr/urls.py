@@ -19,6 +19,11 @@ urlpatterns = [
         api.dpr_status_tracking_by_plan,
         name="dpr_status_tracking_by_plan",
     ),
+    path(
+        "dpr_data/demands-dashboard/",
+        api.dpr_demands_dashboard,
+        name="dpr_demands_dashboard",
+    ),
     path("generate_dpr/", api.generate_dpr, name="generate_dpr"),
     path("generate_mws_report/", api.generate_mws_report, name="generate_mws_report"),
     path(

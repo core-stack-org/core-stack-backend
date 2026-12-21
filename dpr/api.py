@@ -19,6 +19,7 @@ from utilities.logger import setup_logger
 from nrm_app.settings import BASE_API_URL
 
 from . import tehsil_report
+from .demand_summary import get_demands_dashboard
 from .gen_dpr import (
     get_plan_details,
 )
@@ -38,6 +39,7 @@ from .serializers import (
 )
 from .services import (
     get_crops_data,
+    get_crops_queryset_and_formatter,
     get_dpr_report_status,
     get_dpr_report_status_summary,
     get_dpr_summary,
@@ -45,14 +47,19 @@ from .services import (
     get_global_status_tracking,
     get_status_tracking_by_plan,
     get_livestock_data,
+    get_livestock_queryset_and_formatter,
     get_livelihood_data,
     get_maintenance_data,
+    get_maintenance_queryset_and_formatter,
     get_nrm_works_data,
     get_settlements_data,
+    get_settlements_queryset_and_formatter,
     get_team_details,
     get_village_brief,
     get_waterbodies_data,
+    get_waterbodies_queryset_and_formatter,
     get_wells_data,
+    get_wells_queryset_and_formatter,
     patch_dpr_report_status,
     update_demand_status,
 )
@@ -1137,10 +1144,26 @@ def _get_plan_or_404(plan_id):
     return plan, None
 
 
+def _plan_exists_or_404(plan_id):
+    if not PlanApp.objects.filter(id=plan_id).exists():
+        return Response({"error": "Plan not found"}, status=status.HTTP_404_NOT_FOUND)
+    return None
+
+
 def _paginated_response(request, data, serializer_class):
     paginator = DPRPagination()
     page = paginator.paginate_queryset(data, request)
     serializer = serializer_class(page, many=True)
+    return paginator.get_paginated_response(serializer.data)
+
+
+def _paginated_queryset_response(request, queryset, formatter, serializer_class):
+    """Paginate a Django QuerySet in SQL (COUNT + LIMIT/OFFSET) before running
+    the Python row formatter, so only the requested page's rows are transformed."""
+    paginator = DPRPagination()
+    page = paginator.paginate_queryset(queryset, request)
+    formatted_page = [formatter(item) for item in page]
+    serializer = serializer_class(formatted_page, many=True)
     return paginator.get_paginated_response(serializer.data)
 
 
@@ -1181,60 +1204,59 @@ def dpr_village_brief(request, plan_id):
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_settlements(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
-    return _paginated_response(
-        request, get_settlements_data(plan_id), SettlementSerializer
-    )
+    qs, fmt = get_settlements_queryset_and_formatter(plan_id)
+    return _paginated_queryset_response(request, qs, fmt, SettlementSerializer)
 
 
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_crops(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
-    return _paginated_response(request, get_crops_data(plan_id), CropSerializer)
+    qs, fmt = get_crops_queryset_and_formatter(plan_id)
+    return _paginated_queryset_response(request, qs, fmt, CropSerializer)
 
 
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_livestock(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
-    return _paginated_response(
-        request, get_livestock_data(plan_id), LivestockSerializer
-    )
+    qs, fmt = get_livestock_queryset_and_formatter(plan_id)
+    return _paginated_queryset_response(request, qs, fmt, LivestockSerializer)
 
 
 # MARK: Section D
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_wells(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
-    return _paginated_response(request, get_wells_data(plan_id), WellSerializer)
+    qs, fmt = get_wells_queryset_and_formatter(plan_id)
+    return _paginated_queryset_response(request, qs, fmt, WellSerializer)
 
 
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_waterbodies(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
-    return _paginated_response(
-        request, get_waterbodies_data(plan_id), WaterbodySerializer
-    )
+    qs, fmt = get_waterbodies_queryset_and_formatter(plan_id)
+    return _paginated_queryset_response(request, qs, fmt, WaterbodySerializer)
 
 
 # MARK: Section E
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_maintenance(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
     maintenance_type = request.query_params.get("type", "gw")
@@ -1245,16 +1267,15 @@ def dpr_maintenance(request, plan_id):
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
-    return _paginated_response(
-        request, get_maintenance_data(plan_id, maintenance_type), MaintenanceSerializer
-    )
+    qs, fmt = get_maintenance_queryset_and_formatter(plan_id, maintenance_type)
+    return _paginated_queryset_response(request, qs, fmt, MaintenanceSerializer)
 
 
 # MARK: Section F
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_nrm_works(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
     return _paginated_response(request, get_nrm_works_data(plan_id), NRMWorkSerializer)
@@ -1264,7 +1285,7 @@ def dpr_nrm_works(request, plan_id):
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_livelihood(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
     return _paginated_response(
@@ -1350,11 +1371,83 @@ def dpr_status_tracking_by_plan(request):
     )
 
 
+def _parse_demands_dashboard_filters(request):
+    filters = {}
+    for key in ("state_id", "district_id", "plan_id", "project_id"):
+        val = request.query_params.get(key)
+        if val:
+            try:
+                filters[key] = int(val)
+            except ValueError:
+                return None, Response(
+                    {"error": f"'{key}' must be an integer"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+    tehsil_raw = request.query_params.get("tehsil_id") or request.query_params.get(
+        "block_id"
+    )
+    if tehsil_raw:
+        try:
+            filters["tehsil_id"] = int(tehsil_raw)
+        except ValueError:
+            return None, Response(
+                {"error": "'tehsil_id' must be an integer"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    org_id = request.query_params.get("organization_id")
+    if org_id:
+        try:
+            filters["organization_id"] = str(uuid.UUID(org_id))
+        except ValueError:
+            return None, Response(
+                {"error": "'organization_id' must be a valid UUID"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    years_raw = (request.query_params.get("years") or "").strip()
+    if years_raw and years_raw.lower() != "all":
+        parsed_years = []
+        for token in years_raw.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                yr = int(token)
+            except ValueError:
+                return None, Response(
+                    {"error": f"Invalid year '{token}'. Provide comma-separated integers."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if yr < 2000 or yr > 2100:
+                return None, Response(
+                    {"error": f"Year '{yr}' is out of supported range (2000-2100)."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if yr not in parsed_years:
+                parsed_years.append(yr)
+        if parsed_years:
+            filters["years"] = sorted(parsed_years)
+
+    return filters, None
+
+
+# MARK: Demands Dashboard
+@api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
+@schema(None)
+def dpr_demands_dashboard(request):
+    filters, err = _parse_demands_dashboard_filters(request)
+    if err:
+        return err
+    return Response(get_demands_dashboard(filters))
+
+
 # MARK: DPR Status Tracking
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET"])
 @schema(None)
 def dpr_status_tracking(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
     return Response(get_dpr_status_tracking(plan_id))
@@ -1364,7 +1457,7 @@ def dpr_status_tracking(request, plan_id):
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["GET", "PATCH"])
 @schema(None)
 def dpr_report_status(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
 
@@ -1387,7 +1480,7 @@ def dpr_report_status(request, plan_id):
 @api_security_check(auth_type="JWT_or_API_key", allowed_methods=["PATCH"])
 @schema(None)
 def dpr_update_demand_status(request, plan_id):
-    _, err = _get_plan_or_404(plan_id)
+    err = _plan_exists_or_404(plan_id)
     if err:
         return err
 

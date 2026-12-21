@@ -118,3 +118,32 @@ def generate_dpr_task(
         "s3_url": dpr_report.dpr_report_s3_url,
         "was_regenerated": was_regenerated,
     }
+
+
+@app.task(bind=True, name="dpr.rebuild_demand_summary_task")
+def rebuild_demand_summary_task(self, plan_ids=None, backfill_timestamps=True):
+    """
+    Rebuilds `dpr_plan_demand_summary` (full rebuild when plan_ids is None, or
+    incremental for the given plan_ids). Scheduled nightly via Celery Beat as
+    a consistency safety net on top of the synchronous write hooks.
+    """
+    from .demand_summary import (
+        backfill_agrohorticulture_submission_time,
+        refresh_plan_demand_summary,
+    )
+
+    backfilled = 0
+    if backfill_timestamps and plan_ids is None:
+        backfilled = backfill_agrohorticulture_submission_time()
+    inserted = refresh_plan_demand_summary(plan_ids=plan_ids)
+    logger.info(
+        "rebuild_demand_summary_task completed: backfilled_timestamps=%s, summary_rows=%s, plan_ids=%s",
+        backfilled,
+        inserted,
+        plan_ids,
+    )
+    return {
+        "status": "success",
+        "backfilled_timestamps": backfilled,
+        "summary_rows": inserted,
+    }

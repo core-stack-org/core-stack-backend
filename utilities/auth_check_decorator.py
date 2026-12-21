@@ -1,3 +1,4 @@
+from datetime import timedelta
 from functools import wraps
 from django.http import JsonResponse
 from rest_framework import status
@@ -209,6 +210,9 @@ def validate_required_headers(request, required_headers):
     return missing
 
 
+_API_KEY_LAST_USED_THROTTLE = timedelta(minutes=5)
+
+
 def validate_api_key(api_key):
     try:
         api_key_obj = UserAPIKey.objects.get_from_key(api_key)
@@ -216,8 +220,12 @@ def validate_api_key(api_key):
         if not api_key_obj:
             return False, None
         if api_key_obj.is_active and not api_key_obj.is_expired:
-            api_key_obj.last_used_at = timezone.now()
-            api_key_obj.save()
+            now = timezone.now()
+            if (
+                api_key_obj.last_used_at is None
+                or (now - api_key_obj.last_used_at) >= _API_KEY_LAST_USED_THROTTLE
+            ):
+                UserAPIKey.objects.filter(pk=api_key_obj.pk).update(last_used_at=now)
             return True, api_key_obj.user
         return False, None
 

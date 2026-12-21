@@ -75,3 +75,21 @@ def send_monthly_plan_report(self, force=False):
 
     logger.info(f"Monthly plan report sent to {', '.join(recipients)}")
     return {"status": "sent", "month": month_label, "recipients": recipients}
+
+
+@app.task(bind=True, name="plans.fill_plan_coordinates_task")
+def fill_plan_coordinates_task(self, force=False, upgrade_approx=True):
+    """
+    Periodic task that backfills missing PlanApp coordinates through the 4-tier
+    cascade (ODK GPS -> village polygon -> GP centroid -> tehsil centroid) and
+    upgrades approximate pins to `odk_gps` once field submissions arrive.
+    """
+    from .coordinate_backfill import backfill_plan_coordinates
+
+    stats = backfill_plan_coordinates(
+        dry_run=False,
+        force=force,
+        upgrade_approx=upgrade_approx,
+    )
+    logger.info("fill_plan_coordinates_task completed: %s", stats)
+    return {"status": "success", **stats}

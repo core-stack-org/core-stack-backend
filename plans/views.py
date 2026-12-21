@@ -1,4 +1,6 @@
 # plans/views.py
+from datetime import timedelta
+
 from django.db.models import Avg, Case, Count, F, Max, Min, Q, Value, When
 from django.db.models import CharField as CharFieldOutput
 from django.db.models.functions import Coalesce, Concat, Length, Substr, Trim
@@ -88,6 +90,12 @@ STEWARD_FULL_NAME = Trim(
 
 # MARK: Demand Type Counting
 def _count_demand_types(plan_id_strs):
+    from dpr.demand_summary import get_demand_type_counts_from_summary
+
+    summary_counts = get_demand_type_counts_from_summary(plan_id_strs)
+    if summary_counts is not None:
+        return summary_counts
+
     from dpr.mapping import classify_demand_type
     from dpr.models import (
         Agri_maintenance,
@@ -605,8 +613,14 @@ class APIKeyOrJWTAuth(BaseAuthentication):
             try:
                 api_key_obj = UserAPIKey.objects.get_from_key(api_key)
                 if api_key_obj and api_key_obj.is_active and not api_key_obj.is_expired:
-                    api_key_obj.last_used_at = timezone.now()
-                    api_key_obj.save()
+                    now = timezone.now()
+                    if (
+                        api_key_obj.last_used_at is None
+                        or (now - api_key_obj.last_used_at) >= timedelta(minutes=5)
+                    ):
+                        UserAPIKey.objects.filter(pk=api_key_obj.pk).update(
+                            last_used_at=now
+                        )
                     return (api_key_obj.user, api_key_obj)
             except Exception as e:
                 raise e
@@ -1102,7 +1116,7 @@ class OrganizationPlanViewSet(viewsets.ReadOnlyModelViewSet):
                         return PlanApp.objects.none()
                 queryset = PlanApp.objects.filter(
                     organization=organization, enabled=True
-                )
+                ).select_related("project", "organization", "created_by")
             except Organization.DoesNotExist:
                 return PlanApp.objects.none()
         else:
@@ -1372,8 +1386,10 @@ class PlanViewSet(viewsets.ModelViewSet):
         project_id = self.kwargs.get("project_pk")
 
         if self.request.user.groups.filter(name="Test Plan Reviewer").exists():
-            base_queryset = PlanApp.objects.filter(enabled=True).filter(
-                Q(plan__icontains="test") | Q(plan__icontains="demo")
+            base_queryset = (
+                PlanApp.objects.filter(enabled=True)
+                .filter(Q(plan__icontains="test") | Q(plan__icontains="demo"))
+                .select_related("project", "organization", "created_by")
             )
             if project_id:
                 base_queryset = base_queryset.filter(project_id=project_id)
@@ -1443,7 +1459,7 @@ class PlanViewSet(viewsets.ModelViewSet):
                 Q(plan__icontains="test") | Q(plan__icontains="demo")
             )
 
-        return base_queryset
+        return base_queryset.select_related("project", "organization", "created_by")
 
     def get_serializer_class(self):
         """
@@ -1484,6 +1500,24 @@ class PlanViewSet(viewsets.ModelViewSet):
         plan = serializer.save(
             project=project, organization=project.organization, created_by=request.user
         )
+
+        if plan.latitude is not None and plan.longitude is not None:
+            plan.coord_source = "manual"
+            plan.save(update_fields=["coord_source"])
+        else:
+            try:
+                from .coordinate_backfill import (
+                    resolve_plan_coordinates_from_boundaries,
+                )
+
+                lat, lon, source = resolve_plan_coordinates_from_boundaries(plan)
+                if lat is not None and lon is not None and source is not None:
+                    plan.latitude = lat
+                    plan.longitude = lon
+                    plan.coord_source = source
+                    plan.save(update_fields=["latitude", "longitude", "coord_source"])
+            except Exception:
+                pass
 
         response_data = {
             "plan_data": PlanAppSerializer(plan).data,
@@ -1540,8 +1574,10 @@ class PlanViewSet(viewsets.ModelViewSet):
         project_id = self.kwargs.get("project_pk")
 
         if user.groups.filter(name="Test Plan Reviewer").exists():
-            plans = PlanApp.objects.filter(enabled=True).filter(
-                Q(plan__icontains="test") | Q(plan__icontains="demo")
+            plans = (
+                PlanApp.objects.filter(enabled=True)
+                .filter(Q(plan__icontains="test") | Q(plan__icontains="demo"))
+                .select_related("project", "organization", "created_by")
             )
             if project_id:
                 plans = plans.filter(project_id=project_id)
@@ -1550,7 +1586,7 @@ class PlanViewSet(viewsets.ModelViewSet):
                 plans = plans.filter(tehsil_soi_id=tehsil_id)
             serializer = PlanAppSerializer(plans, many=True)
             return Response(
-                {"count": plans.count(), "plans": serializer.data},
+                {"count": len(serializer.data), "plans": serializer.data},
                 status=status.HTTP_200_OK,
             )
 
@@ -1595,10 +1631,11 @@ class PlanViewSet(viewsets.ModelViewSet):
         if tehsil_id:
             plans = plans.filter(tehsil_soi_id=tehsil_id)
 
+        plans = plans.select_related("project", "organization", "created_by")
         serializer = PlanAppSerializer(plans, many=True)
         return Response(
             {
-                "count": plans.count(),
+                "count": len(serializer.data),
                 "plans": serializer.data,
             },
             status=status.HTTP_200_OK,

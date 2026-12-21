@@ -58,7 +58,13 @@ logger = setup_logger(__name__)
 
 def get_plan_details(plan_id):
     try:
-        return PlanApp.objects.get(id=plan_id)
+        return PlanApp.objects.select_related(
+            "organization",
+            "project",
+            "state_soi",
+            "district_soi",
+            "tehsil_soi",
+        ).get(id=plan_id)
     except PlanApp.DoesNotExist:
         return None
 

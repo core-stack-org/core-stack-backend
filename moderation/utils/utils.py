@@ -564,6 +564,7 @@ def sync_edited_updated_agrohorticulture(agrohorticulture_submission):
         "latitude": lat,
         "longitude": lon,
         "status_re": system.get("reviewState") or "",
+        "submission_time": system.get("submissionDate"),
         "data_agohorticulture": agrohorticulture_submission,
     }
     ODK_agrohorticulture.objects.update_or_create(

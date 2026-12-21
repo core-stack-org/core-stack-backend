@@ -265,6 +265,28 @@ _FORM_SYNC_CONFIG = {
 }
 
 
+_DEMAND_FORM_RESOURCE_TYPES = {
+    "plan_gw",
+    "plan_agri",
+    "livelihood",
+    "main_swb",
+    "main_gw",
+    "main_swb_rs",
+    "main_agri",
+    "agrohorticulture",
+}
+
+
+def _extract_submission_plan_ids(submissions):
+    plan_ids = set()
+    for sub in submissions or []:
+        if isinstance(sub, dict):
+            pid = sub.get("plan_id")
+            if pid is not None and pid != "":
+                plan_ids.add(pid)
+    return plan_ids
+
+
 def sync_form_type(resource_type: str) -> bool:
     """
     Incremental sync for a single ODK form type to DB, using the same
@@ -298,6 +320,12 @@ def sync_form_type(resource_type: str) -> bool:
             f"for resource_type='{resource_type}'"
         )
         resync_fn(submissions)
+        if resource_type in _DEMAND_FORM_RESOURCE_TYPES and submissions:
+            from dpr.demand_summary import safe_refresh_plan_demand_summary
+
+            touched_ids = _extract_submission_plan_ids(submissions)
+            if touched_ids:
+                safe_refresh_plan_demand_summary(touched_ids)
         _sync_logger.info(
             f"sync_form_type: completed sync for resource_type='{resource_type}'"
         )
@@ -338,4 +366,21 @@ def resync_db_odk():
     resync_swb_maintenance(swb_maintenance_submissions)
     resync_swb_rs_maintenance(swb_rs_maintenance_submissions)
     resync_agrohorticulture(agrohorticulture_submissions)
+
+    touched_plan_ids = set()
+    for batch in (
+        groundwater_submissions,
+        agri_submissions,
+        livelihood_submissions,
+        agri_maintenance_submissions,
+        gw_maintenance_submissions,
+        swb_maintenance_submissions,
+        swb_rs_maintenance_submissions,
+        agrohorticulture_submissions,
+    ):
+        touched_plan_ids.update(_extract_submission_plan_ids(batch))
+    if touched_plan_ids:
+        from dpr.demand_summary import safe_refresh_plan_demand_summary
+
+        safe_refresh_plan_demand_summary(touched_plan_ids)
     print("ODK data resynced successfully")

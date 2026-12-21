@@ -1,10 +1,9 @@
 from django.db import models
-from users.models import User
-from plans.models import PlanApp
-
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.db.models.functions import Greatest
 from django.utils import timezone
+from plans.models import PlanApp
+from users.models import User
 
 DPR_STATUS_CHOICES = [
     ("PENDING", "PENDING"),
@@ -80,6 +79,13 @@ class ODK_settlement(models.Model):
         verbose_name = "Settlement"
         verbose_name_plural = "Settlements"
         db_table = "odk_settlement"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_settle_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.settlement_name or self.settlement_id or "Unknown"
@@ -130,6 +136,13 @@ class ODK_well(models.Model):
         verbose_name = "Well"
         verbose_name_plural = "Wells"
         db_table = "odk_well"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_well_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.well_id
@@ -186,6 +199,13 @@ class ODK_waterbody(models.Model):
         verbose_name = "Waterbody Structure"
         verbose_name_plural = "Waterbody Structures"
         db_table = "odk_waterbody"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_wb_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.waterbody_id
@@ -233,6 +253,13 @@ class ODK_groundwater(models.Model):
         verbose_name = "Groundwater Structure"
         verbose_name_plural = "Groundwater Structures"
         db_table = "odk_groundwater"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_gw_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.recharge_structure_id
@@ -286,6 +313,13 @@ class ODK_agri(models.Model):
         verbose_name = "Irrigation Structure"
         verbose_name_plural = "Irrigation Structures"
         db_table = "odk_irrigation"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_agri_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.irrigation_work_id
@@ -342,6 +376,13 @@ class ODK_crop(models.Model):
         verbose_name = "Cropping Pattern"
         verbose_name_plural = "Cropping Patterns"
         db_table = "odk_crop"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_crop_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.crop_grid_id
@@ -400,6 +441,13 @@ class ODK_livelihood(models.Model):
         verbose_name = "Livelihood"
         verbose_name_plural = "Livelihoods"
         db_table = "odk_livelihood"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_odk_live_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return str(self.livelihood_id)
@@ -443,6 +491,13 @@ class GW_maintenance(models.Model):
         verbose_name = "Groundwater Maintenance"
         verbose_name_plural = "Groundwater Maintenance"
         db_table = "odk_gw_maintenance"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_gw_maint_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.uuid or str(self.gw_maintenance_id)
@@ -486,6 +541,13 @@ class SWB_RS_maintenance(models.Model):
         verbose_name = "SWB-RS Maintenance"
         verbose_name_plural = "SWB-RS Maintenance"
         db_table = "odk_swb_rs_maintenance"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_swb_rs_mnt_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.uuid or str(self.swb_rs_maintenance_id)
@@ -529,6 +591,13 @@ class SWB_maintenance(models.Model):
         verbose_name = "SWB Maintenance"
         verbose_name_plural = "SWB Maintenance"
         db_table = "odk_swb_maintenance"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_swb_maint_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.uuid or str(self.swb_maintenance_id)
@@ -572,6 +641,13 @@ class Agri_maintenance(models.Model):
         verbose_name = "Agri Maintenance"
         verbose_name_plural = "Agri Maintenance"
         db_table = "odk_agri_maintenance"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_agri_mnt_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.uuid or str(self.agri_maintenance_id)
@@ -585,6 +661,7 @@ class ODK_agrohorticulture(models.Model):
     latitude = models.FloatField()
     longitude = models.FloatField()
     status_re = models.TextField()
+    submission_time = models.DateTimeField(null=True, blank=True)
     data_agohorticulture = models.JSONField(default=dict, null=True, blank=True)
     modified_data_agohorticulture = models.JSONField(default=dict, null=True, blank=True)
     is_moderated = models.BooleanField(default=False, blank=True, null=True)
@@ -612,6 +689,13 @@ class ODK_agrohorticulture(models.Model):
         verbose_name = "Agrohorticulture"
         verbose_name_plural = "Agrohorticulture"
         db_table = "odk_agrohorticulture"
+        indexes = [
+            models.Index(
+                fields=["plan_id", "-submission_time"],
+                condition=Q(is_deleted=False),
+                name="idx_agrohort_plan_act",
+            ),
+        ]
 
     def __str__(self) -> str:
         return str(self.agrohorticulture_id)
@@ -708,3 +792,81 @@ def normalize_datetime(dt):
         return timezone.make_aware(dt, timezone.get_current_timezone())
 
     return dt
+
+
+class PlanDemandSummary(models.Model):
+    """
+    Pre-aggregated per-plan demand counts for fast multi-level rollups
+    (All India / State / District / Tehsil / Plan) across years, sectors,
+    demand nature (new vs maintenance), ownership (community vs individual),
+    beneficiary gender, and workflow approval status.
+    """
+
+    SECTOR_CHOICES = [
+        ("groundwater_recharge", "Groundwater Recharge"),
+        ("irrigation", "Irrigation"),
+        ("surface_water_maint", "Surface Water Maint."),
+        ("agrohorticulture", "Agrohorticulture"),
+        ("livelihood", "Livelihood"),
+    ]
+
+    NATURE_CHOICES = [
+        ("new", "New"),
+        ("maintenance", "Maintenance"),
+    ]
+
+    OWNERSHIP_CHOICES = [
+        ("community", "Community"),
+        ("individual", "Individual"),
+        ("unclassified", "Unclassified"),
+    ]
+
+    GENDER_CHOICES = [
+        ("female", "Female"),
+        ("male", "Male"),
+        ("other", "Other"),
+        ("unknown", "Unknown"),
+    ]
+
+    plan = models.ForeignKey(
+        PlanApp,
+        on_delete=models.CASCADE,
+        db_column="plan_id",
+        related_name="demand_summaries",
+    )
+    year = models.SmallIntegerField()
+    sector = models.CharField(max_length=32, choices=SECTOR_CHOICES)
+    demand_nature = models.CharField(max_length=16, choices=NATURE_CHOICES)
+    ownership = models.CharField(max_length=16, choices=OWNERSHIP_CHOICES)
+    gender = models.CharField(max_length=16, choices=GENDER_CHOICES)
+    status = models.CharField(max_length=16, choices=DEMAND_STATUS_CHOICES)
+    demand_count = models.IntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Plan Demand Summary"
+        verbose_name_plural = "Plan Demand Summaries"
+        db_table = "dpr_plan_demand_summary"
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "plan",
+                    "year",
+                    "sector",
+                    "demand_nature",
+                    "ownership",
+                    "gender",
+                    "status",
+                ],
+                name="uniq_plan_demand_summary_key",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["year", "plan"], name="idx_dem_sum_yr_plan"),
+            models.Index(fields=["plan", "year"], name="idx_dem_sum_plan_yr"),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"Plan {self.plan_id} ({self.year}) {self.sector}/"
+            f"{self.demand_nature}/{self.ownership}/{self.status}: {self.demand_count}"
+        )

@@ -5,6 +5,7 @@ import requests
 from django.http import JsonResponse
 import requests
 from moderation.utils.update_csdb import *
+from moderation.utils.update_csdb import _extract_submission_plan_ids
 from moderation.utils.get_submissions import ODKSubmissionsChecker
 from moderation.utils.form_mapping import feedback_form
 from moderation.models import SyncMetadata
@@ -90,10 +91,11 @@ class SubmissionsOfPlan:
         if not field_name:
             raise ValueError(f"No fetch field configured for {model.__name__}")
         modified_field_name = MODIFIED_FIELD_MAP.get(model)
+        pid = str(plan_id)
 
         if model in [Agri_maintenance, GW_maintenance]:
             rows = (
-                model.objects.filter(plan_id=plan_id)
+                model.objects.filter(plan_id=pid)
                 .exclude(is_deleted=True)
                 .order_by("-submission_time")
                 .values(
@@ -106,8 +108,9 @@ class SubmissionsOfPlan:
                     "submission_time",
                 )
             )
-            qs = [
-                [
+
+            def _fmt(row):
+                return [
                     row[field_name],
                     row["is_moderated"],
                     row["uuid"],
@@ -118,11 +121,10 @@ class SubmissionsOfPlan:
                         "modified_data": row[modified_field_name],
                     },
                 ]
-                for row in rows
-            ]
+
         elif model == ODK_agrohorticulture:
             rows = (
-                model.objects.filter(plan_id=plan_id)
+                model.objects.filter(plan_id=pid)
                 .exclude(is_deleted=True)
                 .order_by("-agrohorticulture_id")
                 .values(
@@ -133,8 +135,9 @@ class SubmissionsOfPlan:
                     "longitude",
                 )
             )
-            qs = [
-                [
+
+            def _fmt(row):
+                return [
                     row[field_name],
                     row["is_moderated"],
                     {
@@ -143,11 +146,10 @@ class SubmissionsOfPlan:
                         "modified_data": row[modified_field_name],
                     },
                 ]
-                for row in rows
-            ]
+
         else:
             rows = (
-                model.objects.filter(plan_id=plan_id)
+                model.objects.filter(plan_id=pid)
                 .exclude(is_deleted=True)
                 .order_by("-submission_time")
                 .values(
@@ -159,8 +161,9 @@ class SubmissionsOfPlan:
                     "submission_time",
                 )
             )
-            qs = [
-                [
+
+            def _fmt(row):
+                return [
                     row[field_name],
                     row["is_moderated"],
                     {
@@ -170,18 +173,22 @@ class SubmissionsOfPlan:
                         "modified_data": row[modified_field_name],
                     },
                 ]
-                for row in rows
-            ]
 
         if page is None:
-            data = list(qs)
+            data = [_fmt(row) for row in rows]
             return {
                 "page": 1,
                 "total_pages": 1,
                 "total_objects": len(data),
                 "data": data,
             }
-        return paginate_queryset(qs, page)
+
+        # Paginate the Django QuerySet in SQL (COUNT + LIMIT/OFFSET) before
+        # formatting rows into Python lists so only the requested page's JSONB
+        # blobs are transferred and decoded.
+        paged = paginate_queryset(rows, page)
+        paged["data"] = [_fmt(row) for row in paged["data"]]
+        return paged
 
     @staticmethod
     def get_settlement(plan_id, page=1):
@@ -249,6 +256,7 @@ def sync_odk_to_csdb():
     ) = sync_odk_data(get_edited_updated_all_submissions)
     checker = ODKSubmissionsChecker()
     res = checker.process("updated")
+    touched_demand_plan_ids = set()
     for form_name, status in res.items():
         if form_name in feedback_form:
             print("passed feedback form")
@@ -262,27 +270,56 @@ def sync_odk_to_csdb():
                 resync_waterbody(waterbody_submissions)
             elif form_name == "new recharge structure form":
                 resync_gw(groundwater_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(groundwater_submissions)
+                )
             elif form_name == "new irrigation form":
                 resync_agri(agri_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(agri_submissions)
+                )
             elif form_name == "livelihood form":
                 resync_livelihood(livelihood_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(livelihood_submissions)
+                )
             elif form_name == "cropping pattern form":
                 resync_cropping(cropping_submissions)
             elif form_name == "propose maintenance on existing irrigation form":
                 resync_agri_maintenance(agri_maintenance_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(agri_maintenance_submissions)
+                )
             elif form_name == "propose maintenance on water structure form":
                 resync_swb_maintenance(swb_maintenance_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(swb_maintenance_submissions)
+                )
             elif form_name == "propose maintenance on existing water recharge form":
                 resync_gw_maintenance(gw_maintenance_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(gw_maintenance_submissions)
+                )
             elif (
                 form_name
                 == "propose maintenance of remotely sensed water structure form"
             ):
                 resync_swb_rs_maintenance(swb_rs_maintenance_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(swb_rs_maintenance_submissions)
+                )
             elif form_name == "Agrohorticulture":
                 resync_agrohorticulture(agrohorticulture_submissions)
+                touched_demand_plan_ids.update(
+                    _extract_submission_plan_ids(agrohorticulture_submissions)
+                )
             else:
                 print("passed wrong form name")
+
+    if touched_demand_plan_ids:
+        from dpr.demand_summary import safe_refresh_plan_demand_summary
+
+        safe_refresh_plan_demand_summary(touched_demand_plan_ids)
 
     metadata = SyncMetadata.get_odk_sync_metadata()
     metadata.update_last_synced()
