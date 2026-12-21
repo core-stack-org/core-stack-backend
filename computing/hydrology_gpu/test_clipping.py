@@ -113,11 +113,11 @@ def two_overlapping_rectangles(draw):
     return width, height, first, second
 
 
-@given(case=two_overlapping_rectangles())
-def test_where_two_outlines_overlap_the_later_one_wins(case):
+@given(grid_and_rectangles=two_overlapping_rectangles())
+def test_where_two_outlines_overlap_the_later_one_wins(grid_and_rectangles):
     """Real micro-watersheds should not overlap, but if two do, the outline listed LATER takes the shared pixels. The
     result then depends on the order of the features in the file."""
-    width, height, (r0, r1, c0, c1), (s0, s1, d0, d1) = case
+    width, height, (r0, r1, c0, c1), (s0, s1, d0, d1) = grid_and_rectangles
     expected = np.zeros((height, width), dtype=np.int32)
     expected[r0:r1, c0:c1] = 1
     expected[s0:s1, d0:d1] = 2
@@ -150,9 +150,9 @@ def placements(draw, overhang_top_left=False):
     return width, height, row_off, col_off, data
 
 
-def check_placement(case, fill):
+def check_placement(placement, fill):
     """Paste a source raster with `load_with_padding_inner` and compare with the placement worked out pixel by pixel."""
-    width, height, row_off, col_off, data = case
+    width, height, row_off, col_off, data = placement
     handler = grid_handler(width, height)
     left = ORIGIN_X + col_off * PIXEL_DEGREES
     top = ORIGIN_Y - row_off * PIXEL_DEGREES
@@ -170,14 +170,14 @@ def check_placement(case, fill):
     assert np.array_equal(out, expected)
 
 
-@given(case=placements(), fill=st.integers(-9, 0))
-def test_a_raster_in_memory_lands_where_its_bounds_say(case, fill):
+@given(placement=placements(), fill=st.integers(-9, 0))
+def test_a_raster_in_memory_lands_where_its_bounds_say(placement, fill):
     """`load_with_padding_inner` pastes a raster onto the grid at the place its bounds give; the rest is the fill value.
 
     The source's bounds are built from its pixel offset. It may hang over the bottom or right edge of the grid: only the
     overlap is kept.
     """
-    check_placement(case, fill)
+    check_placement(placement, fill)
 
 
 @pytest.mark.xfail(
@@ -186,14 +186,14 @@ def test_a_raster_in_memory_lands_where_its_bounds_say(case, fill):
            "the TOP or LEFT edge raises a broadcast error or silently repeats its edge pixel. Latent: today's callers "
            "place rainfall at offset 0.",
 )
-@given(case=placements(overhang_top_left=True), fill=st.integers(-9, 0))
-def test_a_raster_hanging_over_the_top_or_left_edge_lands_where_its_bounds_say(case, fill):
+@given(placement=placements(overhang_top_left=True), fill=st.integers(-9, 0))
+def test_a_raster_hanging_over_the_top_or_left_edge_lands_where_its_bounds_say(placement, fill):
     """The same property as above, for a source that hangs over the top or the left edge of the grid.
 
     EXPECTED TO FAIL today (strict xfail, so it fails again once the code is fixed, as a reminder to remove the mark).
     Smallest example: a 1 x 3 source placed one pixel left of a 3 x 2 grid.
     """
-    check_placement(case, fill)
+    check_placement(placement, fill)
 
 
 def test_a_raster_in_another_coordinate_system_is_refused():
@@ -221,11 +221,11 @@ def sources_on_the_grid(draw):
 
 
 @FILE_TESTS
-@given(case=sources_on_the_grid(), fill=st.integers(-9, 0))
-def test_a_raster_file_on_the_same_grid_is_read_in_place(case, fill):
+@given(source_on_grid=sources_on_the_grid(), fill=st.integers(-9, 0))
+def test_a_raster_file_on_the_same_grid_is_read_in_place(source_on_grid, fill):
     """A file whose pixels line up with the grid is read in place; what the file marks as nodata stays at the fill
     value, and so does everything the file does not cover."""
-    width, height, row0, col0, data, nodata_cells = case
+    width, height, row0, col0, data, nodata_cells = source_on_grid
     nodata = -9999
     on_disk = np.where(nodata_cells, nodata, data).astype(np.int16)
     with tempfile.TemporaryDirectory() as folder:
@@ -316,14 +316,14 @@ def test_clipping_an_untiled_source_whose_width_is_not_a_multiple_of_16():
 
 
 @FILE_TESTS
-@given(case=rasters_with_a_boundary())
-def test_clipping_keeps_the_pixels_inside_the_boundary_and_blanks_the_rest(case):
+@given(raster_and_mask=rasters_with_a_boundary())
+def test_clipping_keeps_the_pixels_inside_the_boundary_and_blanks_the_rest(raster_and_mask):
     """`clip_local_raster` crops the raster to the boundary's bounding box; inside the boundary the source values are
     kept, and inside the box but outside the boundary the fill value (0) is written.
 
     The boundary is the union of the pixels of `mask`, drawn along pixel edges.
     """
-    data, mask = case
+    data, mask = raster_and_mask
     rows, cols = np.nonzero(mask)
     boundary = unary_union([pixel_box(int(r), int(r) + 1, int(c), int(c) + 1) for r, c in zip(rows, cols)])
     with tempfile.TemporaryDirectory() as folder:

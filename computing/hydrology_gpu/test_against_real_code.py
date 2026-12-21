@@ -66,9 +66,9 @@ def test_out_of_range_codes_are_clipped_the_same_way(soil, lulc):
     assert np.array_equal(real, reference.normal_curve_number(soil, lulc))
 
 
-@given(case=soil_lulc_slope())
-def test_the_three_retentions_match_the_reference(runoff_algo, case):
-    soil, lulc, slope = case
+@given(rasters=soil_lulc_slope())
+def test_the_three_retentions_match_the_reference(runoff_algo, rasters):
+    soil, lulc, slope = rasters
     s_dry, s_normal, s_wet = (
         as_numpy(a) for a in runoff_algo.compute_sr_and_CNs(to_device(soil), to_device(lulc), to_device(slope))
     )
@@ -90,21 +90,21 @@ def real_runoff(p, p5, s_dry, s_normal, s_wet):
     return as_numpy(LegacyCodes.calculate_runoff_cupy(p, p5, s_dry, s_normal, s_wet))
 
 
-@given(case=rain_and_retentions())
-def test_runoff_matches_the_reference(case):
-    p, p5, s_dry, s_normal, s_wet = case
+@given(rasters=rain_and_retentions())
+def test_runoff_matches_the_reference(rasters):
+    p, p5, s_dry, s_normal, s_wet = rasters
     real = real_runoff(p, p5, s_dry, s_normal, s_wet)
 
     assert np.allclose(real, reference.runoff_depth(p, p5, s_dry, s_normal, s_wet), **CLOSE)
 
 
 @given(
-    case=rain_and_retentions(),
+    rasters=rain_and_retentions(),
     where=st.data(),
 )
-def test_a_missing_value_in_any_input_gives_a_missing_runoff_at_that_pixel(case, where):
+def test_a_missing_value_in_any_input_gives_a_missing_runoff_at_that_pixel(rasters, where):
     """NaN in any one input pixel turns that output pixel into NaN, and no other pixel."""
-    p, p5, s_dry, s_normal, s_wet = (a.copy() for a in case)
+    p, p5, s_dry, s_normal, s_wet = (a.copy() for a in rasters)
     inputs = [p, p5, s_dry, s_normal, s_wet]
     which = where.draw(st.integers(min_value=0, max_value=4))
     row = where.draw(st.integers(min_value=0, max_value=p.shape[0] - 1))

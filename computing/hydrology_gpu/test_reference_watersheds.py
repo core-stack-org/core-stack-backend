@@ -65,48 +65,48 @@ def test_the_toy_example_from_the_primer():
 # 1. Easiest: the average over a watershed.
 # ----------------------------------------------------------------------------------------------------
 
-@given(case=values_with_ids())
-def test_a_watershed_mean_lies_between_its_smallest_and_largest_pixel(case):
+@given(values_and_ids=values_with_ids())
+def test_a_watershed_mean_lies_between_its_smallest_and_largest_pixel(values_and_ids):
     """For every watershed in the result: min <= mean <= max of the pixels that carry its id.
     """
-    values, ids = case
+    values, ids = values_and_ids
     for watershed_id, mean in watershed_means(values, ids).items():
         pixels = values[ids == watershed_id]
         assert pixels.min() <= mean or np.isclose(mean, pixels.min())
         assert mean <= pixels.max() or np.isclose(mean, pixels.max())
 
 
-@given(case=values_with_ids(), junk=VALUES)
-def test_pixels_outside_every_watershed_are_ignored(case, junk):
+@given(values_and_ids=values_with_ids(), junk=VALUES)
+def test_pixels_outside_every_watershed_are_ignored(values_and_ids, junk):
     """Overwrite every pixel whose id is 0 with `junk`: no watershed's mean changes.
     """
-    values, ids = case
+    values, ids = values_and_ids
     assert watershed_means(np.where(ids == 0, junk, values), ids) == watershed_means(values, ids)
 
 
-@given(case=values_with_ids(), c=VALUES)
-def test_a_constant_raster_gives_that_constant_everywhere(case, c):
+@given(values_and_ids=values_with_ids(), c=VALUES)
+def test_a_constant_raster_gives_that_constant_everywhere(values_and_ids, c):
     """If every pixel holds `c`, every watershed's mean is `c`.
     """
-    values, ids = case
+    values, ids = values_and_ids
     means = watershed_means(np.full(values.shape, c), ids)
     assert all(np.isclose(mean, c) for mean in means.values())
 
 
-@given(case=values_with_ids())
-def test_every_watershed_with_a_pixel_is_reported_and_nothing_else(case):
+@given(values_and_ids=values_with_ids())
+def test_every_watershed_with_a_pixel_is_reported_and_nothing_else(values_and_ids):
     """The ids in the result are exactly the ids above 0 that appear in `ids`.
     """
-    values, ids = case
+    values, ids = values_and_ids
     assert set(np.unique(ids)) - {0} == set(watershed_means(values, ids))
 
 
-@given(case=values_with_ids())
-def test_missing_values_are_left_out_of_the_average(case):
+@given(values_and_ids=values_with_ids())
+def test_missing_values_are_left_out_of_the_average(values_and_ids):
     """Replace one pixel's value by NaN: that watershed's mean is the mean of its OTHER pixels, and if it had no other
     pixel, the watershed disappears from the result (DECISION D4).
     """
-    values, ids = case
+    values, ids = values_and_ids
     assume(ids[0, 0] > 0)
     changed = values.copy()
     changed[0, 0] = np.nan
@@ -123,13 +123,13 @@ def test_missing_values_are_left_out_of_the_average(case):
 # 2. Tiles: the same answer in pieces.
 # ----------------------------------------------------------------------------------------------------
 
-@given(case=values_with_ids(), cut=st.integers(min_value=1, max_value=5))
-def test_cutting_the_raster_in_two_tiles_gives_the_same_averages(case, cut):
+@given(values_and_ids=values_with_ids(), cut=st.integers(min_value=1, max_value=5))
+def test_cutting_the_raster_in_two_tiles_gives_the_same_averages(values_and_ids, cut):
     """Split the raster along its rows at row `cut`; get (sum, count) per watershed for each tile; add the two sums and
     the two counts; divide. The result equals `watershed_means` of the whole raster. This is what the real tiled code
     relies on, so a watershed that straddles a tile boundary still gets its exact average.
     """
-    values, ids = case
+    values, ids = values_and_ids
     assume(cut < values.shape[0])
     totals = {}
     for tile in (watershed_sums_counts(values[:cut], ids[:cut]), watershed_sums_counts(values[cut:], ids[cut:])):
@@ -141,11 +141,11 @@ def test_cutting_the_raster_in_two_tiles_gives_the_same_averages(case, cut):
     assert all(np.isclose(totals[wid][0] / totals[wid][1], whole[wid]) for wid in whole)
 
 
-@given(case=values_with_ids())
-def test_the_means_do_not_depend_on_pixel_order(case):
+@given(values_and_ids=values_with_ids())
+def test_the_means_do_not_depend_on_pixel_order(values_and_ids):
     """Shuffle the pixels (and their ids, together): every watershed's mean is unchanged.
     """
-    values, ids = case
+    values, ids = values_and_ids
     order = np.random.default_rng(0).permutation(values.size)
     shuffled = watershed_means(values.ravel()[order].reshape(values.shape), ids.ravel()[order].reshape(ids.shape))
     original = watershed_means(values, ids)

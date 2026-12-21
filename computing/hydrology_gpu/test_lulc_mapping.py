@@ -171,11 +171,11 @@ def test_an_unknown_source_is_rejected(text):
 # 2. Timestamps.
 # ----------------------------------------------------------------------------------------------------
 
-@given(case=timestamp_spellings())
-def test_every_spelling_of_a_timestamp_gives_its_month(case):
+@given(moment_and_spellings=timestamp_spellings())
+def test_every_spelling_of_a_timestamp_gives_its_month(moment_and_spellings):
     """Each of the spellings from `timestamp_spellings()` gives `moment.month`.
     """
-    moment, spellings = case
+    moment, spellings = moment_and_spellings
     for spelling in spellings:
         assert month_from_timestamp(spelling) == moment.month, spelling
 
@@ -202,11 +202,11 @@ def test_dynamic_world_input_passes_through_unchanged(raw, moment):
     assert np.array_equal(as_numpy(map_lulc_to_dynamic_world(to_device(raw), LULC_SOURCE_DYNAMICWORLD, moment)), raw)
 
 
-@given(case=raster_with_one_pixel_changed(), season=st.sampled_from(SEASONS))
-def test_each_pixel_is_mapped_on_its_own(case, season):
+@given(raster_and_change=raster_with_one_pixel_changed(), season=st.sampled_from(SEASONS))
+def test_each_pixel_is_mapped_on_its_own(raster_and_change, season):
     """Changing one input pixel changes at most that one output pixel: no pixel looks at its neighbours.
     """
-    raster, changed, (row, col) = case
+    raster, changed, (row, col) = raster_and_change
     before = as_numpy(map_indiasatv3_to_dynamic_world(to_device(raster), season))
     after = as_numpy(map_indiasatv3_to_dynamic_world(to_device(changed), season))
     elsewhere = np.ones(raster.shape, dtype=bool)
