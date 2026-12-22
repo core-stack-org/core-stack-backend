@@ -1383,9 +1383,13 @@ def get_dpr_report_status_summary(filters=None):
 
     filters = filters or {}
 
-    qs = DPR_Report.objects.exclude(
-        Q(plan_id__plan__icontains="test") | Q(plan_id__plan__icontains="demo")
-    ).exclude(plan_id__organization_id=CFPT_ORG_ID)
+    qs = (
+        DPR_Report.objects.exclude(
+            Q(plan_id__plan__icontains="test") | Q(plan_id__plan__icontains="demo")
+        )
+        .exclude(plan_id__organization_id=CFPT_ORG_ID)
+        .exclude(status="GENERATING")
+    )
     if filters.get("state_id"):
         qs = qs.filter(plan_id__state_soi_id=filters["state_id"])
     if filters.get("district_id"):

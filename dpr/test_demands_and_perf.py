@@ -497,6 +497,21 @@ class DemandsSummaryAndPerfTests(TestCase):
         DPR_Report.objects.create(
             plan_id=self.plan2, plan_name=self.plan2.plan, status="APPROVED"
         )
+        # Transient GENERATING row must be excluded from summary
+        gen_plan = PlanApp.objects.create(
+            plan="Plan InProgress",
+            project=self.project,
+            organization=self.org,
+            state_soi=self.state,
+            district_soi=self.district1,
+            tehsil_soi=self.tehsil1,
+            village_name="InProgress",
+            gram_panchayat="GP",
+            created_by=self.user,
+        )
+        DPR_Report.objects.create(
+            plan_id=gen_plan, plan_name=gen_plan.plan, status="GENERATING"
+        )
         # Legacy COMPLETED normalizes to GENERATED on single-plan lookup
         single = get_dpr_report_status(self.plan1.id)
         self.assertEqual(single["status"], "GENERATED")
