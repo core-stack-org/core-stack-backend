@@ -12,12 +12,11 @@ The goal is to catch data problems before a layer or workbook is shared: missing
 ## Directory layout
 
 ```text
-computing/sanity/
+utilities/sanity/
   configs/           # one YAML config per layer
-  schema.py          # loads a config and enforces the rules below
-  engine.py          # runs a config on one table and builds the report
-  report.py          # formats a report as text
-  run_validation.py  # entry points and the command line
+  base.py            # Config and Rule, the YAML loader, the Check base class and registry, shared helpers
+  checks.py          # one Check class per config key: how its value is validated and how it runs
+  run_validation.py  # validate_frame, reports, readers and the command line
   tests/             # unit tests
 ```
 
@@ -88,8 +87,8 @@ The rules that keep a config honest:
 
 An expression is a `pandas.DataFrame.eval` expression (python engine) that is true for every row: arithmetic, comparisons (including chains like `0 <= a <= b`), `and`/`or`/`not`, `in` lists, math functions and `.str` methods. Column names that aren't valid identifiers go in backticks.
 
-- A row is skipped when a column it names is null or holds an ignored value. A row that can't be evaluated (e.g. text compared with a number) is reported separately.
-- Numeric text is used as a number where the expression uses it as one, once ignored values are set aside, so `"1957.0"` next to an ignored `"NA"` can be bounded. Text with a leading zero (`"09"`) stays text.
+- Values are used as typed: numeric text stays text, so a column that should be numeric needs a `data_type` rule, and an expression that compares text with a number fails as "can't be evaluated".
+- A row is skipped when a column it names is null or holds an ignored value.
 - Division by zero fails the comparison; guard it (`b == 0 or a / b <= 1`).
 - A name may contain `{year}`, `{yy}` or `{date}`: the rule runs once per suffix found, e.g. `` `total_area_in_ha_{year}-{year}` ``. All names in an expression must use the same placeholders in the same order. `suffix_min`/`suffix_max` limit `{year}`.
 
@@ -98,10 +97,10 @@ An expression is a `pandas.DataFrame.eval` expression (python engine) that is tr
 From the repository root:
 
 ```bash
-python -m computing.sanity.run_validation path/to/layer.geojson --rule dem --vector
-python -m computing.sanity.run_validation path/to/workbook.xlsx --rule dem            # the config's sheet
-python -m computing.sanity.run_validation path/to/workbook.xlsx --rule dem --sheet dem
-python -m computing.sanity.run_validation path/to/workbook.xlsx --workbook            # every sheet
+python -m utilities.sanity.run_validation path/to/layer.geojson --rule dem --vector
+python -m utilities.sanity.run_validation path/to/workbook.xlsx --rule dem            # the config's sheet
+python -m utilities.sanity.run_validation path/to/workbook.xlsx --rule dem --sheet dem
+python -m utilities.sanity.run_validation path/to/workbook.xlsx --workbook            # every sheet
 ```
 
 `--rule` takes a config file stem, a `layer_name` or a sheet name. Add `--json` for the full report. The exit status is 0 when everything passes, 1 when a check fails, and 2 when a config breaks the grammar.
@@ -109,7 +108,7 @@ python -m computing.sanity.run_validation path/to/workbook.xlsx --workbook      
 From Python:
 
 ```python
-from computing.sanity.run_validation import (
+from utilities.sanity.run_validation import (
     run_layer_validation,
     run_excel_validation,
     run_excel_workbook_validation,
@@ -167,7 +166,7 @@ Use the `sanity-config` skill (`.claude/skills/sanity-config/`). It fetches real
 ## Tests
 
 ```bash
-python -m unittest discover -s computing/sanity/tests -t .
+python -m unittest discover -s utilities/sanity/tests -t .
 ```
 
 The tests cover every load error and check, and check that every config in `configs/` loads.

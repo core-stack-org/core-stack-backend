@@ -1,7 +1,7 @@
 """The repo's configs and the run_validation entry points.
 
 Run from the repo root:
-  python -m unittest discover -s computing/sanity/tests -t .
+  python -m unittest discover -s utilities/sanity/tests -t .
 """
 
 import contextlib
@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from computing.sanity import engine, run_validation
-from computing.sanity.schema import load_config
+from utilities.sanity import base as engine, run_validation
+from utilities.sanity.base import load_config
 
 CONFIG_DIR = Path(run_validation.__file__).resolve().parent / "configs"
 
@@ -59,7 +59,6 @@ class RepoConfigTests(unittest.TestCase):
 
 class RunValidationTests(unittest.TestCase):
     def test_one_id_column_list(self):
-        self.assertIs(run_validation.ID_COLUMNS, engine.ID_COLUMNS)
         df = pd.DataFrame({"Asset_ID": ["x1", "x2"], "v": [1, -1]})
         self.assertEqual(engine.id_column(df), "Asset_ID")
 

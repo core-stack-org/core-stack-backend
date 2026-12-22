@@ -1,13 +1,13 @@
 """Load errors of the sanity configs: a config that breaks the rules doesn't load.
 
 Run from the repo root:
-  python -m unittest discover -s computing/sanity/tests -t .
+  python -m unittest discover -s utilities/sanity/tests -t .
 """
 
 import copy
 import unittest
 
-from computing.sanity.schema import ConfigError, config_from_dict, parse_config
+from utilities.sanity.base import ConfigError, config_from_dict, parse_config
 
 BASE = {
     "layer_name": "layer",

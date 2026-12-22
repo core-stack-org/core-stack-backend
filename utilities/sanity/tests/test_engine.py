@@ -1,16 +1,16 @@
 """Checks and semantics of the sanity configs (README.md).
 
 Run from the repo root:
-  python -m unittest discover -s computing/sanity/tests -t .
+  python -m unittest discover -s utilities/sanity/tests -t .
 """
 
 import unittest
 
 import pandas as pd
 
-from computing.sanity import engine
-from computing.sanity.engine import validate_frame
-from computing.sanity.schema import config_from_dict
+from utilities.sanity import base as engine
+from utilities.sanity.run_validation import validate_frame
+from utilities.sanity.base import config_from_dict
 
 
 def make_config(table_rules, column_rules, sheet=True, layer="layer"):
@@ -129,14 +129,13 @@ class ColumnCheckTests(unittest.TestCase):
         report = run(df, [col("c", {"allowed_values": [0]})])
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])  # false isn't 0
 
-    def test_expression_marks_rows_it_cannot_evaluate(self):
-        df = pd.DataFrame({"uid": list("abcd"), "x": ["5", "NA", "x", "50"]})
-        report = run(df, [col("uid", {"not_null": True})], [
-            {"name": "e", "expression": "0 <= x <= 10", "ignore_values": ["NA"]},
-        ])
-        bad = {tuple(r["invalid_ids"]): r["message"] for r in failed(report)}
-        self.assertEqual(sorted(bad), [("c",), ("d",)])
-        self.assertIn("can't be evaluated", bad[("c",)])
+    def test_expression_runs_on_values_as_typed(self):
+        # Text where a number is needed fails the whole rule; text compares as text.
+        df = pd.DataFrame({"uid": list("abc"), "x": [5, "x", 50], "s": ["12", "13", "13x"], "t": ["12", "13", "13"]})
+        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "0 <= x <= 10"}])
+        self.assertIn("can't be evaluated", failed(report)[0]["message"])
+        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "s == t"}])
+        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])
         # Underscores, "inf" and "nan" aren't numeric text, so ids stay text.
         df = pd.DataFrame({"uid": list("abc"), "x": ["12_305795", "inf", "5"], "y": ["1_2305795", "nan", "5"]})
         report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "x != y"}])
@@ -312,13 +311,6 @@ class ReviewRegressionTests(unittest.TestCase):
         message = failed(report)[0]["message"]
         self.assertIn("soge_dev_percent_{year}", message)
 
-    def test_expression_converts_text_numbers(self):
-        df = pd.DataFrame({"uid": ["a", "b"], "m": ["5", "-9999"], "f": ["5", "1"], "t": ["10", "3"]})
-        report = run(df, [col("uid", {"not_null": True})], [
-            {"name": "e", "expression": "m + f == t", "ignore_values": [-9999]},
-        ])
-        self.assertEqual(failed(report), [])
-
     def test_expression_guarding_zero_division(self):
         df = pd.DataFrame({"uid": ["a", "b", "c"], "ext": [0, 1, 5], "avail": [0, 0, 10], "stage": [0, 0, 50]})
         expression = "avail == 0 or abs(stage - 100 * ext / avail) <= 1"
@@ -347,39 +339,6 @@ class ReviewRegressionTests(unittest.TestCase):
             {"name": "e", "expression": "node.str.fullmatch('[0-9]+_[0-9]+')"},
         ])
         self.assertEqual([r["invalid_ids"] for r in failed(report)], [["c"]])
-
-    def test_expression_reads_text_as_numbers_only_where_used_as_numbers(self):
-        df = pd.DataFrame({"uid": ["a", "b"], "ab": ["12", "13"], "cd": ["12", "13x"],
-                           "code": ["10", "10"], "lst": ["1,2", "3"]})
-        cases = {
-            "ab == cd": ["b"],
-            "code == '10'": [],
-            "lst.str.count(',') <= 1": [],
-            "ab + 1 > 12": [],
-            "ab < 13": ["b"],
-        }
-        for expression, bad in cases.items():
-            with self.subTest(expression=expression):
-                report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": expression}])
-                self.assertEqual([r["invalid_ids"] for r in failed(report)], [bad] if bad else [])
-
-    def test_expression_bounds_numeric_text_next_to_ignored_sentinels(self):
-        df = pd.DataFrame({"uid": list("abcd"), "year": ["1957.0", "NA", "None", "19570"]})
-        rules = [{"name": "e", "expression": "1800 <= year <= 2030", "ignore_values": ["NA", "None"]}]
-        report = run(df, [col("uid", {"not_null": True})], rules)
-        self.assertEqual([r["invalid_ids"] for r in failed(report)], [["d"]])
-        # Without ignore_values the sentinels are rows that can't be evaluated.
-        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "1800 <= year <= 2030"}])
-        self.assertEqual(sorted(tuple(r["invalid_ids"]) for r in failed(report)), [("b", "c"), ("d",)])
-        # A column that holds only sentinels has nothing to check, so it passes.
-        df = pd.DataFrame({"uid": list("ab"), "year": ["NA", "None"]})
-        report = run(df, [col("uid", {"not_null": True})], rules)
-        self.assertEqual(failed(report), [])
-
-    def test_expression_compares_numeric_text_columns_as_numbers(self):
-        df = pd.DataFrame({"uid": ["a"], "small": ["9"], "big": ["10"]})
-        report = run(df, [col("uid", {"not_null": True})], [{"name": "e", "expression": "small < big"}])
-        self.assertEqual(failed(report), [])
 
     def test_str_method_result_compared_with_digit_codes(self):
         df = pd.DataFrame({"uid": ["a", "b"], "bacode": ["12", "12"], "wsconc": ["C12PEU16", "C13X"]})

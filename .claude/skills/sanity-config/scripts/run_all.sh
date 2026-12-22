@@ -31,9 +31,9 @@ PY=("$CONDA" run --no-capture-output -n "${CONDA_ENV:-corestackenv}" python)
 cd "$REPO" || exit 2
 
 echo "== configs"
-"${PY[@]}" -m computing.sanity.run_validation --check-configs || exit 2
+"${PY[@]}" -m utilities.sanity.run_validation --check-configs || exit 2
 echo "== unit tests"
-"${PY[@]}" -m unittest discover -s computing/sanity/tests -t . 2>&1 | tail -3
+"${PY[@]}" -m unittest discover -s utilities/sanity/tests -t . 2>&1 | tail -3
 [[ ${PIPESTATUS[0]} -eq 0 ]] || exit 2
 
 mkdir -p "$CACHE/reports"

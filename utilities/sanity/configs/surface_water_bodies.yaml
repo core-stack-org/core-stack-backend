@@ -17,7 +17,7 @@ table_rules:
   # UID is wb_id as text (swb4_local.py).
   - name: uid_is_wb_id
     applies_to: vector
-    expression: "UID == wb_id"
+    expression: "UID == wb_id.astype('str')"
 
   - name: year_area_within_ored
     applies_to: vector
@@ -43,7 +43,8 @@ table_rules:
     applies_to: excel
     expression: "`total_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `kharif_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `rabi_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02 and `zaid_area_in_ha_{year}-{year}` <= total_swb_area_in_ha + 0.02"
 
-  # "NA" marks unmatched bodies; ignored so the numeric text is compared.
+  # "NA" marks unmatched bodies. The census years are text (#1580), compared
+  # as text until they are numbers.
   - name: census_renovated_after_construction
     applies_to: vector
     expression: "renovation_year >= construcion_year"

@@ -20,7 +20,7 @@ table_rules:
   # area_in_ha is text, so its range is checked here.
   - name: area_range
     applies_to: vector
-    expression: "1 <= area_in_ha <= 50000"
+    expression: "1 <= area_in_ha.astype('float') <= 50000"
 
   # WRIS codes are "CAN" + the state code + a number (CANJH0295).
   - name: canal_code_format

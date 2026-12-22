@@ -32,14 +32,14 @@ import pandas as pd
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SKILL_DIR.parents[2]
-CONFIG_DIR = REPO_DIR / "computing" / "sanity" / "configs"
+CONFIG_DIR = REPO_DIR / "utilities" / "sanity" / "configs"
 DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity-latest"
 
-sys.path.insert(0, str(REPO_DIR / "computing" / "sanity"))
+sys.path.insert(0, str(REPO_DIR))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 logging.disable(logging.CRITICAL)
-from engine import NULL, STRING, match_entry, validate_frame, value_kinds  # noqa: E402
-from schema import ConfigError, Rule, load_config  # noqa: E402
+from utilities.sanity.base import NULL, STRING, ConfigError, Rule, load_config, match_entry, value_kinds  # noqa: E402
+from utilities.sanity.run_validation import validate_frame  # noqa: E402
 from validate import load_frames  # noqa: E402
 
 FIRES, SILENT, NO_ROWS, NOTHING = "FIRES", "SILENT", "NO ROWS", "NOTHING"

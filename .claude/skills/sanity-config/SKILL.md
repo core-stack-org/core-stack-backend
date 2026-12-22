@@ -1,11 +1,11 @@
 ---
 name: sanity-config
-description: Add, review, tighten or test data sanity configs (computing/sanity/configs/*.yaml) for core-stack-backend pipelines against real prod data. Use this whenever the user wants to check whether a layer's sanity rules are right, add rules for a pipeline (cropping intensity, terrain, hydrology, SWB, LULC, NREGA, ...), find gaps in a sanity config, validate a layer or stats Excel sheet, or asks "what else should this config check" — even if they don't say "skill" or name the framework.
+description: Add, review, tighten or test data sanity configs (utilities/sanity/configs/*.yaml) for core-stack-backend pipelines against real prod data. Use this whenever the user wants to check whether a layer's sanity rules are right, add rules for a pipeline (cropping intensity, terrain, hydrology, SWB, LULC, NREGA, ...), find gaps in a sanity config, validate a layer or stats Excel sheet, or asks "what else should this config check" — even if they don't say "skill" or name the framework.
 ---
 
 # Sanity config workflow
 
-The sanity framework (`computing/sanity/`) validates pipeline outputs in two
+The sanity framework (`utilities/sanity/`) validates pipeline outputs in two
 forms: the **vector layer** a pipeline publishes and the **stats-generator Excel
 sheet** derived from it. Each YAML config lists rules with `applies_to: [vector]`,
 `[excel]` or both, because the same data has different column names in each form
@@ -14,7 +14,7 @@ sheet** derived from it. Each YAML config lists rules with `applies_to: [vector]
 A config that passes on real data is only half the story. Rules used to pass
 because they checked nothing: a hard-coded year in a field name, a pattern
 that matched no column, a rule meant for the other form. The config grammar
-(`computing/sanity/README.md`) now makes most of that fail loudly, and this
+(`utilities/sanity/README.md`) now makes most of that fail loudly, and this
 workflow catches the rest.
 
 ## Before you start
@@ -40,7 +40,7 @@ workflow catches the rest.
   not in use.
 - Configs are UTF-8 with LF line endings.
 
-## The grammar in brief (read computing/sanity/README.md before writing rules)
+## The grammar in brief (read utilities/sanity/README.md before writing rules)
 
 A config has `layer_name`, `sheet_names` (the workbook sheets it validates;
 omit it when no rule applies to excel), `table_rules` and `column_rules`.
@@ -109,7 +109,7 @@ Things the grammar doesn't catch, which have bitten before:
 ## 1. Learn what the pipeline actually writes
 
 Read, for the config's layer:
-- the config itself (`computing/sanity/configs/<stem>.yaml`);
+- the config itself (`utilities/sanity/configs/<stem>.yaml`);
 - the pipeline code that names the output fields — usually both a local
   (`*_local.py`) and a GEE version, since prod layers can come from either and
   may carry leftovers like a GEE `sum` field;
@@ -242,7 +242,7 @@ mutation results, real data problems found (with row ids), and anything the
 config can't catch (Excel zero-filling, cross-field gaps). When a rule fails on
 real data because the data is wrong, keep the rule strict and report the data;
 don't loosen rules to make prod pass. Run the unit tests
-(`python -m unittest discover -s computing/sanity/tests -t .`), which load
+(`python -m unittest discover -s utilities/sanity/tests -t .`), which load
 every config. Show the diff. Commit only the config files, and only when the
 user asks — the branch may have unrelated work in progress.
 

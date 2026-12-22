@@ -15,10 +15,10 @@ table_rules:
     applies_to: excel
     require_all: [mws_id, "*_count_*"]
 
-  # India's bounding box.
+  # India's bounding box. lat/lon are text on the GEE path.
   - name: location_in_india
     applies_to: vector
-    expression: "6 <= lat <= 38 and 68 <= lon <= 98"
+    expression: "6 <= lat.astype('float') <= 38 and 68 <= lon.astype('float') <= 98"
 
   # Rupees, rounding tolerance 1; -1 means missing.
   - name: expenditure_sum

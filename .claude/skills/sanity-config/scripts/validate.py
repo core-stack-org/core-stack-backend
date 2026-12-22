@@ -19,15 +19,13 @@ import pandas as pd
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO_DIR = SKILL_DIR.parents[2]
-CONFIG_DIR = REPO_DIR / "computing" / "sanity" / "configs"
+CONFIG_DIR = REPO_DIR / "utilities" / "sanity" / "configs"
 DEFAULT_CACHE = Path.home() / ".cache" / "core-stack-sanity-latest"
 
-sys.path.insert(0, str(REPO_DIR / "computing" / "sanity"))
+sys.path.insert(0, str(REPO_DIR))
 logging.disable(logging.CRITICAL)
-from engine import validate_frame  # noqa: E402
-from report import format_report  # noqa: E402
-from run_validation import _resolve_sheet_name, read_layer  # noqa: E402
-from schema import ConfigError, load_config  # noqa: E402
+from utilities.sanity.base import ConfigError, load_config  # noqa: E402
+from utilities.sanity.run_validation import format_report, read_layer, resolve_sheet_name, validate_frame  # noqa: E402
 
 # The API lowercases Excel headers, so match id columns case-insensitively.
 UID_COLUMNS = ("uid", "mws_id", "mws uid")
@@ -64,19 +62,12 @@ def load_frames(tehsil_dir: Path, stem: str, config):
     if "excel" in config.forms and workbook.is_file():
         sheets = read_workbook(workbook)
         try:
-            sheet = _resolve_sheet_name(_SheetNames(list(sheets)), stem, config, None)
+            sheet = resolve_sheet_name(list(sheets), stem, config)
         except ValueError:
             sheet = None
         if sheet is not None:
             excel_df = sheets[sheet].copy()
     return vector_df, excel_df
-
-
-class _SheetNames:
-    """What _resolve_sheet_name needs from a workbook: its sheet names."""
-
-    def __init__(self, names):
-        self.sheet_names = names
 
 
 _WORKBOOKS: dict = {}

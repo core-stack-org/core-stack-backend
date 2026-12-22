@@ -1,4 +1,4 @@
-# Which prod vector layer each sanity config (computing/sanity/configs/<stem>.yaml)
+# Which prod vector layer each sanity config (utilities/sanity/configs/<stem>.yaml)
 # validates. Used by scripts/fetch_tehsil.py to pick the layer from a tehsil's
 # generated-layer catalog (metadata/generated_layer_urls.json).
 #
