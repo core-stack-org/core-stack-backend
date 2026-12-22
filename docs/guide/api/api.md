@@ -1950,6 +1950,7 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
 | `GET dpr_data/report-status-summary/` | No | Count of `DPR_Report` records grouped by workflow status |
 | `GET dpr_data/status-tracking/` | No | Global totals by status across all plans (no per-plan detail) |
 | `GET dpr_data/status-tracking-by-plan/` | Yes | Same breakdown as above, one row per plan; also supports `?plan_id=` for a single plan |
+| `GET dpr_data/demands-dashboard/` | No | `PlanDemandSummary` (`dpr_plan_demand_summary`) — multi-level segregated demands (overview, 5 sectors, gender %, ownership, approval status, and child map pins) |
 | `GET dpr_data/{id}/summary/` | No | All ODK models (counts only) |
 | `GET dpr_data/{id}/team-details/` | No | `PlanApp` |
 | `GET dpr_data/{id}/village-brief/` | No | `PlanApp` + `ODK_settlement` |
@@ -2114,6 +2115,143 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
 - **Error Responses**:
   - `400 Bad Request` — non-integer value passed for `plan_id`, `state_id`, `district_id`, `block_id`, or `organization_id`
   - `400 Bad Request` — `status` value not in `DEMAND_STATUS_CHOICES`
+
+---
+
+### Demands Dashboard
+
+- **URL**: `/api/v1/dpr_data/demands-dashboard/`
+- **Method**: GET
+- **Description**: Returns segregated demand counts across **All India, State, District, Tehsil, or Plan** levels in a single call — including overview totals, ownership split (`community` / `individual` / `unclassified`), demand nature (`new` / `maintenance`), workflow approval status (`pending` / `submitted` / `approved` / `rejected` / `reverted`), beneficiary gender (`female_pct`), 5-sector category breakdown, selectable `available_years`, and child `map_pins` with coordinates. Backed by the pre-aggregated `dpr_plan_demand_summary` rollup table (kept up to date on demand status updates, moderation edits/deletes, ODK syncs, and a nightly Celery Beat reconciliation task).
+- **Authentication**: `Authorization: Bearer <token>` or `X-API-Key: <key>`
+- **Query Parameters** (all optional):
+
+| Parameter | Type | Description |
+|---|---|---|
+| `state_id` | integer | Scope to a specific SOI state; `map_pins` returns districts |
+| `district_id` | integer | Scope to a specific SOI district; `map_pins` returns tehsils |
+| `tehsil_id` / `block_id` | integer | Scope to a specific SOI tehsil (`block_id` accepted as alias); `map_pins` returns plans |
+| `plan_id` | integer | Scope to a single plan (`map_pins.level` is `null`). Bypasses test/demo and CFPT exclusions |
+| `organization_id` | UUID | Filter to plans belonging to this partner organization |
+| `project_id` | integer | Filter to plans belonging to this project |
+| `years` | string | Comma-separated demand submission years for cumulative filtering (e.g. `years=2024,2025`), or `all` / omitted for all years |
+
+- **Drill-Down Scope & Map Pins**:
+
+| Filter Provided | `scope.level` | `map_pins.level` | Pin Coordinates Source |
+|---|---|---|---|
+| _(none)_ | `country` | `state` | `STATE_CENTROIDS` (fallback: avg plan lat/lon) |
+| `state_id` | `state` | `district` | `AVG(plan.latitude, plan.longitude)` in district |
+| `district_id` | `district` | `tehsil` | `AVG(plan.latitude, plan.longitude)` in tehsil |
+| `tehsil_id` / `block_id` | `tehsil` | `plan` | `plan.latitude`, `plan.longitude` (+ `coord_source`) |
+| `plan_id` | `plan` | `null` | `items: []` |
+
+- **Response**:
+  ```json
+  {
+    "scope": {
+      "level": "state",
+      "id": 34,
+      "name": "Odisha",
+      "parents": []
+    },
+    "filters_applied": {
+      "state_id": 34,
+      "district_id": null,
+      "tehsil_id": null,
+      "plan_id": null,
+      "organization_id": null,
+      "project_id": null,
+      "years": [2025, 2026]
+    },
+    "available_years": [2025, 2026],
+    "overview": {
+      "total_demands": 6763,
+      "plan_count": 310,
+      "ownership": {
+        "community": 1820,
+        "individual": 4510,
+        "unclassified": 433
+      },
+      "approval_status": {
+        "pending": 4912,
+        "submitted": 1765,
+        "approved": 86,
+        "rejected": 0,
+        "reverted": 0,
+        "approval_pct": 1.3
+      },
+      "demand_type": {
+        "new": 4620,
+        "maintenance": 2143
+      },
+      "gender": {
+        "female": 2410,
+        "male": 1980,
+        "other": 0,
+        "unknown": 2373,
+        "female_pct": 54.9
+      }
+    },
+    "by_category": [
+      {
+        "key": "groundwater_recharge",
+        "label": "Groundwater Recharge",
+        "total": 1162,
+        "pending": 430,
+        "submitted": 500,
+        "approved": 232,
+        "rejected": 0,
+        "reverted": 0,
+        "approval_pct": 20.0,
+        "new": 720,
+        "maintenance": 442,
+        "ownership": { "community": 700, "individual": 462, "unclassified": 0 },
+        "gender": { "female": 442, "male": 720, "other": 0, "unknown": 0, "female_pct": 38.0 }
+      }
+    ],
+    "map_pins": {
+      "level": "district",
+      "items": [
+        {
+          "id": 45,
+          "name": "Dhenkanal",
+          "lat": 20.66,
+          "lon": 85.59,
+          "total_demands": 1419,
+          "pending": 910,
+          "submitted": 420,
+          "approved": 89,
+          "rejected": 0,
+          "reverted": 0,
+          "plan_count": 19
+        }
+      ]
+    }
+  }
+  ```
+- **5-Sector Category Mapping**:
+  - `groundwater_recharge` — `ODK_groundwater` (new) + `GW_maintenance` (maintenance)
+  - `irrigation` — `ODK_agri` (new) + `Agri_maintenance` (maintenance)
+  - `surface_water_maint` — `SWB_maintenance` + `SWB_RS_maintenance` (maintenance)
+  - `agrohorticulture` — `ODK_agrohorticulture` (new)
+  - `livelihood` — `ODK_livelihood` (new: livestock, fisheries, plantations from the livelihood form, kitchen garden)
+- **Notes**:
+  - **Approval status semantics**: `pending` reflects demands raised awaiting submission; `submitted` and `approved` are reported individually on their own terms (not cumulatively folded). `approval_pct = round(approved / total * 100, 1)`.
+  - **Year filtering**: Based on each demand's ODK `submission_time` (in `Asia/Kolkata`, falling back to `PlanApp.created_at` when missing). `available_years` ignores the active `years` filter so the UI always receives all selectable year pills for the current geo/org scope.
+  - **Gender percentage**: `female_pct` is computed over known-gender demands (`female / (female + male + other) * 100`), or `null` if no demands in that bucket have gender recorded.
+  - **Exclusions**: Only `enabled=True` plans are included; test/demo plans and the CFPT organization are excluded unless an explicit `plan_id` is passed. Soft-deleted (`is_deleted=True`) and ODK-rejected (`status_re='rejected'`) records are excluded.
+- **Examples**:
+  ```
+  GET /api/v1/dpr_data/demands-dashboard/
+  GET /api/v1/dpr_data/demands-dashboard/?state_id=34
+  GET /api/v1/dpr_data/demands-dashboard/?state_id=17&years=2025,2026
+  GET /api/v1/dpr_data/demands-dashboard/?district_id=45&organization_id=3f2b8c1e-5d4a-4e7b-9a10-2c6d8e9f0a11
+  GET /api/v1/dpr_data/demands-dashboard/?tehsil_id=123
+  GET /api/v1/dpr_data/demands-dashboard/?plan_id=1574
+  ```
+- **Error Responses**:
+  - `400 Bad Request` — non-integer value for `state_id`, `district_id`, `tehsil_id`/`block_id`, `plan_id`, or `project_id`; invalid UUID for `organization_id`; or invalid/out-of-range `years` token
 
 ---
 
