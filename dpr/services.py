@@ -13,6 +13,7 @@ from .models import (
     DEMAND_STATUS_CHOICES,
     DPR_STATUS_CHOICES,
     DPR_Report,
+    DPRStatusHistory,
     Agri_maintenance,
     GW_maintenance,
     ODK_agri,
@@ -1344,6 +1345,8 @@ def get_dpr_report_status(plan_id):
         "dpr_report_id": report.dpr_report_id,
         "plan_id": plan_id,
         "status": report.status,
+        "generation_status": report.generation_status,
+        "review_status": report.review_status,
         "submitted_breakdown": {
             "resources_submitted": _count_by_status(
                 RESOURCE_TYPE_MAP, plan_id, "SUBMITTED"
@@ -1369,25 +1372,27 @@ def _bulk_update_group(type_map, plan_id, new_status):
 
 def get_dpr_report_status_summary(filters=None):
     """
-    Returns counts of DPR_Report records grouped by status, with optional
-    geo/org filtering through the related PlanApp.
+    Returns counts of generated DPR_Report records grouped by workflow status,
+    with optional geo/org filtering through the related PlanApp.
     Test/demo plans and the CFPT organisation are always excluded.
+    Only reports with generation_status='GENERATED' are included.
 
-    Cumulative funnel semantics:
-      - GENERATED = all reports that have finished generation (GENERATED +
-        legacy COMPLETED + SUBMITTED + APPROVED + REVERTED + REJECTED)
-      - SUBMITTED = SUBMITTED + APPROVED (cannot be approved without submission)
+    Semantics:
+      - GENERATED = all generated reports (cumulative; equals total)
+      - COMPLETED = generated reports not yet reviewed (review_status is None)
+      - SUBMITTED = review_status in (SUBMITTED, APPROVED) (cumulative)
+      - APPROVED / REVERTED / REJECTED = exact counts on review_status
     """
     from django.db.models import Count, Q
 
     filters = filters or {}
 
     qs = (
-        DPR_Report.objects.exclude(
+        DPR_Report.objects.filter(generation_status="GENERATED")
+        .exclude(
             Q(plan_id__plan__icontains="test") | Q(plan_id__plan__icontains="demo")
         )
         .exclude(plan_id__organization_id=CFPT_ORG_ID)
-        .exclude(status="GENERATING")
     )
     if filters.get("state_id"):
         qs = qs.filter(plan_id__state_soi_id=filters["state_id"])
@@ -1398,22 +1403,22 @@ def get_dpr_report_status_summary(filters=None):
     if filters.get("organization_id"):
         qs = qs.filter(plan_id__organization_id=filters["organization_id"])
 
-    rows = qs.values("status").annotate(count=Count("dpr_report_id"))
-    breakdown = {row["status"]: row["count"] for row in rows}
+    rows = qs.values("review_status").annotate(count=Count("dpr_report_id"))
+    review_counts = {row["review_status"]: row["count"] for row in rows}
+    total = sum(review_counts.values())
 
-    result = {st: breakdown.get(st, 0) for st, _ in DPR_STATUS_CHOICES}
-    result["SUBMITTED"] = breakdown.get("SUBMITTED", 0) + breakdown.get("APPROVED", 0)
-    result["GENERATED"] = (
-        breakdown.get("GENERATED", 0)
-        + breakdown.get("COMPLETED", 0)
-        + breakdown.get("SUBMITTED", 0)
-        + breakdown.get("APPROVED", 0)
-        + breakdown.get("REVERTED", 0)
-        + breakdown.get("REJECTED", 0)
+    result = {st: 0 for st, _ in DPR_STATUS_CHOICES}
+    result["GENERATED"] = total
+    result["COMPLETED"] = review_counts.get(None, 0)
+    result["SUBMITTED"] = review_counts.get("SUBMITTED", 0) + review_counts.get(
+        "APPROVED", 0
     )
+    result["APPROVED"] = review_counts.get("APPROVED", 0)
+    result["REVERTED"] = review_counts.get("REVERTED", 0)
+    result["REJECTED"] = review_counts.get("REJECTED", 0)
 
     return {
-        "total": sum(breakdown.values()),
+        "total": total,
         "breakdown": result,
     }
 
@@ -1468,8 +1473,9 @@ def patch_dpr_report_status(plan_id, payload, user):
     if demands_status:
         _bulk_update_group(DEMAND_TYPE_MAP, plan_id, demands_status)
 
+    old_review_status = report.review_status
     if new_status:
-        report.status = new_status
+        report.review_status = new_status
 
         plan = report.plan_id
         plan_fields = []
@@ -1488,7 +1494,18 @@ def patch_dpr_report_status(plan_id, payload, user):
 
     report.last_updated_at = timezone.now()
     report.last_updated_by = user
-    report.save(update_fields=["status", "last_updated_at", "last_updated_by"])
+    report.save(
+        update_fields=["review_status", "status", "last_updated_at", "last_updated_by"]
+    )
+
+    if new_status and new_status != old_review_status:
+        DPRStatusHistory.objects.create(
+            report=report,
+            old_status=old_review_status,
+            new_status=new_status,
+            changed_by=user if getattr(user, "is_authenticated", False) else None,
+            source="api",
+        )
 
     if demands_status or new_status == "SUBMITTED":
         from .demand_summary import safe_refresh_plan_demand_summary
@@ -1499,6 +1516,8 @@ def patch_dpr_report_status(plan_id, payload, user):
         "dpr_report_id": report.dpr_report_id,
         "plan_id": plan_id,
         "status": report.status,
+        "generation_status": report.generation_status,
+        "review_status": report.review_status,
         "submitted_breakdown": {
             "resources_submitted": _count_by_status(
                 RESOURCE_TYPE_MAP, plan_id, "SUBMITTED"

@@ -2,11 +2,14 @@ from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.db import connection
-from django.test import TestCase
+from django.contrib.admin.sites import AdminSite
+from django.core.management import call_command
+from django.db import IntegrityError, connection, transaction
+from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIRequestFactory
 
+from dpr.admin import DPRReportAdmin
 from dpr.api import dpr_demands_dashboard, dpr_livestock, dpr_settlements
 from dpr.demand_summary import (
     backfill_agrohorticulture_submission_time,
@@ -17,6 +20,7 @@ from dpr.demand_summary import (
 from dpr.models import (
     Agri_maintenance,
     DPR_Report,
+    DPRStatusHistory,
     GW_maintenance,
     ODK_agri,
     ODK_agrohorticulture,
@@ -31,8 +35,10 @@ from dpr.services import (
     get_dpr_report_status,
     get_dpr_report_status_summary,
     get_dpr_status_tracking,
+    patch_dpr_report_status,
     update_demand_status,
 )
+from dpr.tasks import get_or_generate_dpr
 from geoadmin.models import DistrictSOI, StateSOI, TehsilSOI
 from moderation.views import SubmissionsOfPlan
 from organization.models import Organization
@@ -512,9 +518,34 @@ class DemandsSummaryAndPerfTests(TestCase):
         DPR_Report.objects.create(
             plan_id=gen_plan, plan_name=gen_plan.plan, status="GENERATING"
         )
-        # COMPLETED stays COMPLETED on single-plan lookup
+        # COMPLETED stays COMPLETED on single-plan lookup, with split fields
         single = get_dpr_report_status(self.plan1.id)
         self.assertEqual(single["status"], "COMPLETED")
+        self.assertEqual(single["generation_status"], "GENERATED")
+        self.assertIsNone(single["review_status"])
+
+        approved_single = get_dpr_report_status(self.plan2.id)
+        self.assertEqual(approved_single["status"], "APPROVED")
+        self.assertEqual(approved_single["generation_status"], "GENERATED")
+        self.assertEqual(approved_single["review_status"], "APPROVED")
+
+        # FAILED row is also excluded from summary
+        failed_plan = PlanApp.objects.create(
+            plan="Plan Failed",
+            project=self.project,
+            organization=self.org,
+            state_soi=self.state,
+            district_soi=self.district1,
+            tehsil_soi=self.tehsil1,
+            village_name="Failed",
+            gram_panchayat="GP",
+            created_by=self.user,
+        )
+        DPR_Report.objects.create(
+            plan_id=failed_plan,
+            plan_name=failed_plan.plan,
+            generation_status="FAILED",
+        )
 
         summary = get_dpr_report_status_summary({"state_id": self.state.id})
         self.assertNotIn("PENDING", summary["breakdown"])
@@ -525,3 +556,100 @@ class DemandsSummaryAndPerfTests(TestCase):
         self.assertEqual(summary["breakdown"]["APPROVED"], 1)
         self.assertEqual(summary["breakdown"]["REJECTED"], 0)
         self.assertEqual(summary["breakdown"]["REVERTED"], 0)
+
+    def test_regeneration_preserves_review_status_and_handles_failure(self):
+        report = DPR_Report.objects.create(
+            plan_id=self.plan1,
+            plan_name=self.plan1.plan,
+            generation_status="GENERATED",
+            review_status="APPROVED",
+        )
+        self.assertEqual(report.status, "APPROVED")
+
+        with (
+            patch("dpr.tasks.sync_odk_to_csdb"),
+            patch("dpr.tasks.generate_dpr_pdf", return_value=b"%PDF"),
+            patch("dpr.tasks.upload_dpr_to_s3", return_value="https://s3/new.pdf"),
+        ):
+            updated, was_regen = get_or_generate_dpr(
+                self.plan1, regenerate=True, language="en"
+            )
+        self.assertTrue(was_regen)
+        updated.refresh_from_db()
+        self.assertEqual(updated.generation_status, "GENERATED")
+        self.assertEqual(updated.review_status, "APPROVED")
+        self.assertEqual(updated.status, "APPROVED")
+
+        # Failure during regeneration marks generation_status=FAILED but preserves APPROVED
+        with (
+            patch("dpr.tasks.sync_odk_to_csdb"),
+            patch("dpr.tasks.generate_dpr_pdf", side_effect=RuntimeError("boom")),
+        ):
+            with self.assertRaises(RuntimeError):
+                get_or_generate_dpr(self.plan1, regenerate=True, language="en")
+
+        updated.refresh_from_db()
+        self.assertEqual(updated.generation_status, "FAILED")
+        self.assertEqual(updated.review_status, "APPROVED")
+        self.assertEqual(updated.status, "APPROVED")
+
+    def test_dpr_status_history_and_one_to_one_and_backfill(self):
+        report = DPR_Report.objects.create(
+            plan_id=self.plan1,
+            plan_name=self.plan1.plan,
+            generation_status="GENERATED",
+        )
+
+        # OneToOne constraint prevents duplicate reports per plan
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                DPR_Report.objects.create(
+                    plan_id=self.plan1, plan_name=self.plan1.plan
+                )
+
+        # API patch records history (None -> SUBMITTED -> APPROVED)
+        res1, err1 = patch_dpr_report_status(
+            self.plan1.id, {"status": "SUBMITTED"}, self.user
+        )
+        self.assertIsNone(err1)
+        self.assertEqual(res1["review_status"], "SUBMITTED")
+        self.assertEqual(res1["status"], "SUBMITTED")
+
+        res2, err2 = patch_dpr_report_status(
+            self.plan1.id, {"status": "APPROVED"}, self.user
+        )
+        self.assertIsNone(err2)
+        self.assertEqual(res2["review_status"], "APPROVED")
+
+        # Admin save_model records history when review_status is reverted/changed
+        admin_obj = DPRReportAdmin(DPR_Report, AdminSite())
+        req = RequestFactory().post("/admin/dpr/dpr_report/")
+        req.user = self.user
+        report.refresh_from_db()
+        report.review_status = "REVERTED"
+        admin_obj.save_model(req, report, form=None, change=True)
+
+        history = list(
+            DPRStatusHistory.objects.filter(report=report)
+            .order_by("id")
+            .values_list("old_status", "new_status", "source", "changed_by_id")
+        )
+        self.assertEqual(
+            history,
+            [
+                (None, "SUBMITTED", "api", self.user.id),
+                ("SUBMITTED", "APPROVED", "api", self.user.id),
+                ("APPROVED", "REVERTED", "admin", self.user.id),
+            ],
+        )
+
+        # Backfill command populates generation_status & review_status from legacy rows
+        r2 = DPR_Report.objects.create(plan_id=self.plan2, plan_name=self.plan2.plan)
+        DPR_Report.objects.filter(pk=r2.pk).update(
+            status="APPROVED", generation_status="GENERATED", review_status=None
+        )
+        call_command("backfill_dpr_report_statuses")
+        r2.refresh_from_db()
+        self.assertEqual(r2.generation_status, "GENERATED")
+        self.assertEqual(r2.review_status, "APPROVED")
+        self.assertEqual(r2.status, "APPROVED")

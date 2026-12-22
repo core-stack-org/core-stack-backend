@@ -215,9 +215,9 @@ def generate_dpr_demand_overview_csv(report_date=None):
         .exclude(plan_id__organization_id=CFPT_ORG_ID)
         .aggregate(
             submitted=Count(
-                "dpr_report_id", filter=Q(status__in=["SUBMITTED", "APPROVED"])
+                "dpr_report_id", filter=Q(review_status__in=["SUBMITTED", "APPROVED"])
             ),
-            approved=Count("dpr_report_id", filter=Q(status="APPROVED")),
+            approved=Count("dpr_report_id", filter=Q(review_status="APPROVED")),
         )
     )
 

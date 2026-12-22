@@ -16,6 +16,7 @@ from dpr.mapping import classify_demand_type
 from dpr.models import (
     Agri_maintenance,
     DPR_Report,
+    DPRStatusHistory,
     GW_maintenance,
     ODK_agri,
     ODK_groundwater,
@@ -1542,13 +1543,34 @@ class PlanViewSet(viewsets.ModelViewSet):
 
         updated_instance = update_serializer.save()
 
-        # If is_dpr_approved just flipped to True, mirror that onto DPR_Report.status
+        # If is_dpr_approved just flipped to True, mirror that onto DPR_Report.review_status
         if not was_approved and updated_instance.is_dpr_approved:
-            DPR_Report.objects.filter(plan_id=updated_instance.pk).update(
-                status="APPROVED",
-                last_updated_at=timezone.now(),
-                last_updated_by=request.user,
-            )
+            report = DPR_Report.objects.filter(plan_id=updated_instance.pk).first()
+            if report is not None:
+                old_review_status = report.review_status
+                report.review_status = "APPROVED"
+                report.last_updated_at = timezone.now()
+                report.last_updated_by = (
+                    request.user
+                    if getattr(request.user, "is_authenticated", False)
+                    else None
+                )
+                report.save(
+                    update_fields=[
+                        "review_status",
+                        "status",
+                        "last_updated_at",
+                        "last_updated_by",
+                    ]
+                )
+                if old_review_status != "APPROVED":
+                    DPRStatusHistory.objects.create(
+                        report=report,
+                        old_status=old_review_status,
+                        new_status="APPROVED",
+                        changed_by=report.last_updated_by,
+                        source="plan_sync",
+                    )
 
         response_data = {
             "plan_data": PlanAppSerializer(updated_instance).data,

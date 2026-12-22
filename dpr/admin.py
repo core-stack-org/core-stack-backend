@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils import timezone
 from django.utils.html import format_html
 
 from .models import (
@@ -16,6 +17,7 @@ from .models import (
     ODK_agrohorticulture,
     Overpass_Block_Details,
     DPR_Report,
+    DPRStatusHistory,
 )
 
 
@@ -1171,6 +1173,44 @@ class OverpassBlockDetailsAdmin(admin.ModelAdmin):
     )
 
 
+class DPRStatusHistoryInline(admin.TabularInline):
+    model = DPRStatusHistory
+    extra = 0
+    can_delete = False
+    readonly_fields = ["old_status", "new_status", "changed_by", "changed_at", "source"]
+    ordering = ["-changed_at", "-id"]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DPRStatusHistory)
+class DPRStatusHistoryAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "report",
+        "old_status",
+        "new_status",
+        "changed_by",
+        "source",
+        "changed_at",
+    ]
+    list_filter = ["source", "old_status", "new_status", "changed_at"]
+    search_fields = ["report__plan_name", "report__plan_id__plan", "changed_by__email"]
+    readonly_fields = [
+        "report",
+        "old_status",
+        "new_status",
+        "changed_by",
+        "source",
+        "changed_at",
+    ]
+    ordering = ["-changed_at", "-id"]
+
+    def has_add_permission(self, request):
+        return False
+
+
 @admin.register(DPR_Report)
 class DPRReportAdmin(admin.ModelAdmin):
     list_display = [
@@ -1179,21 +1219,54 @@ class DPRReportAdmin(admin.ModelAdmin):
         "plan_name",
         "organization_name",
         "project_name",
+        "generation_status",
+        "review_status",
         "status",
         "dpr_generated_at",
         "created_at",
         "s3_link",
     ]
-    list_filter = ["status", "created_at", "dpr_generated_at", "plan_id__organization"]
+    list_filter = [
+        "generation_status",
+        "review_status",
+        "status",
+        "created_at",
+        "dpr_generated_at",
+        "plan_id__organization",
+    ]
     search_fields = ["plan_name", "plan_id__plan", "plan_id__organization__name", "plan_id__project__name"]
     readonly_fields = [
         "dpr_report_id",
+        "status",
         "created_at",
         "dpr_generated_at",
         "s3_link_display",
     ]
+    inlines = [DPRStatusHistoryInline]
     ordering = ["-created_at"]
     date_hierarchy = "created_at"
+
+    def save_model(self, request, obj, form, change):
+        old_review_status = None
+        if change and obj.pk:
+            old_review_status = (
+                DPR_Report.objects.filter(pk=obj.pk)
+                .values_list("review_status", flat=True)
+                .first()
+            )
+        review_changed = old_review_status != obj.review_status
+        if review_changed:
+            obj.last_updated_at = timezone.now()
+            obj.last_updated_by = request.user
+        super().save_model(request, obj, form, change)
+        if review_changed:
+            DPRStatusHistory.objects.create(
+                report=obj,
+                old_status=old_review_status,
+                new_status=obj.review_status,
+                changed_by=request.user,
+                source="admin",
+            )
 
     def s3_link(self, obj):
         if obj.dpr_report_s3_url:
@@ -1243,7 +1316,13 @@ class DPRReportAdmin(admin.ModelAdmin):
         (
             "DPR Details",
             {
-                "fields": ("status", "s3_link_display", "dpr_generated_at"),
+                "fields": (
+                    "generation_status",
+                    "review_status",
+                    "status",
+                    "s3_link_display",
+                    "dpr_generated_at",
+                ),
             },
         ),
         (

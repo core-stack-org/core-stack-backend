@@ -24,33 +24,49 @@ logger = setup_logger(__name__)
 def get_or_generate_dpr(plan, regenerate=False, language="en"):
     dpr_report, created = DPR_Report.objects.get_or_create(
         plan_id=plan,
-        defaults={"plan_name": plan.plan, "status": "GENERATED"},
+        defaults={
+            "plan_name": plan.plan,
+            "generation_status": "GENERATING",
+            "review_status": None,
+        },
     )
     dpr_report_s3_url = f"https://dpr-resources.s3.ap-south-1.amazonaws.com/dpr-reports/{plan.id}_{plan.plan}_{language}.pdf"
     if not regenerate:
         s3_exists = check_dpr_exists_on_s3(dpr_report_s3_url)
-        if not created and not dpr_report.needs_regeneration() and s3_exists:
+        if (
+            not created
+            and dpr_report.generation_status == "GENERATED"
+            and not dpr_report.needs_regeneration()
+            and s3_exists
+        ):
             logger.info(
                 f"Using cached DPR for plan {plan.id} from S3: {dpr_report.dpr_report_s3_url}"
             )
             return dpr_report, False
 
     logger.info(f"Generating new DPR for plan {plan.id}")
-    dpr_report.status = "GENERATING"
-    dpr_report.save(update_fields=["status"])
-    sync_odk_to_csdb()
-    doc = generate_dpr_pdf(plan, language=language)
-    s3_url = upload_dpr_to_s3(doc, plan.id, plan.plan, language)
+    dpr_report.generation_status = "GENERATING"
+    dpr_report.save(update_fields=["generation_status"])
+    try:
+        sync_odk_to_csdb()
+        doc = generate_dpr_pdf(plan, language=language)
+        s3_url = upload_dpr_to_s3(doc, plan.id, plan.plan, language)
+    except Exception:
+        dpr_report.generation_status = "FAILED"
+        dpr_report.last_updated_at = timezone.now()
+        dpr_report.save(update_fields=["generation_status", "last_updated_at"])
+        raise
 
+    now = timezone.now()
     dpr_report.dpr_report_s3_url = s3_url
-    dpr_report.dpr_generated_at = timezone.now()
-    dpr_report.status = "COMPLETED"
-    dpr_report.last_updated_at = timezone.now()
+    dpr_report.dpr_generated_at = now
+    dpr_report.generation_status = "GENERATED"
+    dpr_report.last_updated_at = now
     dpr_report.save(
         update_fields=[
             "dpr_report_s3_url",
             "dpr_generated_at",
-            "status",
+            "generation_status",
             "last_updated_at",
         ]
     )

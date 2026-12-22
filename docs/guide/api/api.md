@@ -2001,10 +2001,10 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
   ```
 - **Notes**:
   - All statuses from `DPR_STATUS_CHOICES` (`GENERATED`, `COMPLETED`, `SUBMITTED`, `APPROVED`, `REVERTED`, `REJECTED`) are always present in `breakdown`, even if their count is `0`.
-  - Transient `GENERATING` rows (in-progress or failed mid-generation) are excluded, so `total` equals `breakdown["GENERATED"]`.
-  - `GENERATED` is cumulative — it counts every report that has completed generation (`GENERATED`, `COMPLETED`, `SUBMITTED`, `APPROVED`, `REVERTED`, and `REJECTED`, since a report must be generated before transitioning to those states).
-  - `COMPLETED` is the count of reports currently in `COMPLETED` state (PDF generated, not yet submitted).
-  - `SUBMITTED` is cumulative (`SUBMITTED + APPROVED`) — a report cannot be approved without prior submission.
+  - Only reports with `generation_status = "GENERATED"` are included (in-progress `GENERATING` and `FAILED` rows are excluded), so `total` equals `breakdown["GENERATED"]`.
+  - `GENERATED` is cumulative — it counts every report that has completed PDF generation, regardless of `review_status`.
+  - `COMPLETED` is the count of generated reports with `review_status = null` (PDF generated, not yet submitted/reviewed).
+  - `SUBMITTED` is cumulative (`review_status` in `SUBMITTED`, `APPROVED`) — a report cannot be approved without prior submission.
 - **Error Responses**:
   - `400 Bad Request` — non-integer value passed for any filter parameter
 
@@ -2337,6 +2337,8 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
   "dpr_report_id": 12,
   "plan_id": 42,
   "status": "SUBMITTED",
+  "generation_status": "GENERATED",
+  "review_status": "SUBMITTED",
   "submitted_breakdown": {
     "resources_submitted": 25,
     "demands_submitted": 10
@@ -2348,6 +2350,8 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
 }
 ```
 
+- `generation_status` tracks PDF generation (`GENERATING` | `GENERATED` | `FAILED`) independently of `review_status` (`null` | `SUBMITTED` | `APPROVED` | `REJECTED` | `REVERTED`), so regenerating a PDF never overwrites an existing approval.
+- `status` is kept synced for backward compatibility (`review_status` if set, otherwise `"COMPLETED"` when `generation_status == "GENERATED"`, else `generation_status`).
 - `submitted_breakdown` is always present regardless of current status — it shows how many resource and demand records are in `SUBMITTED` state across all ODK models for this plan.
 
 **Error**: `404 Not Found` — DPR report has not been generated for this plan yet.
@@ -2396,6 +2400,8 @@ Approve the DPR without touching individual records:
   "dpr_report_id": 12,
   "plan_id": 42,
   "status": "SUBMITTED",
+  "generation_status": "GENERATED",
+  "review_status": "SUBMITTED",
   "submitted_breakdown": {
     "resources_submitted": 25,
     "demands_submitted": 10

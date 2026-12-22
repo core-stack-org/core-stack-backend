@@ -5,6 +5,21 @@ from django.utils import timezone
 from plans.models import PlanApp
 from users.models import User
 
+DPR_GENERATION_STATUS_CHOICES = [
+    ("GENERATING", "GENERATING"),
+    ("GENERATED", "GENERATED"),
+    ("FAILED", "FAILED"),
+]
+
+DPR_REVIEW_STATUS_CHOICES = [
+    ("SUBMITTED", "SUBMITTED"),
+    ("APPROVED", "APPROVED"),
+    ("REVERTED", "REVERTED"),
+    ("REJECTED", "REJECTED"),
+]
+
+DPR_REVIEW_STATUS_VALUES = {choice[0] for choice in DPR_REVIEW_STATUS_CHOICES}
+
 DPR_STATUS_CHOICES = [
     ("GENERATED", "GENERATED"),
     ("COMPLETED", "COMPLETED"),
@@ -715,7 +730,7 @@ class Overpass_Block_Details(models.Model):
 
 class DPR_Report(models.Model):
     dpr_report_id = models.AutoField(primary_key=True)
-    plan_id = models.ForeignKey(PlanApp, on_delete=models.CASCADE)
+    plan_id = models.OneToOneField(PlanApp, on_delete=models.CASCADE)
     plan_name = models.TextField()
     dpr_report_s3_url = models.TextField(null=True, blank=True)
     dpr_generated_at = models.DateTimeField(null=True, blank=True)
@@ -727,8 +742,22 @@ class DPR_Report(models.Model):
         blank=True,
         related_name="dpr_report_created_by",
     )
+    generation_status = models.CharField(
+        max_length=32,
+        choices=DPR_GENERATION_STATUS_CHOICES,
+        default="GENERATED",
+        db_index=True,
+    )
+    review_status = models.CharField(
+        max_length=32,
+        choices=DPR_REVIEW_STATUS_CHOICES,
+        null=True,
+        blank=True,
+        default=None,
+        db_index=True,
+    )
     status = models.CharField(
-        max_length=255, choices=DPR_STATUS_CHOICES, default="GENERATED"
+        max_length=255, choices=DPR_STATUS_CHOICES, default="COMPLETED"
     )
     last_updated_at = models.DateTimeField(null=True, blank=True)
     last_updated_by = models.ForeignKey(
@@ -746,6 +775,35 @@ class DPR_Report(models.Model):
 
     def __str__(self) -> str:
         return f"{self.plan_name} - {self.dpr_report_id}"
+
+    def _compute_legacy_status(self):
+        if self.review_status:
+            return self.review_status
+        if self.generation_status == "GENERATED":
+            return "COMPLETED"
+        return self.generation_status or "GENERATED"
+
+    def save(self, *args, **kwargs):
+        # Backwards-compat for callers creating DPR_Report(status="APPROVED" / "GENERATING")
+        if self._state.adding:
+            if self.review_status is None and self.status in DPR_REVIEW_STATUS_VALUES:
+                self.review_status = self.status
+            elif (
+                self.generation_status == "GENERATED"
+                and self.status in {"GENERATING", "FAILED"}
+            ):
+                self.generation_status = self.status
+
+        self.status = self._compute_legacy_status()
+
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            uf = set(update_fields)
+            if "generation_status" in uf or "review_status" in uf:
+                uf.add("status")
+                kwargs["update_fields"] = list(uf)
+
+        super().save(*args, **kwargs)
 
     @staticmethod
     def get_latest_change_time(plan_id):
@@ -783,6 +841,43 @@ class DPR_Report(models.Model):
         if not latest_change:
             return False
         return latest_change > self.dpr_generated_at
+
+
+class DPRStatusHistory(models.Model):
+    """Audit trail of DPR_Report review_status transitions."""
+
+    SOURCE_CHOICES = [
+        ("api", "API"),
+        ("admin", "Admin"),
+        ("plan_sync", "Plan Sync"),
+        ("task", "Task"),
+    ]
+
+    report = models.ForeignKey(
+        DPR_Report,
+        on_delete=models.CASCADE,
+        related_name="status_history",
+    )
+    old_status = models.CharField(max_length=32, null=True, blank=True)
+    new_status = models.CharField(max_length=32, null=True, blank=True)
+    changed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dpr_status_changes",
+    )
+    changed_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    source = models.CharField(max_length=32, choices=SOURCE_CHOICES, default="api")
+
+    class Meta:
+        verbose_name = "DPR Status History"
+        verbose_name_plural = "DPR Status History"
+        db_table = "dpr_status_history"
+        ordering = ["-changed_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"DPR#{self.report_id}: {self.old_status or 'NONE'} -> {self.new_status or 'NONE'}"
 
 
 def normalize_datetime(dt):
