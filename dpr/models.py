@@ -7,6 +7,7 @@ from users.models import User
 
 DPR_STATUS_CHOICES = [
     ("GENERATED", "GENERATED"),
+    ("COMPLETED", "COMPLETED"),
     ("SUBMITTED", "SUBMITTED"),
     ("APPROVED", "APPROVED"),
     ("REVERTED", "REVERTED"),

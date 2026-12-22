@@ -520,6 +520,7 @@ class DemandsSummaryAndPerfTests(TestCase):
         self.assertNotIn("PENDING", summary["breakdown"])
         self.assertEqual(summary["total"], 2)
         self.assertEqual(summary["breakdown"]["GENERATED"], 2)
+        self.assertEqual(summary["breakdown"]["COMPLETED"], 1)
         self.assertEqual(summary["breakdown"]["SUBMITTED"], 1)
         self.assertEqual(summary["breakdown"]["APPROVED"], 1)
         self.assertEqual(summary["breakdown"]["REJECTED"], 0)

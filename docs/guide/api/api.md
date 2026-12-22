@@ -1991,6 +1991,7 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
     "total": 150,
     "breakdown": {
       "GENERATED": 150,
+      "COMPLETED": 42,
       "SUBMITTED": 95,
       "APPROVED":  40,
       "REVERTED":  8,
@@ -1999,9 +2000,10 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
   }
   ```
 - **Notes**:
-  - All statuses from `DPR_STATUS_CHOICES` (`GENERATED`, `SUBMITTED`, `APPROVED`, `REVERTED`, `REJECTED`) are always present in `breakdown`, even if their count is `0`.
+  - All statuses from `DPR_STATUS_CHOICES` (`GENERATED`, `COMPLETED`, `SUBMITTED`, `APPROVED`, `REVERTED`, `REJECTED`) are always present in `breakdown`, even if their count is `0`.
   - Transient `GENERATING` rows (in-progress or failed mid-generation) are excluded, so `total` equals `breakdown["GENERATED"]`.
   - `GENERATED` is cumulative — it counts every report that has completed generation (`GENERATED`, `COMPLETED`, `SUBMITTED`, `APPROVED`, `REVERTED`, and `REJECTED`, since a report must be generated before transitioning to those states).
+  - `COMPLETED` is the count of reports currently in `COMPLETED` state (PDF generated, not yet submitted).
   - `SUBMITTED` is cumulative (`SUBMITTED + APPROVED`) — a report cannot be approved without prior submission.
 - **Error Responses**:
   - `400 Bad Request` — non-integer value passed for any filter parameter
