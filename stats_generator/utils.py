@@ -25,6 +25,78 @@ import time
 from . import local_layers
 from .sheet_names import EXCEL_SHEET_BY_KEY
 
+# Workspaces whose Excel writer reads another sheet from the workbook
+# (via writer.book). Prerequisites must run before dependents.
+WORKSPACE_DEPENDENCIES = {
+    "forest_fringes": ("lulc_vector",),
+    "tree_overall_vector": ("lulc_vector",),
+}
+
+
+def order_layers_for_dependencies(layers):
+    """
+    Stably order LayerInfo rows so prerequisite workspaces (e.g.
+    ``lulc_vector``) are always processed before workspaces that read their
+    sheets from the workbook (e.g. ``forest_fringes``,
+    ``tree_overall_vector``).
+    """
+    layers = list(layers)
+    if not layers:
+        return layers
+
+    by_ws = {}
+    ws_order = []
+    for layer in layers:
+        ws = layer["workspace"]
+        if ws not in by_ws:
+            by_ws[ws] = []
+            ws_order.append(ws)
+        by_ws[ws].append(layer)
+
+    ordered_ws = []
+    visited = set()
+
+    def visit(ws, stack):
+        if ws in visited or ws not in by_ws or ws in stack:
+            return
+        stack.add(ws)
+        for dep in WORKSPACE_DEPENDENCIES.get(ws, ()):
+            visit(dep, stack)
+        stack.remove(ws)
+        visited.add(ws)
+        ordered_ws.append(ws)
+
+    for ws in ws_order:
+        visit(ws, set())
+
+    ordered = []
+    for ws in ordered_ws:
+        ordered.extend(by_ws[ws])
+    return ordered
+
+
+def expand_dependent_workspaces(workspaces, available_workspaces=None):
+    """
+    Return the requested workspaces plus any transitive downstream dependents
+    declared in ``WORKSPACE_DEPENDENCIES`` (e.g. updating ``lulc_vector`` also
+    includes ``forest_fringes`` and ``tree_overall_vector``).
+    """
+    selected = list(dict.fromkeys(workspaces))
+    selected_set = set(selected)
+    changed = True
+    while changed:
+        changed = False
+        for ws, deps in sorted(WORKSPACE_DEPENDENCIES.items()):
+            if ws in selected_set:
+                continue
+            if available_workspaces is not None and ws not in available_workspaces:
+                continue
+            if any(dep in selected_set for dep in deps):
+                selected.append(ws)
+                selected_set.add(ws)
+                changed = True
+    return selected
+
 # Tehsil being processed; prefixed to every log line so runs over many
 # tehsils (or parallel workers) stay readable.
 _current_tehsil = contextvars.ContextVar("stats_tehsil", default="")
@@ -167,6 +239,7 @@ def get_vector_layer_geoserver(
     """
     if layers is None:
         layers = fetch_layers_for_excel_generation()
+    layers = order_layers_for_dependencies(layers)
     local_mode = layer_source is not None
     run_started = time.monotonic()
     tehsil_token = _current_tehsil.set(f"{state}/{district}/{block}")
@@ -187,7 +260,12 @@ def get_vector_layer_geoserver(
         os.makedirs(district_path, exist_ok=True)
         xlsx_file = os.path.join(district_path, f"{district}_{block}.xlsx")
 
-    workspaces_to_process = specific_sheets
+    if specific_sheets is None:
+        workspaces_to_process = None
+    elif isinstance(specific_sheets, str):
+        workspaces_to_process = {specific_sheets}
+    else:
+        workspaces_to_process = set(specific_sheets)
 
     # Handle existing sheets when adding specific workspaces
     results = []
@@ -818,8 +896,11 @@ def create_excel_for_forest_fringe(geojson_data, writer):
                             "area_under_tree_cover": area_under_tree_cover,
                         }
                     )
-                lulc_df = pd.DataFrame(lulc_rows)
-                df = df.merge(lulc_df, on="UID", how="left")
+                lulc_df = pd.DataFrame(
+                    lulc_rows, columns=["UID", "area_under_tree_cover"]
+                )
+                if "UID" in df.columns:
+                    df = df.merge(lulc_df, on="UID", how="left")
 
             else:
                 logger.warning("lulc_vector sheet not found")
@@ -1910,9 +1991,12 @@ def create_excel_for_overall_tree_change(data, xlsx_file, writer):
                     }
                 )
 
-            lulc_df = pd.DataFrame(lulc_rows)
+            lulc_df = pd.DataFrame(
+                lulc_rows, columns=["uid", "area_under_tree_cover"]
+            )
 
-            df = df.merge(lulc_df, on="uid", how="left")
+            if "uid" in df.columns:
+                df = df.merge(lulc_df, on="uid", how="left")
 
     except Exception as e:
         logger.exception("Error while reading lulc_vector sheet")
