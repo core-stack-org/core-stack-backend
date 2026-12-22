@@ -512,9 +512,9 @@ class DemandsSummaryAndPerfTests(TestCase):
         DPR_Report.objects.create(
             plan_id=gen_plan, plan_name=gen_plan.plan, status="GENERATING"
         )
-        # Legacy COMPLETED normalizes to GENERATED on single-plan lookup
+        # COMPLETED stays COMPLETED on single-plan lookup
         single = get_dpr_report_status(self.plan1.id)
-        self.assertEqual(single["status"], "GENERATED")
+        self.assertEqual(single["status"], "COMPLETED")
 
         summary = get_dpr_report_status_summary({"state_id": self.state.id})
         self.assertNotIn("PENDING", summary["breakdown"])

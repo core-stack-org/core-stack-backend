@@ -1340,11 +1340,10 @@ def get_dpr_report_status(plan_id):
         report = DPR_Report.objects.get(plan_id=plan_id)
     except DPR_Report.DoesNotExist:
         return None
-    normalized_status = "GENERATED" if report.status == "COMPLETED" else report.status
     return {
         "dpr_report_id": report.dpr_report_id,
         "plan_id": plan_id,
-        "status": normalized_status,
+        "status": report.status,
         "submitted_breakdown": {
             "resources_submitted": _count_by_status(
                 RESOURCE_TYPE_MAP, plan_id, "SUBMITTED"
