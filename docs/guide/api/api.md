@@ -1990,8 +1990,8 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
   {
     "total": 150,
     "breakdown": {
-      "PENDING":   42,
-      "SUBMITTED": 55,
+      "GENERATED": 147,
+      "SUBMITTED": 95,
       "APPROVED":  40,
       "REVERTED":  8,
       "REJECTED":  5
@@ -1999,8 +1999,10 @@ All endpoints accept `Authorization: Bearer <token>` **or** `X-API-Key: <key>`.
   }
   ```
 - **Notes**:
-  - All statuses from `DPR_STATUS_CHOICES` are always present in `breakdown`, even if their count is `0`.
-  - `total` is the sum of all status counts within the filtered scope.
+  - All statuses from `DPR_STATUS_CHOICES` (`GENERATED`, `SUBMITTED`, `APPROVED`, `REVERTED`, `REJECTED`) are always present in `breakdown`, even if their count is `0`.
+  - `GENERATED` is cumulative — it counts every report that has completed generation (including legacy `COMPLETED` rows as well as `SUBMITTED`, `APPROVED`, `REVERTED`, and `REJECTED` reports, since a report must be generated before transitioning to those states).
+  - `SUBMITTED` is cumulative (`SUBMITTED + APPROVED`) — a report cannot be approved without prior submission.
+  - `total` is the total number of `DPR_Report` records within the filtered scope (including any currently `GENERATING`).
 - **Error Responses**:
   - `400 Bad Request` — non-integer value passed for any filter parameter
 

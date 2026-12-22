@@ -1330,7 +1330,7 @@ def update_demand_status(plan_id, resource_type, resource_id, new_status):
 # DPR Report Workflow Status
 # ---------------------------------------------------------------------------
 
-# Statuses the frontend toggle is allowed to set (PENDING is system-only,
+# Statuses the frontend toggle is allowed to set (GENERATED is system-only,
 # REVERTED is excluded per product decision).
 ALLOWED_DPR_WORKFLOW_STATUSES = {"SUBMITTED", "APPROVED", "REJECTED"}
 
@@ -1340,10 +1340,11 @@ def get_dpr_report_status(plan_id):
         report = DPR_Report.objects.get(plan_id=plan_id)
     except DPR_Report.DoesNotExist:
         return None
+    normalized_status = "GENERATED" if report.status == "COMPLETED" else report.status
     return {
         "dpr_report_id": report.dpr_report_id,
         "plan_id": plan_id,
-        "status": report.status,
+        "status": normalized_status,
         "submitted_breakdown": {
             "resources_submitted": _count_by_status(
                 RESOURCE_TYPE_MAP, plan_id, "SUBMITTED"
@@ -1372,6 +1373,11 @@ def get_dpr_report_status_summary(filters=None):
     Returns counts of DPR_Report records grouped by status, with optional
     geo/org filtering through the related PlanApp.
     Test/demo plans and the CFPT organisation are always excluded.
+
+    Cumulative funnel semantics:
+      - GENERATED = all reports that have finished generation (GENERATED +
+        legacy COMPLETED + SUBMITTED + APPROVED + REVERTED + REJECTED)
+      - SUBMITTED = SUBMITTED + APPROVED (cannot be approved without submission)
     """
     from django.db.models import Count, Q
 
@@ -1394,6 +1400,14 @@ def get_dpr_report_status_summary(filters=None):
 
     result = {st: breakdown.get(st, 0) for st, _ in DPR_STATUS_CHOICES}
     result["SUBMITTED"] = breakdown.get("SUBMITTED", 0) + breakdown.get("APPROVED", 0)
+    result["GENERATED"] = (
+        breakdown.get("GENERATED", 0)
+        + breakdown.get("COMPLETED", 0)
+        + breakdown.get("SUBMITTED", 0)
+        + breakdown.get("APPROVED", 0)
+        + breakdown.get("REVERTED", 0)
+        + breakdown.get("REJECTED", 0)
+    )
 
     return {
         "total": sum(breakdown.values()),

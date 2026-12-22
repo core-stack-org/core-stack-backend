@@ -16,6 +16,7 @@ from dpr.demand_summary import (
 )
 from dpr.models import (
     Agri_maintenance,
+    DPR_Report,
     GW_maintenance,
     ODK_agri,
     ODK_agrohorticulture,
@@ -26,7 +27,12 @@ from dpr.models import (
     SWB_RS_maintenance,
     SWB_maintenance,
 )
-from dpr.services import get_dpr_status_tracking, update_demand_status
+from dpr.services import (
+    get_dpr_report_status,
+    get_dpr_report_status_summary,
+    get_dpr_status_tracking,
+    update_demand_status,
+)
 from geoadmin.models import DistrictSOI, StateSOI, TehsilSOI
 from moderation.views import SubmissionsOfPlan
 from organization.models import Organization
@@ -483,3 +489,23 @@ class DemandsSummaryAndPerfTests(TestCase):
         mod_page = SubmissionsOfPlan.get_settlement(self.plan1.id, page=1)
         self.assertEqual(mod_page["total_objects"], 5)
         self.assertEqual(len(mod_page["data"]), 5)
+
+    def test_dpr_report_status_summary_uses_cumulative_generated(self):
+        DPR_Report.objects.create(
+            plan_id=self.plan1, plan_name=self.plan1.plan, status="COMPLETED"
+        )
+        DPR_Report.objects.create(
+            plan_id=self.plan2, plan_name=self.plan2.plan, status="APPROVED"
+        )
+        # Legacy COMPLETED normalizes to GENERATED on single-plan lookup
+        single = get_dpr_report_status(self.plan1.id)
+        self.assertEqual(single["status"], "GENERATED")
+
+        summary = get_dpr_report_status_summary({"state_id": self.state.id})
+        self.assertNotIn("PENDING", summary["breakdown"])
+        self.assertEqual(summary["total"], 2)
+        self.assertEqual(summary["breakdown"]["GENERATED"], 2)
+        self.assertEqual(summary["breakdown"]["SUBMITTED"], 1)
+        self.assertEqual(summary["breakdown"]["APPROVED"], 1)
+        self.assertEqual(summary["breakdown"]["REJECTED"], 0)
+        self.assertEqual(summary["breakdown"]["REVERTED"], 0)

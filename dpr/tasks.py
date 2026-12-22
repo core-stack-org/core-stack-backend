@@ -24,7 +24,7 @@ logger = setup_logger(__name__)
 def get_or_generate_dpr(plan, regenerate=False, language="en"):
     dpr_report, created = DPR_Report.objects.get_or_create(
         plan_id=plan,
-        defaults={"plan_name": plan.plan, "status": "PENDING"},
+        defaults={"plan_name": plan.plan, "status": "GENERATING"},
     )
     dpr_report_s3_url = f"https://dpr-resources.s3.ap-south-1.amazonaws.com/dpr-reports/{plan.id}_{plan.plan}_{language}.pdf"
     if not regenerate:
@@ -44,7 +44,7 @@ def get_or_generate_dpr(plan, regenerate=False, language="en"):
 
     dpr_report.dpr_report_s3_url = s3_url
     dpr_report.dpr_generated_at = timezone.now()
-    dpr_report.status = "COMPLETED"
+    dpr_report.status = "GENERATED"
     dpr_report.last_updated_at = timezone.now()
     dpr_report.save(
         update_fields=[

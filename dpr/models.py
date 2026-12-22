@@ -6,7 +6,7 @@ from plans.models import PlanApp
 from users.models import User
 
 DPR_STATUS_CHOICES = [
-    ("PENDING", "PENDING"),
+    ("GENERATED", "GENERATED"),
     ("SUBMITTED", "SUBMITTED"),
     ("APPROVED", "APPROVED"),
     ("REVERTED", "REVERTED"),
@@ -727,7 +727,7 @@ class DPR_Report(models.Model):
         related_name="dpr_report_created_by",
     )
     status = models.CharField(
-        max_length=255, choices=DPR_STATUS_CHOICES, default="PENDING"
+        max_length=255, choices=DPR_STATUS_CHOICES, default="GENERATED"
     )
     last_updated_at = models.DateTimeField(null=True, blank=True)
     last_updated_by = models.ForeignKey(
