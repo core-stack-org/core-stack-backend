@@ -1753,16 +1753,18 @@ def create_excel_for_soge(soge_dfs, writer):
     logger.info(f"Excel file created for soge_vector")
 
 
+AQUIFER_CLASS_LABELS = {"Alluvium": "Alluvium", "Hard-Rock": "Hard Rock"}
+
+
 def create_excel_for_aquifer(data, writer):
     df_data = []
     features = data["features"]
 
     for feature in features:
         properties = feature["properties"]
-        if properties.get("aquifer_class", "") == "Hard-Rock":
-            aquifer_class = "Hard Rock"
-        else:
-            aquifer_class = "Alluvium"
+        aquifer_class = AQUIFER_CLASS_LABELS.get(
+            properties.get("aquifer_class"), "No Data"
+        )
         row = {
             "UID": properties.get("uid", ""),
             "area_in_ha": properties.get("area_in_ha", ""),
