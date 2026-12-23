@@ -15,15 +15,19 @@ Files, under drought/<region>/<version>/:
 """
 
 import logging
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
 from rasterio.warp import Resampling, calculate_default_transform, reproject
 from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
 
 from computing.drought.local import cropland, moisture, rainfall, rules, vegetation
-from computing.drought.local.config import ONSET_FIRST_WEEK, SEASON_LAST_WEEK
+from computing.drought.local.config import ONSET_FIRST_WEEK, SEASON_LAST_WEEK, Paths
 from computing.drought.local.grid import load_grid, lookup_index, pixel_lonlat
 from computing.drought.local.store import band_names, read_bands, read_tags, write_stack
 
@@ -40,39 +44,42 @@ SUMMARY_NAMES = ["weeks_none", "weeks_mild", "weeks_moderate", "weeks_severe", "
                  "windows_cloud_fallback"]
 
 
-def labels_file(paths, season):
+def labels_file(paths: Paths, season: int) -> Path:
     return paths.version_dir / "classified" / f"labels_{season}.tif"
 
 
-def summary_file(paths, season):
+def summary_file(paths: Paths, season: int) -> Path:
     return paths.version_dir / "classified" / f"summary_{season}.tif"
 
 
-def published_file(paths, season):
+def published_file(paths: Paths, season: int) -> Path:
     return paths.version_dir / "published" / f"drought_{season}.tif"
 
 
-def input_files(paths, season):
+def input_files(paths: Paths, season: int) -> list[Path]:
     return [rainfall.season_file(paths, season), cropland.normal_file(paths), cropland.share_file(paths, season),
             vegetation.vci_file(paths, season), moisture.mai_file(paths, season)]
 
 
-def inputs_ready(paths, season) -> bool:
+def inputs_ready(paths: Paths, season: int) -> bool:
     return all(p.is_file() for p in input_files(paths, season))
 
 
-def inputs_stamp(paths, season) -> str:
+def inputs_stamp(paths: Paths, season: int) -> str:
     """When each input was written. A season is classified again when any input is rewritten."""
     return ";".join(read_tags(p).get("written_at", "") for p in input_files(paths, season))
 
 
-def is_current(paths, season):
+def is_current(paths: Paths, season: int) -> bool:
     summary = summary_file(paths, season)
     return (summary.is_file() and published_file(paths, season).is_file()
             and read_tags(summary).get("inputs_written_at") == inputs_stamp(paths, season))
 
 
-def window_classes(onset, triggers, vci, mai, sown):
+def window_classes(
+    onset: nptypes.NDArray[Any], triggers: nptypes.NDArray[Any], vci: nptypes.NDArray[Any],
+    mai: nptypes.NDArray[Any], sown: nptypes.NDArray[Any],
+) -> nptypes.NDArray[Any]:
     """Each window's class (rules.NONE, MILD, MODERATE, SEVERE), shape (windows, ...): the 2020 rule
     on the windows that start in or after the onset week; earlier windows are NONE.
     onset: week or NaN; triggers, vci, mai: (windows, ...); sown: area sown, % of normal (...)."""
@@ -85,7 +92,11 @@ def window_classes(onset, triggers, vci, mai, sown):
     return np.stack(classes)
 
 
-def classify_arrays(onset, triggers, vci, mai, sown, crop, fallback, dry_total, dry_longest):
+def classify_arrays(
+    onset: nptypes.NDArray[Any], triggers: nptypes.NDArray[Any], vci: nptypes.NDArray[Any], mai: nptypes.NDArray[Any],
+    sown: nptypes.NDArray[Any], crop: nptypes.NDArray[Any], fallback: nptypes.NDArray[Any],
+    dry_total: nptypes.NDArray[Any], dry_longest: nptypes.NDArray[Any],
+) -> tuple[nptypes.NDArray[np.uint8], nptypes.NDArray[np.uint8]]:
     """onset (r, c) week or NaN; triggers, vci, mai, fallback: (windows, r, c); sown, crop: (r, c).
     Returns (labels (weeks 19-43, r, c), summary (len(SUMMARY_NAMES), r, c)), both uint8."""
     land = ~np.isnan(onset)
@@ -109,7 +120,7 @@ def classify_arrays(onset, triggers, vci, mai, sown, crop, fallback, dry_total, 
     return labels, np.clip(summary, 0, UINT8_NODATA).astype(np.uint8)
 
 
-def classify_season(paths, season, region) -> None:
+def classify_season(paths: Paths, season: int, region: Window) -> None:
     grid = load_grid(paths)
     chirps_transform, _, chirps_shape = rainfall.chirps_grid(paths)
     rain_path = rainfall.season_file(paths, season)
@@ -128,7 +139,7 @@ def classify_season(paths, season, region) -> None:
         row, col = lookup_index(lon, lat, chirps_transform, chirps_shape)
         outside = row < 0
 
-        def rain_at(name: str):
+        def rain_at(name: str) -> nptypes.NDArray[np.float64]:
             values = rain[name][np.clip(row, 0, None), np.clip(col, 0, None)].astype(np.float64)
             values[outside] = np.nan
             return values
@@ -159,7 +170,7 @@ def classify_season(paths, season, region) -> None:
     publish(paths, season)
 
 
-def publish(paths, season) -> None:
+def publish(paths: Paths, season: int) -> None:
     """EPSG:4326 copy of the season summary, nearest neighbour, so values are unchanged."""
     src_path = summary_file(paths, season)
     with rasterio.open(src_path) as src:
@@ -175,7 +186,7 @@ def publish(paths, season) -> None:
     write_stack(published_file(paths, season), out, transform, "EPSG:4326", names, UINT8_NODATA, tags)
 
 
-def run(paths, seasons, region, workers: int=8):
+def run(paths: Paths, seasons: Iterable[int], region: Window, workers: int = 8) -> list[int]:
     """Classification for the seasons whose stage outputs all exist and are newer than
     the last classification. Returns the seasons written."""
     written = []
