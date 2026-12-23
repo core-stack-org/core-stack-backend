@@ -11,13 +11,17 @@ Files, under drought/<region>/<version>/moisture/:
   mai_<season>.tif   per window: mai_wNN (%), et_wNN and pet_wNN (0.1 mm)
 """
 
-from numpy import ndarray
-from numpy import dtype
 import logging
+from collections.abc import Collection, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from datetime import date
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
+from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
 
 from computing.drought.local.config import ONSET_FIRST_WEEK, Paths
@@ -37,17 +41,19 @@ ET_NAMES = [f"et_w{w:02d}" for w in WINDOW_STARTS]
 PET_NAMES = [f"pet_w{w:02d}" for w in WINDOW_STARTS]
 
 
-def mai_file(paths, season):
+def mai_file(paths: Paths, season: int) -> Path:
     return paths.version_dir / "moisture" / f"mai_{season}.tif"
 
 
-def is_current(paths, season):
+def is_current(paths: Paths, season: int) -> bool:
     """The season's file exists and has the window ET and PET (files from before October 2026 do not)."""
     path = mai_file(paths, season)
     return path.is_file() and set(ET_NAMES + PET_NAMES) <= set(band_names(path))
 
 
-def window_sums(et, pet, weights):
+def window_sums(
+    et: Sequence[nptypes.NDArray[Any] | None], pet: Sequence[nptypes.NDArray[Any] | None], weights: Sequence[float]
+) -> tuple[nptypes.NDArray[np.float64], nptypes.NDArray[np.float64]]:
     """et, pet: lists of raw composite arrays (or None when the file is missing); weights: matching shares.
     Window ET and PET in mm, NaN where any composite is missing or coded, or where PET is 0."""
     shape = next(a.shape for a in et if a is not None)
@@ -67,13 +73,15 @@ def window_sums(et, pet, weights):
     return et_sum, pet_sum
 
 
-def window_mai(et, pet, weights):
+def window_mai(
+    et: Sequence[nptypes.NDArray[Any] | None], pet: Sequence[nptypes.NDArray[Any] | None], weights: Sequence[float]
+) -> nptypes.NDArray[np.float64]:
     """MAI in %, NaN where window_sums gives no ET and PET."""
     et_sum, pet_sum = window_sums(et, pet, weights)
     return et_sum / pet_sum * 100
 
 
-def _read(paths: Paths, start, suffix: str, window) -> ndarray | None:
+def _read(paths: Paths, start: date, suffix: str, window: Window) -> nptypes.NDArray[Any] | None:
     path = paths.modis_layer("mod16a2gf", start, suffix)
     if not path.is_file():
         return None
@@ -81,16 +89,18 @@ def _read(paths: Paths, start, suffix: str, window) -> ndarray | None:
         return src.read(1, window=window)
 
 
-def block_mai(paths: Paths, season, window):
-    cache = {}
+def block_mai(paths: Paths, season: int, window: Window) -> nptypes.NDArray[np.int16]:
+    cache: dict[tuple[date, str], nptypes.NDArray[Any] | None] = {}
 
-    def layer(start, suffix: str):
+    def layer(start: date, suffix: str) -> nptypes.NDArray[Any] | None:
         if (start, suffix) not in cache:
             cache[(start, suffix)] = _read(paths, start, suffix, window)
         return cache[(start, suffix)]
 
     empty = np.full((window.height, window.width), INT16_NODATA, np.int16)
-    mai, et_bands, pet_bands = [], [], []
+    mai: list[nptypes.NDArray[np.int16]] = []
+    et_bands: list[nptypes.NDArray[np.int16]] = []
+    pet_bands: list[nptypes.NDArray[np.int16]] = []
     for w in WINDOW_STARTS:
         weights = mai_weights(*window_dates(season, w))
         starts = list(weights)
@@ -107,12 +117,12 @@ def block_mai(paths: Paths, season, window):
     return np.stack(mai + et_bands + pet_bands)
 
 
-def _block_job(args):
+def _block_job(args: tuple[Path, Path, int, Window]) -> tuple[Window, nptypes.NDArray[np.int16]]:
     data_dir, lulc_dir, season, window = args
     return window, block_mai(Paths(data_dir, lulc_dir), season, window)
 
 
-def run(paths, seasons, region, workers: int=8):
+def run(paths: Paths, seasons: Collection[int], region: Window, workers: int=8) -> list[int]:
     """MAI stage for the seasons. Returns the seasons written."""
     todo = [s for s in seasons if not is_current(paths, s)]
     if not todo:
