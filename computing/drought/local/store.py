@@ -4,22 +4,29 @@ Every raster is written to <name>.tmp and moved into place only when complete,
 so a file that exists is always whole and a stopped run can simply be rerun.
 """
 
-from numpy import ndarray
-from numpy import dtype
 import datetime as dt
 import fcntl
 import json
 import os
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
+from rasterio.crs import CRS
+from rasterio.transform import Affine
+from rasterio.windows import Window
 
-from computing.drought.local.config import MANUAL_EDITION, METHOD_VERSION
+from computing.drought.local.config import MANUAL_EDITION, METHOD_VERSION, Paths
+
+Status = dict[str, Any]  # the parsed drought/status.json
 
 
-def write_stack(path, data, transform, crs, names, nodata, tags=None) -> None:
+def write_stack(path: Path, data: nptypes.NDArray[Any], transform: Affine, crs: CRS | str | None, names: Sequence[str],
+                nodata: float | None, tags: dict[str, Any] | None = None) -> None:
     """data: (bands, rows, cols). Band descriptions = names, so readers ask for bands by name."""
     data = np.asarray(data)
     if data.ndim == 2:
@@ -56,12 +63,13 @@ def write_stack(path, data, transform, crs, names, nodata, tags=None) -> None:
     os.replace(tmp, path)
 
 
-def band_names(path) -> list[str | None]:
+def band_names(path: Path) -> list[str | None]:
     with rasterio.open(path) as src:
         return list(src.descriptions)
 
 
-def read_bands(path, names=None, window=None) -> ndarray:
+def read_bands(path: Path, names: Sequence[str | None] | None = None,
+               window: Window | None = None) -> nptypes.NDArray[np.float32]:
     """Bands as float32 with nodata turned into NaN; names default to all bands."""
     with rasterio.open(path) as src:
         all_names = list(src.descriptions)
@@ -73,12 +81,12 @@ def read_bands(path, names=None, window=None) -> ndarray:
     return data
 
 
-def read_tags(path) -> dict[str, str]:
+def read_tags(path: Path) -> dict[str, str]:
     with rasterio.open(path) as src:
         return src.tags()
 
 
-def raster_profile(path):
+def raster_profile(path: Path) -> tuple[Affine, CRS, tuple[int, int]]:
     with rasterio.open(path) as src:
         return src.transform, src.crs, (src.height, src.width)
 
@@ -86,7 +94,7 @@ def raster_profile(path):
 INT16_NODATA = -32768
 
 
-def to_int16(values, scale: float=1.0, low: int=-32767, high: int=32767):
+def to_int16(values: nptypes.NDArray[Any], scale: float = 1.0, low: int = -32767, high: int = 32767) -> nptypes.NDArray[np.int16]:
     """Scale and round floats to int16; NaN becomes the nodata value -32768."""
     values = np.asarray(values, dtype=np.float64) * scale
     out = np.clip(np.round(values), low, high)
@@ -97,14 +105,14 @@ def to_int16(values, scale: float=1.0, low: int=-32767, high: int=32767):
 # ---------------------------------------------------------------- status file
 
 
-def read_status(paths):
+def read_status(paths: Paths) -> Status:
     try:
         return json.loads(paths.status_file.read_text())
     except (OSError, ValueError):
         return {}
 
 
-def update_status(paths, change) -> None:
+def update_status(paths: Paths, change: Callable[[Status], object]) -> None:
     """Apply change(status_dict) and write the file atomically. Call inside run_lock()."""
     status = read_status(paths)
     status.setdefault("method_version", METHOD_VERSION)
@@ -121,7 +129,7 @@ class RunInProgress(RuntimeError):
 
 
 @contextmanager
-def run_lock(paths):
+def run_lock(paths: Paths) -> Generator[None, None, None]:
     """One run at a time writes into drought/."""
     paths.base.mkdir(parents=True, exist_ok=True)
     with open(paths.lock_file, "w") as handle:
@@ -132,7 +140,7 @@ def run_lock(paths):
         yield
 
 
-def run_in_progress(paths) -> bool:
+def run_in_progress(paths: Paths) -> bool:
     """True while a run holds the lock of drought/."""
     if not paths.lock_file.is_file():
         return False
@@ -148,7 +156,7 @@ def run_in_progress(paths) -> bool:
 # ---------------------------------------------------------------- file owner
 
 
-def run_as_checkout_owner(repo_dir) -> None:
+def run_as_checkout_owner(repo_dir: str | Path) -> None:
     """When started as root (docker compose exec), switch to the owner of the checkout, as the
     containers' as-owner.sh does for the web app and the workers, so a script run writes files
     the workers can still change. Nothing changes when not root or when root owns the checkout."""
@@ -170,11 +178,11 @@ class NotWritable(PermissionError):
     """Folders a run must write to belong to another user."""
 
 
-def not_writable(*roots) -> str | None:
+def not_writable(*roots: str | Path) -> str | None:
     """A message naming the folders (and lock files) under roots that this process cannot write,
     with the fix; None when all are writable. Runs write through <name>.tmp and a rename, so a
     writable folder is enough for every file but the lock files."""
-    bad = []
+    bad: list[str] = []
     for root in map(Path, roots):
         if not root.exists():
             continue
