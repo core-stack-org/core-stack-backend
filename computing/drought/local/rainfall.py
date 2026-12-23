@@ -16,26 +16,31 @@ Files, under drought/<version>/rain/:
   onset_regions.tif, onset_lag/<year>.tif   onset inputs (see onset.py)
 """
 
-from pathlib import Path
-from numpy import ndarray
-from numpy import dtype
-from datetime import date
 import datetime as dt
 import logging
 import warnings
+from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
+from datetime import date
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
+from rasterio.crs import CRS
+from rasterio.transform import Affine
 from scipy.special import gammainc, ndtri
 
 from computing.drought.local import onset, rules
+from computing.drought.local.arrays import ScalarOrArray
 from computing.drought.local.config import (
     ONSET_FIRST_WEEK,
     RAIN_RECORD_START,
     SEASON_LAST_WEEK,
     WINDOW_WEEKS,
-    rain_normal_years, Paths,
+    Paths,
+    rain_normal_years,
 )
 from computing.drought.local.store import read_bands, read_tags, to_int16, write_stack
 from computing.drought.local.weeks import WEEKS_PER_YEAR, season_window_starts, week_end, week_start
@@ -59,17 +64,17 @@ def weekly_file(paths: Paths, year: int) -> Path:
     return rain_dir(paths) / "weekly" / f"{year}.tif"
 
 
-def season_file(paths, year) -> Path:
+def season_file(paths: Paths, year: int) -> Path:
     return rain_dir(paths) / "seasons" / f"{year}.tif"
 
 
-def chirps_grid(paths: Paths):
+def chirps_grid(paths: Paths) -> tuple[Affine, CRS, tuple[int, int]]:
     """Transform, CRS and shape of the CHIRPS India window the downloader stores."""
     with rasterio.open(paths.chirps_day(dt.date(RAIN_RECORD_START, 1, 1))) as src:
         return src.transform, src.crs, (src.height, src.width)
 
 
-def cell_lonlat(transform, shape):
+def cell_lonlat(transform: Affine, shape: tuple[int, int]) -> list[nptypes.NDArray[np.float64]]:
     cols = np.arange(shape[1]) + 0.5
     rows = np.arange(shape[0]) + 0.5
     return np.meshgrid(transform.c + cols * transform.a, transform.f + rows * transform.e)
@@ -78,14 +83,14 @@ def cell_lonlat(transform, shape):
 # ---------------------------------------------------------------- weekly totals
 
 
-def _read_day(paths: Paths, day: date) -> ndarray:
+def _read_day(paths: Paths, day: date) -> nptypes.NDArray[np.float32]:
     with rasterio.open(paths.chirps_day(day)) as src:
         data = src.read(1).astype(np.float32)
     data[data == CHIRPS_NODATA] = np.nan
     return data
 
 
-def compute_weekly(paths: Paths, year, last_week: int=WEEKS_PER_YEAR):
+def compute_weekly(paths: Paths, year: int, last_week: int=WEEKS_PER_YEAR) -> nptypes.NDArray[np.float32]:
     """Rainfall per week 1..last_week (later weeks NaN), shape (52, rows, cols)."""
     _, _, shape = chirps_grid(paths)
     out = np.full((WEEKS_PER_YEAR,) + shape, np.nan, dtype=np.float32)
@@ -99,7 +104,7 @@ def compute_weekly(paths: Paths, year, last_week: int=WEEKS_PER_YEAR):
     return out
 
 
-def _weekly_job(args):
+def _weekly_job(args: tuple[Path, Path, int, int]) -> int:
     data_dir, lulc_dir, year, last_week = args
     from computing.drought.local.config import Paths
 
@@ -112,7 +117,7 @@ def _weekly_job(args):
     return year
 
 
-def ensure_weekly(paths, years, last_week=WEEKS_PER_YEAR, workers=8) -> None:
+def ensure_weekly(paths: Paths, years: Iterable[int], last_week: int=WEEKS_PER_YEAR, workers: int=8) -> None:
     """Write weekly/<year>.tif for every year that lacks it (or has fewer weeks)."""
     todo = []
     for year in years:
@@ -128,19 +133,19 @@ def ensure_weekly(paths, years, last_week=WEEKS_PER_YEAR, workers=8) -> None:
             log.info("Weekly rainfall %s written", year)
 
 
-def read_weekly(paths, year: int) -> ndarray:
+def read_weekly(paths: Paths, year: int) -> nptypes.NDArray[np.float32]:
     return read_bands(weekly_file(paths, year))
 
 
 # ---------------------------------------------------------------- normals and SPI fit
 
 
-def window_totals(weekly: ndarray, starts=WINDOW_STARTS):
+def window_totals(weekly: nptypes.NDArray[Any], starts: Iterable[int]=WINDOW_STARTS) -> nptypes.NDArray[Any]:
     """4-week totals for each window start week, shape (len(starts), rows, cols)."""
     return np.stack([weekly[w - 1:w - 1 + WINDOW_WEEKS].sum(axis=0) for w in starts])
 
 
-def gamma_fit(totals):
+def gamma_fit(totals: nptypes.ArrayLike) -> tuple[nptypes.NDArray[np.float64], nptypes.NDArray[np.float64], nptypes.NDArray[np.float64]]:
     """Gamma fit per pixel of totals (years, ...) with Thom's maximum-likelihood
     approximation, as in standard SPI. Returns alpha, beta and the share of zero totals."""
     totals = np.asarray(totals, dtype=np.float64)
@@ -160,7 +165,12 @@ def gamma_fit(totals):
     return alpha, beta, zero_share
 
 
-def spi(total, alpha, beta, zero_share):
+def spi(
+    total: nptypes.ArrayLike,
+    alpha: ScalarOrArray,
+    beta: ScalarOrArray,
+    zero_share: ScalarOrArray,
+) -> nptypes.NDArray[np.float64]:
     """Standardised precipitation index of total against a fitted gamma distribution."""
     total = np.asarray(total, dtype=np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -170,13 +180,15 @@ def spi(total, alpha, beta, zero_share):
     return value
 
 
-def deviation_pct(total, normal_total):
+def deviation_pct(total: ScalarOrArray, normal_total: ScalarOrArray) -> nptypes.NDArray[Any]:
     """Rainfall deviation from normal, %; NaN where the normal is 0."""
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(normal_total > 0, (total - normal_total) / normal_total * 100, np.nan)
 
 
-def season_dry_spells(dry, onset_week):
+def season_dry_spells(
+    dry: nptypes.NDArray[np.bool_], onset_week: ScalarOrArray
+) -> tuple[nptypes.NDArray[np.uint8], nptypes.NDArray[np.uint8]]:
     """Weeks inside dry spells and the longest dry spell over weeks 19-43, counting dry weeks
     (52, ...) from onset_week on (inf: none)."""
     week_numbers = np.arange(1, WEEKS_PER_YEAR + 1).reshape((-1,) + (1,) * np.ndim(onset_week))
@@ -184,7 +196,7 @@ def season_dry_spells(dry, onset_week):
     return rules.dry_spell_weeks(after_onset), rules.longest_dry_spell(after_onset)
 
 
-def history_window_totals(history, start_week: int):
+def history_window_totals(history: nptypes.NDArray[Any], start_week: int) -> nptypes.NDArray[Any]:
     """4-week totals of the past years for the window starting in start_week;
     history holds weeks 19-43 of each past year, shape (years, 25, ...)."""
     first = start_week - ONSET_FIRST_WEEK
@@ -194,7 +206,7 @@ def history_window_totals(history, start_week: int):
 # ---------------------------------------------------------------- season
 
 
-def season_rain(paths, year, normals, history) -> dict[str, float | int | str]:
+def season_rain(paths: Paths, year: int, normals: nptypes.NDArray[Any], history: nptypes.NDArray[Any]) -> dict[str, float | int | str]:
     """Onset, dry-spell weeks and the per-window rainfall trigger for one season.
     normals: the 52 weekly means over the past years; history: weeks 19-43 of each past year."""
     transform, crs, _ = chirps_grid(paths)
@@ -236,7 +248,7 @@ def season_rain(paths, year, normals, history) -> dict[str, float | int | str]:
             "onset_fallback_cells": int((on["source"][india] == onset.SOURCE_FALLBACK).sum())}
 
 
-def season_is_current(paths, year) -> bool:
+def season_is_current(paths: Paths, year: int) -> bool:
     """True when the season file exists and was made with this onset rule and these normal years."""
     path = season_file(paths, year)
     if not path.is_file():
@@ -247,7 +259,7 @@ def season_is_current(paths, year) -> bool:
             and tags.get("onset_settings") == onset.settings_tag())
 
 
-def run(paths, seasons, workers: int=8):
+def run(paths: Paths, seasons: Iterable[int], workers: int=8) -> dict[int, dict[str, float | int | str]]:
     """Rainfall stage for the given seasons whose file is missing or made under an older rule.
     Returns {season: summary}."""
     todo = sorted(s for s in seasons if not season_is_current(paths, s))
@@ -263,7 +275,8 @@ def run(paths, seasons, workers: int=8):
     _, _, shape = chirps_grid(paths)
     history = np.empty((todo[-1] - first, len(SEASON_WEEKS)) + shape, dtype=np.float32)
     total = np.zeros((WEEKS_PER_YEAR,) + shape, dtype=np.float64)
-    loaded, done = 0, {}
+    loaded = 0
+    done: dict[int, dict[str, float | int | str]] = {}
     for year in todo:
         while first + loaded < year:
             weekly = read_weekly(paths, first + loaded)
