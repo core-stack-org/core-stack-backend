@@ -1190,7 +1190,7 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
                 continue
             for prefix in columns:
                 if k.startswith(prefix):
-                    tail = k[len(prefix):]
+                    tail = k[len(prefix) :]
                     if tail.isdigit() and len(tail) == 4:
                         detected_years.add(int(tail))
                     break
@@ -1212,7 +1212,9 @@ def create_excel_for_lulc_vector(data, writer, start_year, end_year):
         )
         for f in features
     )
-    active_columns = columns if has_plantation else [c for c in columns if c != "plantation_area_"]
+    active_columns = (
+        columns if has_plantation else [c for c in columns if c != "plantation_area_"]
+    )
 
     for feature in features:
         properties = feature["properties"]
@@ -1721,16 +1723,21 @@ def build_soge_df(data, year=None, layer_name=None):
             {
                 "UID": properties["uid"],
                 "area_in_ha": properties["area_in_ha"],
+                "state": properties["soge_state"],
+                "district": properties["soge_district"],
+                "block": properties["soge_block"],
+                "st_length": properties["st_length"],
+                "st_area": properties["st_area"],
                 f"soge_dev_percent{suffix}": properties["sgw_dev_pe"],
                 f"class_name{suffix}": properties["class"],
-                f"extraction_for_irrigation_in_bcm{suffix}": properties["agwd_irr"],
-                f"extraction_for_domestic_and_industrial_in_bcm{suffix}": properties[
+                f"extraction_for_irrigation_in_ham{suffix}": properties["agwd_irr"],
+                f"extraction_for_domestic_and_industrial_in_ham{suffix}": properties[
                     "agwd_dom_i"
                 ],
-                f"total_extraction_in_bcm{suffix}": properties["agwd_tot"],
-                f"groundwater_recharge_in_bcm{suffix}": properties["ar_gwr_tot"],
-                f"natural_discharge_in_bcm{suffix}": properties["nat_discharge"],
-                f"groundwater_availability_in_bcm{suffix}": properties["na_gwa"],
+                f"total_extraction_in_ham{suffix}": properties["agwd_tot"],
+                f"groundwater_recharge_in_ham{suffix}": properties["ar_gwr_tot"],
+                f"natural_discharge_in_ham{suffix}": properties["nat_discharge"],
+                f"groundwater_availability_in_ham{suffix}": properties["na_gwa"],
             }
         )
     return year or 0, pd.DataFrame(df_data)
@@ -1742,7 +1749,20 @@ def create_excel_for_soge(soge_dfs, writer):
     soge_dfs = [df for _, df in sorted(soge_dfs, key=lambda item: item[0])]
     df = soge_dfs[0]
     for other in soge_dfs[1:]:
-        df = df.merge(other.drop(columns=["area_in_ha"]), on="UID", how="outer")
+        df = df.merge(
+            other.drop(
+                columns=[
+                    "area_in_ha",
+                    "state",
+                    "district",
+                    "block",
+                    "st_length",
+                    "st_area",
+                ]
+            ),
+            on="UID",
+            how="outer",
+        )
     df = df.sort_values(["UID"])
 
     ## for roundoff all numeric value upto 2 decimal
@@ -3168,8 +3188,8 @@ def create_excel_annual_mws(data, output_file, writer):
 
             for col in year_columns:
                 # if col == "WellDepth":
-                    # column_name = f"{col}_in_m_{formatted_year}"
-                    # row[column_name] = metrics.get(col, "N/A")
+                # column_name = f"{col}_in_m_{formatted_year}"
+                # row[column_name] = metrics.get(col, "N/A")
                 # else:
                 column_name = f"{col}_in_mm_{formatted_year}"
                 row[column_name] = metrics.get(col, "N/A")
