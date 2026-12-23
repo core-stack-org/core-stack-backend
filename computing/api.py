@@ -4018,12 +4018,16 @@ def fortnightly_water(request):
         end_year = request.data.get("end_year")
         start_date = request.data.get("start_date") or request.data.get("start")
         end_date = request.data.get("end_date") or request.data.get("end")
-        if not ((start_date and end_date) or start_year is not None):
+        if not (
+            (start_date and end_date)
+            or start_year is not None
+            or end_year is not None
+        ):
             return Response(
                 {
                     "Exception": (
-                        "Provide start_date and end_date (YYYY-MM-DD), "
-                        "or start_year (and optional end_year)."
+                        "Provide start_year/end_year (from 2017), "
+                        "or start_date and end_date (YYYY-MM-DD)."
                     )
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -4053,9 +4057,8 @@ def fortnightly_water(request):
                 "weeks_only": parse_bool(request.data.get("weeks_only", False)),
                 "built_up_rule": parse_bool(request.data.get("built_up_rule", False)),
                 "use_lulc_water_mask": parse_bool(
-                    request.data.get("use_lulc_water_mask", False)
+                    request.data.get("use_lulc_water_mask", True)
                 ),
-                "per_year": parse_bool(request.data.get("per_year", True)),
                 "overwrite": parse_bool(request.data.get("overwrite", False)),
                 "gee_account_id": request.data.get("gee_account_id"),
             },

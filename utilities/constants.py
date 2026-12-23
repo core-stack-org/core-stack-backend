@@ -334,6 +334,10 @@ SOGE_DATASET = "projects/corestack-datasets/assets/datasets/SOGE_vector_2020"
 WRI_LAND_RESTORATION_DATASET = (
     "projects/corestack-datasets/assets/datasets/WRI/LandscapeRestorationOpportunities"
 )
+
+SUB_BASIN_DATASET = (
+    "projects/corestack-datasets/assets/datasets/hydrological_boundaries/subbasins"
+)
 MWS_DATASET = (
     "projects/corestack-datasets/assets/datasets/hydrological_boundaries/microwatershed"
 )
@@ -369,7 +373,6 @@ SLOPE_PERCENTAGE = "projects/ext-datasets/assets/datasets/slope_percentage_fabde
 NATURAL_DEPRESSION_EXTERNAL_DATASET = (
     "projects/ext-datasets/assets/datasets/Natural_depression_raster"
 )
-PAN_INDIA_MWS_PATH = "projects/corestack-datasets/assets/datasets/hydrological_boundaries/microwatershed"
 NATURAL_DEPRESSION = (
     "projects/corestack-datasets/assets/datasets/Natural_depression_raster"
 )
