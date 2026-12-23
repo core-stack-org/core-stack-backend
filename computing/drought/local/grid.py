@@ -5,37 +5,50 @@ download script writes, so the outputs line up pixel for pixel with the MODIS in
 """
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any, overload
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
+from rasterio.crs import CRS
 from rasterio.transform import Affine
 from rasterio.windows import Window
 
+from computing.drought.local.arrays import ScalarOrArray
+from computing.drought.local.config import Paths
+
 EARTH_RADIUS = 6371007.181  # MODIS sinusoidal sphere, metres
+GRID_X0: float
+GRID_Y0: float
 GRID_X0, GRID_Y0 = -20015109.354, 10007554.677
 TILE_PX = 2400
 TILE_RE = re.compile(r"^h(\d\d)v(\d\d)$")
+
+# A pair of coordinates (lon, lat or x, y): arrays for array input, numpy scalars for scalar input.
+LonLat = tuple[ScalarOrArray, ScalarOrArray]
+LonLatArrays = tuple[nptypes.NDArray[Any], nptypes.NDArray[Any]]  # what the same functions return for array input
 
 
 @dataclass
 class Grid:
     transform: Affine
-    crs: object
+    crs: CRS | str | None
     width: int
     height: int
-    mask: np.ndarray  # True inside India + 10 km
+    mask: nptypes.NDArray[np.bool_]  # True inside India + 10 km
 
     @property
-    def pixel(self):
+    def pixel(self) -> float:
         return self.transform.a
 
     @property
-    def col0(self):
+    def col0(self) -> int:
         return round((self.transform.c - GRID_X0) / self.pixel)
 
     @property
-    def row0(self):
+    def row0(self) -> int:
         return round((GRID_Y0 - self.transform.f) / self.pixel)
 
     @property
@@ -43,7 +56,7 @@ class Grid:
         return Window(0, 0, self.width, self.height)
 
 
-def load_grid(paths) -> Grid:
+def load_grid(paths: Paths) -> Grid:
     if not paths.modis_mask.is_file():
         raise FileNotFoundError(
             f"{paths.modis_mask} not found. Run utilities/scripts/download_drought_inputs.py first."
@@ -52,7 +65,7 @@ def load_grid(paths) -> Grid:
         return Grid(src.transform, src.crs, src.width, src.height, src.read(1).astype(bool))
 
 
-def tile_window(grid, tile) -> Window:
+def tile_window(grid: Grid, tile: str | None) -> Window:
     """The part of the grid covered by a MODIS tile, e.g. "h25v07"."""
     match = TILE_RE.match(tile or "")
     if not match:
@@ -66,7 +79,7 @@ def tile_window(grid, tile) -> Window:
     return Window(c0, r0, c1 - c0, r1 - r0)
 
 
-def blocks(grid, region=None, size: int=1024):
+def blocks(grid: Grid, region: Window | None = None, size: int = 1024) -> Iterator[Window]:
     """Windows of up to size x size pixels covering region (default: the whole grid),
     skipping blocks with no pixel inside India."""
     region = region or grid.full
@@ -78,18 +91,22 @@ def blocks(grid, region=None, size: int=1024):
                 yield w
 
 
-def window_mask(grid, window):
+def window_mask(grid: Grid, window: Window) -> nptypes.NDArray[np.bool_]:
     r, c = window.row_off, window.col_off
     return grid.mask[r:r + window.height, c:c + window.width]
 
 
-def pixel_lonlat(grid, window):
+def pixel_lonlat(grid: Grid, window: Window) -> LonLatArrays:
     """Longitude and latitude (degrees) of each pixel centre in window."""
     rows, cols = np.mgrid[window.row_off:window.row_off + window.height, window.col_off:window.col_off + window.width]
     return lonlat_at(grid, rows, cols)
 
 
-def lonlat_at(grid, rows, cols):
+@overload
+def lonlat_at(grid: Grid, rows: nptypes.NDArray[Any], cols: nptypes.NDArray[Any]) -> LonLatArrays: ...
+@overload
+def lonlat_at(grid: Grid, rows: nptypes.ArrayLike, cols: nptypes.ArrayLike) -> LonLat: ...
+def lonlat_at(grid: Grid, rows: nptypes.ArrayLike, cols: nptypes.ArrayLike) -> LonLat:
     """Longitude and latitude (degrees) of the centres of the pixels at rows, cols."""
     x = grid.transform.c + (np.asarray(cols) + 0.5) * grid.transform.a
     y = grid.transform.f + (np.asarray(rows) + 0.5) * grid.transform.e
@@ -98,13 +115,18 @@ def lonlat_at(grid, rows, cols):
     return np.degrees(lon), np.degrees(lat)
 
 
-def sinusoidal_xy(lon, lat):
+@overload
+def sinusoidal_xy(lon: nptypes.NDArray[Any], lat: nptypes.NDArray[Any]) -> LonLatArrays: ...
+@overload
+def sinusoidal_xy(lon: nptypes.ArrayLike, lat: nptypes.ArrayLike) -> LonLat: ...
+def sinusoidal_xy(lon: nptypes.ArrayLike, lat: nptypes.ArrayLike) -> LonLat:
     """MODIS sinusoidal x, y (metres) of lon/lat points (degrees); the inverse of lonlat_at."""
     lat = np.radians(lat)
     return EARTH_RADIUS * np.radians(lon) * np.cos(lat), EARTH_RADIUS * lat
 
 
-def lookup_index(lon, lat, transform, shape):
+def lookup_index(lon: nptypes.NDArray[Any], lat: nptypes.NDArray[Any], transform: Affine,
+                 shape: tuple[int, ...]) -> tuple[nptypes.NDArray[np.int64], nptypes.NDArray[np.int64]]:
     """Row and column of the pixel of a lon/lat raster (e.g. CHIRPS) under each point.
     Points outside it get -1. This is nearest neighbour, as in GEE."""
     if transform.b or transform.d:
