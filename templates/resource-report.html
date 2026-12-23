@@ -4,6 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Django's default policy sends no referrer to other sites; OpenStreetMap's tile servers require one. -->
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>Resource Mapping Report</title>
 
     <!-- OpenLayers CSS -->
@@ -494,6 +496,7 @@
         </div>
     </footer>
 
+    {% include 'includes/basemap-switch.html' %}
     <script>
         const view = new ol.View({
             center: [78.9, 23.6],
@@ -687,6 +690,13 @@
                 smoothResolutionConstraint: true,
             })
         });
+
+        // OSM / Satellite switcher on every map
+        const basemapSwitchMaps = [
+            villageMap, mainMap, wellMap, waterStructureMap, demandStructureMap,
+            livelihoodMap,
+        ];
+        basemapSwitchMaps.forEach(addBasemapSwitch);
 
         function readFeaturesFromGeoJSON(data) {
             return new ol.format.GeoJSON().readFeatures(data, {

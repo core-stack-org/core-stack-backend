@@ -101,6 +101,35 @@ The API uses JWT (JSON Web Tokens) for authentication. Here's how the authentica
   - The system is configured with token rotation, meaning you'll receive a new refresh token with each refresh
   - The old refresh token is automatically blacklisted after use
 
+### Verify Token
+- **URL**: `/api/v1/auth/verify/`
+- **Method**: GET
+- **Description**: Check a user's access token and get the user it belongs to. For other services (e.g. SEFT) that receive the token from their frontend and need to know who the user is
+- **Headers** (both required):
+  - `X-Platform-Key: <platform-key>`: the key issued to the calling service
+  - `Authorization: Bearer <access-token>`: the user's token, forwarded as received
+- **Response** (`200 OK`):
+  ```json
+  {
+    "valid": true,
+    "expires_at": "2027-03-22T09:30:00+00:00",
+    "user": {
+      "id": 42,
+      "username": "user123",
+      "first_name": "Asha",
+      "last_name": "Rao"
+    }
+  }
+  ```
+- **Error Response** (`403 Forbidden`): `X-Platform-Key` is missing or not valid. This is a setup problem of the calling service, not of the user's login
+- **Error Response** (`401 Unauthorized`): The token is missing, malformed, expired or not an access token (e.g. a refresh token), or the user is deleted or inactive
+- **Notes**:
+  - Treat any response other than `200` as not verified
+  - Call this only from a server. The platform key must never be in frontend code
+  - Platforms are set in `PLATFORM_KEYS` in `nrm_app/.env` as `name=key,name=key`, with a separate key for each. Restart the backend after changing it. If it is empty, every call gets `403`
+  - On `401`, the frontend should get a new access token from `/api/v1/auth/token/refresh/` and retry. Never send the refresh token to another service
+  - Logout blacklists only the refresh token, so an access token still verifies after logout, until it expires
+
 ### User Logout
 - **URL**: `/api/v1/auth/logout/`
 - **Method**: POST

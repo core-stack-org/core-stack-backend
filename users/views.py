@@ -1,5 +1,7 @@
+import hmac
 import logging
 import token
+from datetime import datetime, timezone
 # import requests
 
 from django.conf import settings
@@ -11,6 +13,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views import View
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -34,6 +37,7 @@ from .serializers import (
     UserProjectGroupSerializer,
     UserRegistrationSerializer,
     UserSerializer,
+    VerifiedUserSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -239,6 +243,59 @@ class LogoutView(generics.GenericAPIView):
             return Response(
                 {"success": False, "error": str(e)}, status=status.HTTP_400_BAD_REQUEST
             )
+
+
+def get_platform(request):
+    """Name of the platform whose key is in X-Platform-Key, or None."""
+    given = request.headers.get("X-Platform-Key", "").encode()
+    for name, key in settings.PLATFORM_KEYS.items():
+        # An empty key in the settings must not match a missing header
+        if key and hmac.compare_digest(given, key.encode()):
+            return name
+    return None
+
+
+class VerifyTokenView(APIView):
+    """
+    Lets another service (e.g. SEFT) check a user's access token and learn who
+    the user is. Returns 401 if the token is missing, invalid, expired or not an
+    access token, or if the user is deleted or inactive.
+
+    Only platforms listed in settings.PLATFORM_KEYS may call it, with their key
+    in X-Platform-Key. Any other caller gets 403.
+
+    Logout only blacklists the refresh token, so an access token stays valid
+    here until it expires.
+    """
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated]
+    schema = None
+
+    def initial(self, request, *args, **kwargs):
+        # Before the user's token is checked, so that a caller without a key
+        # can't tell a valid token from an invalid one.
+        platform = get_platform(request)
+        if platform is None:
+            logger.warning("Token verification refused: missing or unknown platform key")
+            raise PermissionDenied(
+                "X-Platform-Key is missing or not valid", code="invalid_platform_key"
+            )
+        request.platform = platform
+        super().initial(request, *args, **kwargs)
+
+    def get(self, request):
+        logger.info(
+            "Token verified for platform %s, user %s", request.platform, request.user.id
+        )
+        expires_at = datetime.fromtimestamp(request.auth["exp"], tz=timezone.utc)
+        return Response(
+            {
+                "valid": True,
+                "expires_at": expires_at.isoformat(),
+                "user": VerifiedUserSerializer(request.user).data,
+            }
+        )
 
 
 class IsSuperAdminOrOrgAdmin(permissions.BasePermission):
