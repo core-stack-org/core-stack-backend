@@ -12,14 +12,16 @@ kept: weekly rainfall and onset inputs (rain), the 2017-2024 normal (cropland), 
 window maxima (vegetation) and the copy of the MWS (mws).
 """
 
+from rasterio.windows import Window
 import datetime as dt
 import logging
 import os
+from types import ModuleType
 
 from computing.drought.local import classify, cropland, moisture, mws, rainfall, vegetation
 from computing.drought.local import status as season_status
 from computing.drought.local.config import FIRST_SEASON, METHOD_VERSION, Paths
-from computing.drought.local.grid import load_grid, tile_window
+from computing.drought.local.grid import load_grid, tile_window, Grid
 from computing.drought.local.status import season_states, stage_can_run
 from computing.drought.local.store import NotWritable, not_writable, run_lock, update_status
 
@@ -28,7 +30,7 @@ log = logging.getLogger(__name__)
 STAGES = ["rain", "cropland", "vegetation", "mai", "classify", "mws"]
 
 
-def stage_list(value):
+def stage_list(value) -> list[str]:
     """Stages from a list or a comma-separated string, in run order. ValueError for unknown names."""
     names = value.split(",") if isinstance(value, str) else list(value)
     stages = {str(s).strip().lower() for s in names if str(s).strip()}
@@ -38,7 +40,7 @@ def stage_list(value):
     return [s for s in STAGES if s in stages]
 
 
-def season_outputs(paths, stage, season):
+def season_outputs(paths: Paths, stage: str, season: int):
     """The files a stage writes for one season alone."""
     return {
         "rain": [rainfall.season_file(paths, season)],
@@ -51,7 +53,7 @@ def season_outputs(paths, stage, season):
     }[stage]
 
 
-def clear_outputs(paths, stages, seasons):
+def clear_outputs(paths: Paths, stages: list[str], seasons: list[int]):
     """Delete the stages' own files for the seasons; returns the files deleted."""
     removed = []
     for stage in stages:
@@ -65,11 +67,11 @@ def clear_outputs(paths, stages, seasons):
     return removed
 
 
-def now():
+def now() -> str:
     return dt.datetime.now().isoformat(timespec="seconds")
 
 
-def run_rain(paths, seasons, workers):
+def run_rain(paths: Paths, seasons: list[int], workers) -> None:
     runnable = [s for s in seasons if stage_can_run(paths, "rain", s)]
     skipped = sorted(set(seasons) - set(runnable))
     if skipped:
@@ -78,7 +80,7 @@ def run_rain(paths, seasons, workers):
         return
     summaries = rainfall.run(paths, runnable, workers)
 
-    def record(status):
+    def record(status) -> None:
         rain = status.setdefault("shared", {}).setdefault("rain", {})
         rain.pop("baselines", None)  # from the earlier fixed 1991-2020 normals
         seasons_done = rain.setdefault("seasons", {})
@@ -94,7 +96,7 @@ def run_rain(paths, seasons, workers):
     update_status(paths, record)
 
 
-def run_cropland(paths, seasons, workers, region):
+def run_cropland(paths: Paths, seasons: list[int], workers, region: Window) -> None:
     runnable = [s for s in seasons if stage_can_run(paths, "cropland", s)]
     skipped = sorted(set(seasons) - set(runnable))
     if skipped:
@@ -103,7 +105,7 @@ def run_cropland(paths, seasons, workers, region):
         return
     written = cropland.run(paths, runnable, region, workers)
 
-    def record(status):
+    def record(status) -> None:
         part = status.setdefault("regions", {}).setdefault(paths.region_key, {}).setdefault("cropland", {})
         part.setdefault("normal", {"finished_at": now(), "years": "2017-2024"})
         done = part.setdefault("seasons", {})
@@ -114,7 +116,7 @@ def run_cropland(paths, seasons, workers, region):
     update_status(paths, record)
 
 
-def run_region_stage(name, module, paths, seasons, workers, region):
+def run_region_stage(name: str, module: ModuleType, paths: Paths, seasons: list[int], workers, region: Window) -> None:
     """Run a stage that works on the region's 500 m grid and record the seasons it finished."""
     runnable = [s for s in seasons if stage_can_run(paths, name, s)]
     skipped = sorted(set(seasons) - set(runnable))
@@ -124,7 +126,7 @@ def run_region_stage(name, module, paths, seasons, workers, region):
         return
     written = module.run(paths, runnable, region, workers)
 
-    def record(status):
+    def record(status) -> None:
         done = status.setdefault("regions", {}).setdefault(paths.region_key, {}).setdefault(name, {}).setdefault("seasons", {})
         for season in runnable:
             if season in written or str(season) not in done:
@@ -133,13 +135,13 @@ def run_region_stage(name, module, paths, seasons, workers, region):
     update_status(paths, record)
 
 
-def run_classify(paths, seasons, workers, region):
+def run_classify(paths: Paths, seasons: list[int], workers, region: Window) -> None:
     runnable = [s for s in seasons if stage_can_run(paths, "classify", s)]
     if not runnable:
         return
     written = classify.run(paths, runnable, region, workers)
 
-    def record(status):
+    def record(status) -> None:
         done = status.setdefault("regions", {}).setdefault(paths.region_key, {}).setdefault("seasons", {})
         for season in runnable:
             if classify.summary_file(paths, season).is_file() and (season in written or str(season) not in done):
@@ -149,13 +151,13 @@ def run_classify(paths, seasons, workers, region):
     update_status(paths, record)
 
 
-def run_mws(paths, seasons, grid, region):
+def run_mws(paths: Paths, seasons: list[int], grid: Grid, region: Window) -> None:
     runnable = [s for s in seasons if stage_can_run(paths, "mws", s)]
     if not runnable:
         return
     written = mws.run(paths, runnable, grid, region)
 
-    def record(status):
+    def record(status) -> None:
         done = status.setdefault("regions", {}).setdefault(paths.region_key, {}).setdefault("mws", {}).setdefault("seasons", {})
         for season in runnable:
             if mws.layer_file(paths, season).is_file() and (season in written or str(season) not in done):
@@ -164,7 +166,7 @@ def run_mws(paths, seasons, grid, region):
     update_status(paths, record)
 
 
-def default_seasons():
+def default_seasons() -> list[int]:
     return list(range(FIRST_SEASON, dt.date.today().year + 1))
 
 

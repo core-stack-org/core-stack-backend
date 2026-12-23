@@ -4,6 +4,8 @@ Every raster is written to <name>.tmp and moved into place only when complete,
 so a file that exists is always whole and a stopped run can simply be rerun.
 """
 
+from numpy import ndarray
+from numpy import dtype
 import datetime as dt
 import fcntl
 import json
@@ -17,7 +19,7 @@ import rasterio
 from computing.drought.local.config import MANUAL_EDITION, METHOD_VERSION
 
 
-def write_stack(path, data, transform, crs, names, nodata, tags=None):
+def write_stack(path, data, transform, crs, names, nodata, tags=None) -> None:
     """data: (bands, rows, cols). Band descriptions = names, so readers ask for bands by name."""
     data = np.asarray(data)
     if data.ndim == 2:
@@ -54,12 +56,12 @@ def write_stack(path, data, transform, crs, names, nodata, tags=None):
     os.replace(tmp, path)
 
 
-def band_names(path):
+def band_names(path) -> list[str | None]:
     with rasterio.open(path) as src:
         return list(src.descriptions)
 
 
-def read_bands(path, names=None, window=None):
+def read_bands(path, names=None, window=None) -> ndarray:
     """Bands as float32 with nodata turned into NaN; names default to all bands."""
     with rasterio.open(path) as src:
         all_names = list(src.descriptions)
@@ -71,7 +73,7 @@ def read_bands(path, names=None, window=None):
     return data
 
 
-def read_tags(path):
+def read_tags(path) -> dict[str, str]:
     with rasterio.open(path) as src:
         return src.tags()
 
@@ -84,7 +86,7 @@ def raster_profile(path):
 INT16_NODATA = -32768
 
 
-def to_int16(values, scale=1.0, low=-32767, high=32767):
+def to_int16(values, scale: float=1.0, low: int=-32767, high: int=32767):
     """Scale and round floats to int16; NaN becomes the nodata value -32768."""
     values = np.asarray(values, dtype=np.float64) * scale
     out = np.clip(np.round(values), low, high)
@@ -102,7 +104,7 @@ def read_status(paths):
         return {}
 
 
-def update_status(paths, change):
+def update_status(paths, change) -> None:
     """Apply change(status_dict) and write the file atomically. Call inside run_lock()."""
     status = read_status(paths)
     status.setdefault("method_version", METHOD_VERSION)
@@ -130,7 +132,7 @@ def run_lock(paths):
         yield
 
 
-def run_in_progress(paths):
+def run_in_progress(paths) -> bool:
     """True while a run holds the lock of drought/."""
     if not paths.lock_file.is_file():
         return False
@@ -146,7 +148,7 @@ def run_in_progress(paths):
 # ---------------------------------------------------------------- file owner
 
 
-def run_as_checkout_owner(repo_dir):
+def run_as_checkout_owner(repo_dir) -> None:
     """When started as root (docker compose exec), switch to the owner of the checkout, as the
     containers' as-owner.sh does for the web app and the workers, so a script run writes files
     the workers can still change. Nothing changes when not root or when root owns the checkout."""
@@ -168,7 +170,7 @@ class NotWritable(PermissionError):
     """Folders a run must write to belong to another user."""
 
 
-def not_writable(*roots):
+def not_writable(*roots) -> str | None:
     """A message naming the folders (and lock files) under roots that this process cannot write,
     with the fix; None when all are writable. Runs write through <name>.tmp and a rename, so a
     writable folder is enough for every file but the lock files."""

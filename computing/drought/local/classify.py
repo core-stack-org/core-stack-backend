@@ -57,11 +57,11 @@ def input_files(paths, season):
             vegetation.vci_file(paths, season), moisture.mai_file(paths, season)]
 
 
-def inputs_ready(paths, season):
+def inputs_ready(paths, season) -> bool:
     return all(p.is_file() for p in input_files(paths, season))
 
 
-def inputs_stamp(paths, season):
+def inputs_stamp(paths, season) -> str:
     """When each input was written. A season is classified again when any input is rewritten."""
     return ";".join(read_tags(p).get("written_at", "") for p in input_files(paths, season))
 
@@ -109,7 +109,7 @@ def classify_arrays(onset, triggers, vci, mai, sown, crop, fallback, dry_total, 
     return labels, np.clip(summary, 0, UINT8_NODATA).astype(np.uint8)
 
 
-def classify_season(paths, season, region):
+def classify_season(paths, season, region) -> None:
     grid = load_grid(paths)
     chirps_transform, _, chirps_shape = rainfall.chirps_grid(paths)
     rain_path = rainfall.season_file(paths, season)
@@ -128,7 +128,7 @@ def classify_season(paths, season, region):
         row, col = lookup_index(lon, lat, chirps_transform, chirps_shape)
         outside = row < 0
 
-        def rain_at(name):
+        def rain_at(name: str):
             values = rain[name][np.clip(row, 0, None), np.clip(col, 0, None)].astype(np.float64)
             values[outside] = np.nan
             return values
@@ -159,7 +159,7 @@ def classify_season(paths, season, region):
     publish(paths, season)
 
 
-def publish(paths, season):
+def publish(paths, season) -> None:
     """EPSG:4326 copy of the season summary, nearest neighbour, so values are unchanged."""
     src_path = summary_file(paths, season)
     with rasterio.open(src_path) as src:
@@ -175,7 +175,7 @@ def publish(paths, season):
     write_stack(published_file(paths, season), out, transform, "EPSG:4326", names, UINT8_NODATA, tags)
 
 
-def run(paths, seasons, region, workers=8):
+def run(paths, seasons, region, workers: int=8):
     """Classification for the seasons whose stage outputs all exist and are newer than
     the last classification. Returns the seasons written."""
     written = []

@@ -48,7 +48,7 @@ class Paths:
     region: str | None = None  # a MODIS tile such as "h25v07" for test runs
 
     @classmethod
-    def build(cls, data_dir=None, lulc_dir=None, region=None):
+    def build(cls, data_dir=None, lulc_dir=None, region=None) -> "Paths":
         data_dir = Path(data_dir or DATA_DIR)
         if lulc_dir is None:
             try:
@@ -58,28 +58,28 @@ class Paths:
         return cls(data_dir, Path(lulc_dir), region)
 
     @property
-    def periodic(self):
+    def periodic(self) -> Path:
         return self.data_dir / "base_layers" / "periodic"
 
     @property
-    def chirps(self):
+    def chirps(self) -> Path:
         return self.periodic / "rainfall_chirps"
 
     @property
-    def modis_mask(self):
+    def modis_mask(self) -> Path:
         return self.periodic / "modis_india_mask.tif"
 
     @property
-    def india_outline(self):
+    def india_outline(self) -> Path:
         """Mainland India without islands; the download script's default boundary."""
         return self.data_dir / "base_layers" / "PanIndia_Boundaries" / "india_state_outer_no_islands.geojson"
 
     @property
-    def soi_tehsils(self):
+    def soi_tehsils(self) -> Path:
         return self.data_dir / "base_layers" / "admin-boundary" / "input" / "soi_tehsil.geojson"
 
     @property
-    def tehsil_watersheds(self):
+    def tehsil_watersheds(self) -> Path:
         """The MWS of the pan-India hydrology layers, one file per tehsil, with a manifest."""
         return self.data_dir / "base_layers" / "hydrology" / "runoff" / "commons" / "tehsil_watersheds"
 
@@ -87,33 +87,33 @@ class Paths:
         return self.periodic / product
 
     @property
-    def base(self):
+    def base(self) -> Path:
         return self.data_dir / "base_layers" / "drought"
 
     @property
-    def root(self):
+    def root(self) -> Path:
         """Outputs of this run's region: all of India, or drought/tiles/<tile>/ for a test run."""
         return self.base / "tiles" / self.region if self.region else self.base
 
     @property
-    def version_dir(self):
+    def version_dir(self) -> Path:
         return self.root / METHOD_VERSION
 
     @property
-    def shared_dir(self):
+    def shared_dir(self) -> Path:
         """Pan-India products every region uses, such as the rainfall stage on the CHIRPS grid."""
         return self.base / METHOD_VERSION
 
     @property
-    def region_key(self):
+    def region_key(self) -> str:
         return self.region or "india"
 
     @property
-    def status_file(self):
+    def status_file(self) -> Path:
         return self.base / "status.json"
 
     @property
-    def lock_file(self):
+    def lock_file(self) -> Path:
         return self.base / ".lock"
 
     def lulc_manifest(self):
@@ -122,14 +122,14 @@ class Paths:
         except (OSError, ValueError):
             return {}
 
-    def lulc_file(self, year):
+    def lulc_file(self, year) -> Path:
         return self.lulc_dir / f"lulc_{LULC_VERSION}_{year}_{year + 1}.tif"
 
     def lulc_status(self, year):
         """"final" or "provisional" from the manifest; None when it does not list the year."""
         return self.lulc_manifest().get("years", {}).get(str(year), {}).get("status")
 
-    def chirps_day(self, day):
+    def chirps_day(self, day) -> Path:
         return self.chirps / "daily" / str(day.year) / f"chirps_{day:%Y_%m_%d}.tif"
 
     def modis_layer(self, product, start, suffix):

@@ -19,6 +19,9 @@ Files, under drought/<region>/<version>/vegetation/:
   vci_<season>.tif        per window: vci_wNN (0-100), cloud_fallback_wNN
 """
 
+from numpy import ndarray
+from numpy import dtype
+from datetime import date
 import logging
 from concurrent.futures import ProcessPoolExecutor
 
@@ -44,7 +47,7 @@ def vegetation_dir(paths):
     return paths.version_dir / "vegetation"
 
 
-def window_max_file(paths, year):
+def window_max_file(paths, year: int):
     return vegetation_dir(paths) / "window_max" / f"{year}.tif"
 
 
@@ -62,7 +65,7 @@ def window_max_names():
 # ---------------------------------------------------------------- per-image values
 
 
-def clear_mask(state):
+def clear_mask(state: ndarray):
     """Clear: cloud state clear (0) or not set (3), no cloud shadow (bit 2), no internal cloud flag (bit 10)."""
     state = np.asarray(state).astype(np.int64)
     cloud_state = state & 3
@@ -70,7 +73,7 @@ def clear_mask(state):
         & (((state >> 2) & 1) == 0) & (((state >> 10) & 1) == 0)
 
 
-def normalized_difference(a, b):
+def normalized_difference(a: ndarray, b: ndarray):
     """(a - b) / (a + b) from scaled reflectance; NaN where either is no-data or the sum is 0."""
     a = np.asarray(a, dtype=np.float32)
     b = np.asarray(b, dtype=np.float32)
@@ -111,7 +114,7 @@ def vci(value, history):
 # ---------------------------------------------------------------- window maxima
 
 
-def _read(paths, start, suffix, window):
+def _read(paths: Paths, start: date, suffix: str, window) -> ndarray | None:
     path = paths.modis_layer("mod09a1", start, suffix)
     if not path.is_file():
         return None
@@ -119,7 +122,7 @@ def _read(paths, start, suffix, window):
         return src.read(1, window=window)
 
 
-def block_window_max(paths, year, window):
+def block_window_max(paths: Paths, year, window):
     """Window maxima for one block and year, shape (3 x windows, rows, cols), int16."""
     images = {}
     for w in WINDOW_STARTS:
@@ -149,7 +152,7 @@ def _block_job(args):
     return window, block_window_max(Paths(data_dir, lulc_dir), year, window)
 
 
-def ensure_window_max(paths, years, region, workers=8):
+def ensure_window_max(paths, years: range, region, workers: int=8) -> None:
     grid = load_grid(paths)
     block_list = list(blocks(grid, region, BLOCK_PX))
     transform = window_transform(region, grid.transform)
@@ -174,14 +177,14 @@ def ensure_window_max(paths, years, region, workers=8):
 # ---------------------------------------------------------------- VCI
 
 
-def _read_band(path, name):
+def _read_band(path, name: str) -> ndarray:
     with rasterio.open(path) as src:
         data = src.read(list(src.descriptions).index(name) + 1).astype(np.float32)
     data[data == INT16_NODATA] = np.nan
     return data
 
 
-def season_vci(paths, season, region):
+def season_vci(paths, season, region) -> None:
     grid = load_grid(paths)
     years = list(vci_history_years(season))
     bands, names = [], []
@@ -199,7 +202,7 @@ def season_vci(paths, season, region):
                 names, INT16_NODATA, {"season": season, "history": f"{years[0]}-{years[-1]}", "region": paths.region_key})
 
 
-def run(paths, seasons, region, workers=8):
+def run(paths, seasons, region, workers: int=8):
     """Vegetation stage for the seasons. Returns the seasons written."""
     todo = [s for s in seasons if not vci_file(paths, s).is_file()]
     if not todo:

@@ -11,6 +11,8 @@ Files, under drought/<region>/<version>/moisture/:
   mai_<season>.tif   per window: mai_wNN (%), et_wNN and pet_wNN (0.1 mm)
 """
 
+from numpy import ndarray
+from numpy import dtype
 import logging
 from concurrent.futures import ProcessPoolExecutor
 
@@ -71,7 +73,7 @@ def window_mai(et, pet, weights):
     return et_sum / pet_sum * 100
 
 
-def _read(paths, start, suffix, window):
+def _read(paths: Paths, start, suffix: str, window) -> ndarray | None:
     path = paths.modis_layer("mod16a2gf", start, suffix)
     if not path.is_file():
         return None
@@ -79,10 +81,10 @@ def _read(paths, start, suffix, window):
         return src.read(1, window=window)
 
 
-def block_mai(paths, season, window):
+def block_mai(paths: Paths, season, window):
     cache = {}
 
-    def layer(start, suffix):
+    def layer(start, suffix: str):
         if (start, suffix) not in cache:
             cache[(start, suffix)] = _read(paths, start, suffix, window)
         return cache[(start, suffix)]
@@ -110,7 +112,7 @@ def _block_job(args):
     return window, block_mai(Paths(data_dir, lulc_dir), season, window)
 
 
-def run(paths, seasons, region, workers=8):
+def run(paths, seasons, region, workers: int=8):
     """MAI stage for the seasons. Returns the seasons written."""
     todo = [s for s in seasons if not is_current(paths, s)]
     if not todo:

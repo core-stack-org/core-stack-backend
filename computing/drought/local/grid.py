@@ -39,11 +39,11 @@ class Grid:
         return round((GRID_Y0 - self.transform.f) / self.pixel)
 
     @property
-    def full(self):
+    def full(self) -> Window:
         return Window(0, 0, self.width, self.height)
 
 
-def load_grid(paths):
+def load_grid(paths) -> Grid:
     if not paths.modis_mask.is_file():
         raise FileNotFoundError(
             f"{paths.modis_mask} not found. Run utilities/scripts/download_drought_inputs.py first."
@@ -52,7 +52,7 @@ def load_grid(paths):
         return Grid(src.transform, src.crs, src.width, src.height, src.read(1).astype(bool))
 
 
-def tile_window(grid, tile):
+def tile_window(grid, tile) -> Window:
     """The part of the grid covered by a MODIS tile, e.g. "h25v07"."""
     match = TILE_RE.match(tile or "")
     if not match:
@@ -66,7 +66,7 @@ def tile_window(grid, tile):
     return Window(c0, r0, c1 - c0, r1 - r0)
 
 
-def blocks(grid, region=None, size=1024):
+def blocks(grid, region=None, size: int=1024):
     """Windows of up to size x size pixels covering region (default: the whole grid),
     skipping blocks with no pixel inside India."""
     region = region or grid.full

@@ -27,6 +27,7 @@ Files, under drought/<version>/rain/:
   onset_lag/<year>.tif  the year's onset minus its Kerala date under steps 1, 2 and 5 alone
 """
 
+from datetime import date
 import datetime as dt
 import json
 import logging
@@ -100,11 +101,11 @@ def regions_file(paths):
     return paths.shared_dir / "rain" / "onset_regions.tif"
 
 
-def lag_file(paths, year):
+def lag_file(paths, year: int):
     return paths.shared_dir / "rain" / "onset_lag" / f"{year}.tif"
 
 
-def settings_tag():
+def settings_tag() -> str:
     parts = [f"{name} {'no rain test' if mm is None else f'{mm} mm'} {v} deg/d {x} d" for name, mm, v, x in REGIONS.values()]
     return "; ".join(parts) + f"; box {AREA_BOX}"
 
@@ -112,7 +113,7 @@ def settings_tag():
 # ---------------------------------------------------------------- regions
 
 
-def build_regions(tehsils, outline, transform, shape, land):
+def build_regions(tehsils, outline, transform, shape: tuple[int, int], land):
     """Region code per CHIRPS land cell (0 elsewhere) and the India cells: land cells whose centre
     lies inside the outline (mainland, no islands). tehsils, outline: GeoJSON feature lists."""
     shapes = []
@@ -127,7 +128,7 @@ def build_regions(tehsils, outline, transform, shape, land):
     return region, india
 
 
-def ensure_regions(paths, read_day):
+def ensure_regions(paths, read_day) -> None:
     """Write onset_regions.tif once, from the tehsils and the India outline."""
     path = regions_file(paths)
     if path.is_file():
@@ -155,7 +156,7 @@ def read_regions(paths):
 # ---------------------------------------------------------------- the rule
 
 
-def kerala_date(station_rain, days):
+def kerala_date(station_rain, days: list[date]) -> int:
     """Day of year of the Kerala date. station_rain: (days, stations) for the given dates."""
     passing = (np.nan_to_num(station_rain) >= KERALA_WET_MM).sum(axis=1) >= KERALA_MIN_STATIONS
     first = dt.date(days[0].year, *KERALA_FROM)
@@ -187,11 +188,11 @@ def region_settings(region):
     return threshold, speed, margin
 
 
-def latitude_limit(kerala, lat, speed):
+def latitude_limit(kerala: int, lat, speed):
     return kerala + np.maximum(0, lat - LATITUDE_FROM) / speed
 
 
-def first_pair(area, first_doy, threshold, earliest):
+def first_pair(area, first_doy: int, threshold, earliest):
     """Onset day of year and source per cell: the 2nd of the first 2 days in a row, from the earliest
     day (rounded up) on, with area rain >= threshold; the earliest day where the threshold is NaN or
     no pair comes by the last day. area: (days, ...) from day of year first_doy."""
@@ -212,13 +213,13 @@ def first_pair(area, first_doy, threshold, earliest):
 # ---------------------------------------------------------------- one year
 
 
-def onset_days(year):
+def onset_days(year) -> list[date]:
     """Days read for the onset: the first day of week 19 (7 May) to 31 August."""
     first, last = week_start(year, ONSET_FIRST_WEEK), dt.date(year, *LAST_DAY)
     return [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
 
 
-def cell_lat(transform, shape):
+def cell_lat(transform, shape: tuple[int, int]):
     return np.repeat((transform.f + (np.arange(shape[0]) + 0.5) * transform.e)[:, None], shape[1], axis=1)
 
 
@@ -249,7 +250,7 @@ def _lag_job(args):
     return year
 
 
-def lag_is_current(paths, year):
+def lag_is_current(paths, year) -> bool:
     path = lag_file(paths, year)
     if not path.is_file():
         return False
@@ -257,7 +258,7 @@ def lag_is_current(paths, year):
     return tags.get("onset_rule") == RULE and tags.get("settings") == settings_tag()
 
 
-def ensure_lags(paths, years, read_day, workers=8):
+def ensure_lags(paths, years, read_day, workers: int=8) -> None:
     """Write onset_lag/<year>.tif for every year that lacks it or has it from other settings."""
     todo = [(paths, y, read_day) for y in years if not lag_is_current(paths, y)]
     if not todo:

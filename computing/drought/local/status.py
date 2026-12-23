@@ -9,6 +9,7 @@ finish:
      "regions": {"india": {"seasons": {"2023": {"state": "done", ...}}}, "h25v07": {...}}}
 """
 
+from datetime import date
 import datetime as dt
 import json
 import os
@@ -52,15 +53,15 @@ def _listdir(path):
         return frozenset()
 
 
-def _days(first, last):
+def _days(first: date, last: date) -> list[date]:
     return [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
 
 
-def missing_chirps_days(paths, first, last):
+def missing_chirps_days(paths, first: date, last: date) -> list[date]:
     return [d for d in _days(first, last) if paths.chirps_day(d).name not in _listdir(paths.chirps_day(d).parent)]
 
 
-def missing_composites(paths, product, year):
+def missing_composites(paths, product: str, year: int):
     """Season composites of a year that are neither downloaded nor known to be missing at NASA."""
     gaps = read_json(paths.modis(product) / "manifest.json").get("missing_at_source", {})
     missing = []
@@ -72,7 +73,7 @@ def missing_composites(paths, product, year):
     return missing
 
 
-def _plural(n, word):
+def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'s' if n != 1 else ''}"
 
 
@@ -118,7 +119,7 @@ def season_gaps(paths, season):
     return gaps
 
 
-def stage_can_run(paths, stage, season):
+def stage_can_run(paths, stage, season) -> bool:
     needs = STAGE_INPUTS[stage]
     return not any(inp in needs for inp, _ in baseline_gaps(paths) + season_gaps(paths, season))
 
@@ -134,7 +135,7 @@ def stages_done(status, paths, season):
     return done
 
 
-def cropland_outdated(paths, season):
+def cropland_outdated(paths, season) -> bool:
     """The season's cropland files were made from other LULC files (LULC v3, or a provisional
     year since finalised); the next run makes them, the classes and the MWS layer again."""
     from computing.drought.local import cropland  # cropland imports config and store only

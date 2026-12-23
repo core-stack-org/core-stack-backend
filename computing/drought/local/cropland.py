@@ -19,6 +19,8 @@ Files, under drought/<region>/<version>/cropland/:
   normal_<a>_<b>.tif      kharif_share_x10000, cropland, top_other_class, top_other_share_x10000
 """
 
+from numpy import ndarray
+from numpy import dtype
 import logging
 from concurrent.futures import ProcessPoolExecutor
 
@@ -55,7 +57,7 @@ def normal_file(paths):
     return cropland_dir(paths) / f"normal_{a}_{b}.tif"
 
 
-def normal_years():
+def normal_years() -> list[int]:
     return list(range(SOWN_NORMAL_YEARS[0], SOWN_NORMAL_YEARS[1] + 1))
 
 
@@ -65,17 +67,17 @@ SOWN_NORMAL_YEARS_SET = set(normal_years())
 # ---------------------------------------------------------------- which LULC a file was made from
 
 
-def lulc_stamp(paths, year):
+def lulc_stamp(paths, year: int) -> str:
     """The year's LULC file and when it was written; changes when the file is replaced."""
     path = paths.lulc_file(year)
     return f"{path.name}@{path.stat().st_mtime_ns}"
 
 
-def normal_stamp(paths):
+def normal_stamp(paths) -> str:
     return ";".join(lulc_stamp(paths, y) for y in normal_years())
 
 
-def _tag(path, key):
+def _tag(path, key: str) -> str | None:
     try:
         return read_tags(path).get(key)
     except Exception:  # missing or unreadable: not current
@@ -87,7 +89,7 @@ def normal_current(paths):
     return normal_file(paths).is_file() and _tag(normal_file(paths), "lulc") == normal_stamp(paths)
 
 
-def share_current(paths, year, stamp_of_normal):
+def share_current(paths, year, stamp_of_normal: str) -> bool:
     """The season's share exists and was made from its current LULC and against the current normal."""
     path = share_file(paths, year)
     if not path.is_file():
@@ -100,7 +102,7 @@ def share_current(paths, year, stamp_of_normal):
 # ---------------------------------------------------------------- counting
 
 
-def lulc_classes(values):
+def lulc_classes(values: ndarray):
     """Class numbers 1-12 as uint8, plantation (13) counted as tree (6); anything else (NaN, 0,
     out of range) becomes 0. Float rasters are rounded first."""
     values = np.asarray(values)
@@ -187,7 +189,7 @@ def area_sown_pct(kharif, valid, normal_share):
         return np.where(normal_share > 0, share / normal_share * 100, np.nan)
 
 
-def _uint16(values, scale=1.0):
+def _uint16(values, scale: float | int=1.0):
     values = np.asarray(values, dtype=np.float64) * scale
     out = np.clip(np.round(np.nan_to_num(values, nan=0)), 0, UINT16_NODATA - 1)
     out[np.isnan(values)] = UINT16_NODATA
@@ -197,7 +199,7 @@ def _uint16(values, scale=1.0):
 # ---------------------------------------------------------------- stage
 
 
-def run(paths, seasons, region, workers=8):
+def run(paths, seasons, region, workers: int=8):
     """Cropland stage for the region (a grid window) and seasons. Returns the seasons written."""
     grid = load_grid(paths)
     missing = [y for y in sorted(set(seasons) | set(normal_years())) if not paths.lulc_file(y).is_file()]

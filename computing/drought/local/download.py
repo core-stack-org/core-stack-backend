@@ -19,6 +19,13 @@ data published since the last run. run_download() does the work; the command lin
 utilities/scripts/download_drought_inputs.py and the API pan-india/drought_inputs/.
 """
 
+from requests.sessions import Session
+from requests.models import Response
+from rasterio.io import DatasetWriter
+from rasterio.io import DatasetReader
+from numpy import ndarray
+from numpy import dtype
+from datetime import date
 import calendar
 import datetime as dt
 import fcntl
@@ -177,14 +184,14 @@ def gdal_settings():
 # ---------------------------------------------------------------- shared helpers
 
 
-def http_session():
+def http_session() -> Session:
     session = requests.Session()
     retry = Retry(total=5, backoff_factor=5, status_forcelist=(429, 500, 502, 503, 504))
     session.mount("https://", HTTPAdapter(max_retries=retry))
     return session
 
 
-def chirps_session():
+def chirps_session() -> Session:
     """As http_session, but a refused request (403) is retried too, after 30 s, 1 and 2 minutes:
     the CHIRPS server refuses bursts of requests for a while. At NASA a 403 means no access."""
     session = requests.Session()
@@ -193,21 +200,21 @@ def chirps_session():
     return session
 
 
-def read_json(path):
+def read_json(path: Path):
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
 
 
-def write_json(path, data):
+def write_json(path: Path, data) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
     os.replace(tmp, path)
 
 
 @contextmanager
-def folder_lock(folder, name=".lock", wait=False):
+def folder_lock(folder: Path, name: str=".lock", wait=False):
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / name, "w") as handle:
         try:
@@ -222,19 +229,19 @@ def no_lock():
     yield
 
 
-def same_crs(written, expected):
+def same_crs(written: CRS, expected: CRS) -> bool:
     if written is None:
         return False
     if expected.to_epsg():
         return written.to_epsg() == expected.to_epsg()
 
-    def params(crs):
+    def params(crs: CRS) -> set[str]:
         return {p for p in crs.to_proj4().split() if not p.startswith(("+no_defs", "+type"))}
 
     return params(written) == params(expected)
 
 
-def write_geotiff(path, data, transform, crs, nodata, predictor, tags):
+def write_geotiff(path: Path, data, transform, crs: CRS, nodata: float | None, predictor: int, tags) -> Path:
     """Write to <path>.tmp and check the CRS; the caller moves it into place."""
     tmp = path.with_name(path.name + ".tmp")
     profile = {
@@ -273,7 +280,7 @@ class EarthdataSession(requests.Session):
     """Sends the login to urs.earthdata.nasa.gov but drops it on the final redirect to
     the file store, which refuses requests that carry two kinds of credentials."""
 
-    def rebuild_auth(self, prepared_request, response):
+    def rebuild_auth(self, prepared_request, response) -> None:
         headers = prepared_request.headers
         if "Authorization" in headers:
             old = urlparse(response.request.url).hostname
@@ -282,7 +289,7 @@ class EarthdataSession(requests.Session):
                 del headers["Authorization"]
 
 
-def read_env_file(path):
+def read_env_file(path: Path):
     values = {}
     for line in path.read_text().splitlines():
         line = line.strip()
@@ -312,7 +319,7 @@ def earthdata_login():
     return (user, password) if user and password else None
 
 
-def raise_for_login(response, first_chunk):
+def raise_for_login(response: Response, first_chunk: bytes) -> None:
     if response.status_code == 401:
         raise LoginError(
             "Earthdata rejected the username or password (USERNAME_GESDISC / "
@@ -329,7 +336,7 @@ def raise_for_login(response, first_chunk):
         )
 
 
-def check_login(http, auth):
+def check_login(http: Session, auth) -> None:
     """Fetch the start of one small MODIS file to prove the login works."""
     entries = cmr_search(http, "MOD16A2GF", "061", dt.date(2024, 7, 11), dt.date(2024, 7, 11),
                          page_size=1, all_pages=False)
@@ -345,7 +352,7 @@ def check_login(http, auth):
         session.close()
 
 
-def hdf4_supported():
+def hdf4_supported() -> bool:
     with rasterio.Env() as env:
         return "HDF4" in env.drivers()
 
@@ -353,11 +360,11 @@ def hdf4_supported():
 # ---------------------------------------------------------------- CHIRPS
 
 
-def chirps_path(root, day):
+def chirps_path(root: Path, day) -> Path:
     return root / "daily" / str(day.year) / f"chirps_{day:%Y_%m_%d}.tif"
 
 
-def chirps_days_on_server(http, year):
+def chirps_days_on_server(http: Session, year: int):
     """Day -> URL. The COG folder lags months behind the .tif.gz folder, so days it does
     not have yet come from the .tif.gz files (same values, but the whole globe)."""
     days = {}
@@ -373,7 +380,7 @@ def chirps_days_on_server(http, year):
     return days
 
 
-def read_chirps_window(src, url):
+def read_chirps_window(src: DatasetReader | DatasetWriter, url) -> ndarray:
     t = src.transform
     if (src.width, src.height) != (7200, 2000) or max(
         abs(t.a - CHIRPS_RES), abs(t.e + CHIRPS_RES), abs(t.c + 180), abs(t.f - 50)
@@ -382,7 +389,7 @@ def read_chirps_window(src, url):
     return src.read(1, window=CHIRPS_WINDOW)
 
 
-def chirps_fetch_day(day, url, out_path):
+def chirps_fetch_day(day, url, out_path) -> None:
     if url.endswith(".cog"):
         with rasterio.open(f"/vsicurl/{url}") as src:
             data = read_chirps_window(src, url)
@@ -397,7 +404,7 @@ def chirps_fetch_day(day, url, out_path):
     os.replace(tmp, out_path)
 
 
-def chirps_fetch_with_retries(day, url, out_path, attempts=3):
+def chirps_fetch_with_retries(day, url, out_path, attempts: int=3) -> None:
     for attempt in range(1, attempts + 1):
         try:
             return chirps_fetch_day(day, url, out_path)
@@ -407,7 +414,7 @@ def chirps_fetch_with_retries(day, url, out_path, attempts=3):
             time.sleep(10 * attempt)
 
 
-def run_chirps(periodic_dir, http, args):
+def run_chirps(periodic_dir: Path, http: Session, args: SimpleNamespace) -> int:
     root = periodic_dir / "rainfall_chirps"
     manifest_path = root / "manifest.json"
     manifest = read_json(manifest_path)
@@ -482,7 +489,7 @@ def run_chirps(periodic_dir, http, args):
 # ---------------------------------------------------------------- MODIS
 
 
-def to_sinusoidal(coords):
+def to_sinusoidal(coords: int):
     lon, lat = np.radians(coords[:, 0]), np.radians(coords[:, 1])
     return np.column_stack((EARTH_RADIUS * lon * np.cos(lat), EARTH_RADIUS * lat))
 
@@ -505,7 +512,7 @@ def build_mask(boundary_path):
     return mask, transform
 
 
-def load_modis_grid(periodic_dir, boundary_path, save):
+def load_modis_grid(periodic_dir: Path, boundary_path, save) -> SimpleNamespace:
     """Grid and India mask shared by both MODIS products. Built once and kept, so every
     file stays on the same grid; delete the mask only together with the MODIS folders."""
     path = periodic_dir / MASK_FILE
@@ -536,7 +543,7 @@ def load_modis_grid(periodic_dir, boundary_path, save):
                            height=height, width=width, tiles=tiles)
 
 
-def cmr_search(http, short_name, version, first_day, last_day, page_size=2000, all_pages=True):
+def cmr_search(http: Session, short_name: str, version: str, first_day: date, last_day: date, page_size=2000, all_pages=True):
     params = {
         "short_name": short_name,
         "version": version,
@@ -559,7 +566,7 @@ def cmr_search(http, short_name, version, first_day, last_day, page_size=2000, a
 GRANULE_RE = re.compile(r"\.A(\d{4})(\d{3})\.h(\d\d)v(\d\d)\.\d{3}\.(\d{13})$")
 
 
-def parse_granule(entry):
+def parse_granule(entry) -> SimpleNamespace | None:
     match = GRANULE_RE.search(entry.get("title", ""))
     url = next(
         (link["href"] for link in entry.get("links", [])
@@ -573,19 +580,19 @@ def parse_granule(entry):
                            made=made, url=url, size_mb=float(entry.get("granule_size") or 0))
 
 
-def composite_day(year, doy):
+def composite_day(year: int, doy: int) -> date:
     return dt.date(year, 1, 1) + dt.timedelta(days=doy - 1)
 
 
-def layer_path(product_dir, short_name, day, suffix):
+def layer_path(product_dir: Path, short_name: dict[str, tuple[str, str, int]] | int | str, day: date, suffix) -> Path:
     return product_dir / str(day.year) / f"{short_name}_{day:%Y_%m_%d}_{suffix}.tif"
 
 
-def composite_done(product_dir, spec, day):
+def composite_done(product_dir: Path, spec: dict[str, int | str | dict[str, tuple[str, str, int]]], day: date) -> bool:
     return all(layer_path(product_dir, spec["short_name"], day, s).exists() for s in spec["layers"])
 
 
-def download_granule(granule, raw_dir, auth):
+def download_granule(granule, raw_dir: Path, auth) -> Path | None:
     path = raw_dir / Path(urlparse(granule.url).path).name
     if path.exists():
         return path
@@ -621,7 +628,7 @@ def download_granule(granule, raw_dir, auth):
             session.close()
 
 
-def read_tile(hdf_path, layer, tile, dtype):
+def read_tile(hdf_path: Path | None, layer, tile, dtype) -> tuple[ndarray, dict[str, str]]:
     # The HDF file itself has no grid; only its layers do.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NotGeoreferencedWarning)
@@ -646,7 +653,7 @@ def read_tile(hdf_path, layer, tile, dtype):
     return data, tags
 
 
-def process_composite(spec, day, granules, missing, grid, product_dir, auth, workers, keep_raw):
+def process_composite(spec: dict[str, int | str | dict[str, tuple[str, str, int]]], day: date, granules, missing, grid: SimpleNamespace, product_dir: Path, auth, workers, keep_raw) -> None:
     """Download the tiles of one composite, merge each layer for India and write it."""
     raw_dir = product_dir / "_raw" / f"{day:%Y_%m_%d}"
     with ThreadPoolExecutor(workers) as pool:
@@ -685,7 +692,7 @@ def process_composite(spec, day, granules, missing, grid, product_dir, auth, wor
         shutil.rmtree(raw_dir, ignore_errors=True)
 
 
-def run_modis(key, periodic_dir, http, auth, args):
+def run_modis(key: str, periodic_dir: Path, http: Session, auth, args: SimpleNamespace) -> int:
     spec = MODIS_PRODUCTS[key]
     product_dir = periodic_dir / key
     start_year = getattr(args, f"{key}_start_year")
@@ -785,7 +792,7 @@ def run_modis(key, periodic_dir, http, auth, args):
 # ---------------------------------------------------------------- run
 
 
-def download_in_progress(data_dir=None):
+def download_in_progress(data_dir=None) -> bool:
     """True while another download holds one of the product folders' locks."""
     periodic_dir = Path(data_dir or DATA_DIR) / "base_layers" / "periodic"
     for folder in (periodic_dir / "rainfall_chirps", *(periodic_dir / key for key in MODIS_PRODUCTS)):
@@ -801,12 +808,12 @@ def download_in_progress(data_dir=None):
     return False
 
 
-def folders_not_writable(data_dir=None):
+def folders_not_writable(data_dir: Path | None=None) -> str | None:
     """A message naming what under base_layers/periodic this process cannot write, or None."""
     return not_writable(Path(data_dir or DATA_DIR) / "base_layers" / "periodic")
 
 
-def latest_dates(periodic_dir):
+def latest_dates(periodic_dir: Path):
     """The latest day or composite on disk per product, from the manifests."""
     latest = {"chirps": read_json(periodic_dir / "rainfall_chirps" / "manifest.json").get("latest_day")}
     for key in MODIS_PRODUCTS:
@@ -818,14 +825,14 @@ def run_download(
     products=None,
     data_dir=None,
     boundary=None,
-    chirps_start_year=CHIRPS_FIRST_YEAR,
+    chirps_start_year: int=CHIRPS_FIRST_YEAR,
     mod09a1_start_year=None,
     mod16a2gf_start_year=None,
     end_year=None,
-    workers=4,
-    chirps_workers=8,
-    keep_raw=False,
-    dry_run=False,
+    workers: int=4,
+    chirps_workers: int=8,
+    keep_raw: bool=False,
+    dry_run: bool=False,
 ):
     """Fetch what is missing up to end_year (default: this year). Raises DownloadError or LoginError when
     it cannot start; otherwise returns a summary with the number of days and composites that failed."""
