@@ -16,6 +16,7 @@ from .views import (
     TokenRefreshView,
     UserProjectGroupViewSet,
     UserViewSet,
+    VerifyTokenView,
 )
 
 router = DefaultRouter()
@@ -37,6 +38,7 @@ urlpatterns = [
         name="available-organizations",
     ),
     path("auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("auth/verify/", VerifyTokenView.as_view(), name="verify-token"),
     path("auth/login/", LoginView.as_view(), name="login"),
     path("auth/logout/", LogoutView.as_view(), name="logout"),
     path("auth/forgot-password/", ForgotPasswordView.as_view(), name="forgot-password"),
