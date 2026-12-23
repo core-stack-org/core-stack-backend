@@ -19,17 +19,21 @@ Files, under drought/<region>/<version>/cropland/:
   normal_<a>_<b>.tif      kharif_share_x10000, cropland, top_other_class, top_other_share_x10000
 """
 
-from numpy import ndarray
-from numpy import dtype
 import logging
+from collections.abc import Collection
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
+from rasterio.transform import Affine
 from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
 
-from computing.drought.local.config import LULC_VERSION, SOWN_NORMAL_YEARS
+from computing.drought.local.arrays import ScalarOrArray
+from computing.drought.local.config import LULC_VERSION, SOWN_NORMAL_YEARS, Paths
 from computing.drought.local.grid import EARTH_RADIUS, blocks, load_grid
 from computing.drought.local.store import read_tags, write_stack
 
@@ -37,22 +41,24 @@ log = logging.getLogger(__name__)
 
 KHARIF_CLASSES = (8, 10, 11)
 N_CLASSES = 12
+TREE: int
+PLANTATION: int
 TREE, PLANTATION = 6, 13  # LULC v4's plantation is counted as tree
-OTHER_CLASSES = tuple(c for c in range(1, N_CLASSES + 1) if c not in KHARIF_CLASSES)
+OTHER_CLASSES: tuple[int, ...] = tuple(c for c in range(1, N_CLASSES + 1) if c not in KHARIF_CLASSES)
 UINT16_NODATA = 65535
 BLOCK_PX = 128  # 500 m pixels per block side: about 6,000 x 6,000 LULC cells
 ROWS_PER_CHUNK = 512
 
 
-def cropland_dir(paths):
+def cropland_dir(paths: Paths) -> Path:
     return paths.version_dir / "cropland"
 
 
-def share_file(paths, year):
+def share_file(paths: Paths, year: int) -> Path:
     return cropland_dir(paths) / f"share_{year}.tif"
 
 
-def normal_file(paths):
+def normal_file(paths: Paths) -> Path:
     a, b = SOWN_NORMAL_YEARS
     return cropland_dir(paths) / f"normal_{a}_{b}.tif"
 
@@ -67,29 +73,29 @@ SOWN_NORMAL_YEARS_SET = set(normal_years())
 # ---------------------------------------------------------------- which LULC a file was made from
 
 
-def lulc_stamp(paths, year: int) -> str:
+def lulc_stamp(paths: Paths, year: int) -> str:
     """The year's LULC file and when it was written; changes when the file is replaced."""
     path = paths.lulc_file(year)
     return f"{path.name}@{path.stat().st_mtime_ns}"
 
 
-def normal_stamp(paths) -> str:
+def normal_stamp(paths: Paths) -> str:
     return ";".join(lulc_stamp(paths, y) for y in normal_years())
 
 
-def _tag(path, key: str) -> str | None:
+def _tag(path: Path, key: str) -> str | None:
     try:
         return read_tags(path).get(key)
     except Exception:  # missing or unreadable: not current
         return None
 
 
-def normal_current(paths):
+def normal_current(paths: Paths) -> bool:
     """The normal exists and was made from the current LULC of every normal year."""
     return normal_file(paths).is_file() and _tag(normal_file(paths), "lulc") == normal_stamp(paths)
 
 
-def share_current(paths, year, stamp_of_normal: str) -> bool:
+def share_current(paths: Paths, year: int, stamp_of_normal: str) -> bool:
     """The season's share exists and was made from its current LULC and against the current normal."""
     path = share_file(paths, year)
     if not path.is_file():
@@ -102,7 +108,7 @@ def share_current(paths, year, stamp_of_normal: str) -> bool:
 # ---------------------------------------------------------------- counting
 
 
-def lulc_classes(values: ndarray):
+def lulc_classes(values: nptypes.ArrayLike) -> nptypes.NDArray[np.uint8]:
     """Class numbers 1-12 as uint8, plantation (13) counted as tree (6); anything else (NaN, 0,
     out of range) becomes 0. Float rasters are rounded first."""
     values = np.asarray(values)
@@ -114,7 +120,7 @@ def lulc_classes(values: ndarray):
     return values.astype(np.uint8)
 
 
-def block_bounds_lonlat(transform, window):
+def block_bounds_lonlat(transform: Affine, window: Window) -> tuple[float, float, float, float]:
     """Longitude/latitude box around a block of the sinusoidal grid, with a small margin."""
     cols = np.array([window.col_off, window.col_off + window.width])
     rows = np.linspace(window.row_off, window.row_off + window.height, 9)
@@ -127,7 +133,7 @@ def block_bounds_lonlat(transform, window):
     return lon.min() - pad, lat.min() - pad, lon.max() + pad, lat.max() + pad
 
 
-def count_block(lulc_path, transform, window):
+def count_block(lulc_path: str | Path, transform: Affine, window: Window) -> nptypes.NDArray[np.uint16]:
     """Counts of each LULC class (index 1-12; index 0 unused) in every 500 m pixel of the block,
     shape (13, rows, cols), uint16."""
     h, w = window.height, window.width
@@ -156,7 +162,7 @@ def count_block(lulc_path, transform, window):
     return counts.reshape(h, w, N_CLASSES + 1).transpose(2, 0, 1).astype(np.uint16)
 
 
-def _block_job(args):
+def _block_job(args: tuple[dict[int, str], Affine, Window]) -> tuple[Window, dict[int, nptypes.NDArray[np.uint16]]]:
     lulc_paths, transform, window = args
     return window, {year: count_block(path, transform, window) for year, path in lulc_paths.items()}
 
@@ -164,13 +170,15 @@ def _block_job(args):
 # ---------------------------------------------------------------- normal and area sown
 
 
-def kharif_and_valid(counts):
+def kharif_and_valid(counts: nptypes.NDArray[Any]) -> tuple[nptypes.NDArray[np.int64], nptypes.NDArray[np.int64]]:
     kharif = counts[list(KHARIF_CLASSES)].sum(axis=0, dtype=np.int64)
     valid = counts[1:].sum(axis=0, dtype=np.int64)
     return kharif, valid
 
 
-def normal_from_mean_shares(mean_shares):
+def normal_from_mean_shares(
+    mean_shares: nptypes.NDArray[Any],
+) -> tuple[nptypes.NDArray[Any], nptypes.NDArray[np.bool_], nptypes.NDArray[Any], nptypes.NDArray[Any]]:
     """mean_shares: (13, ...) average share of each class over the normal years.
     Returns kharif share, cropland flag, the largest other class and its share."""
     kharif = mean_shares[list(KHARIF_CLASSES)].sum(axis=0)
@@ -182,14 +190,16 @@ def normal_from_mean_shares(mean_shares):
     return kharif, cropland, top_class, top_share
 
 
-def area_sown_pct(kharif, valid, normal_share):
+def area_sown_pct(
+    kharif: ScalarOrArray, valid: ScalarOrArray, normal_share: ScalarOrArray
+) -> nptypes.NDArray[Any]:
     """This season's kharif-sown share as % of the normal share; NaN where undefined."""
     with np.errstate(divide="ignore", invalid="ignore"):
         share = np.where(valid > 0, kharif / valid, np.nan)
         return np.where(normal_share > 0, share / normal_share * 100, np.nan)
 
 
-def _uint16(values, scale: float | int=1.0):
+def _uint16(values: nptypes.ArrayLike, scale: float=1.0) -> nptypes.NDArray[np.uint16]:
     values = np.asarray(values, dtype=np.float64) * scale
     out = np.clip(np.round(np.nan_to_num(values, nan=0)), 0, UINT16_NODATA - 1)
     out[np.isnan(values)] = UINT16_NODATA
@@ -199,7 +209,7 @@ def _uint16(values, scale: float | int=1.0):
 # ---------------------------------------------------------------- stage
 
 
-def run(paths, seasons, region, workers: int=8):
+def run(paths: Paths, seasons: Collection[int], region: Window, workers: int=8) -> list[int]:
     """Cropland stage for the region (a grid window) and seasons. Returns the seasons written."""
     grid = load_grid(paths)
     missing = [y for y in sorted(set(seasons) | set(normal_years())) if not paths.lulc_file(y).is_file()]
@@ -262,7 +272,7 @@ def run(paths, seasons, region, workers: int=8):
         raw[raw == UINT16_NODATA] = np.nan
         normal_share = raw / 10000
 
-    written = []
+    written: list[int] = []
     for year in years:
         if share_current(paths, year, stamp_of_normal):
             continue
