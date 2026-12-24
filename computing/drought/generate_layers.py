@@ -692,9 +692,9 @@ def drought_chunk(
                 .filter(ee.Filter.calendarRange(day, day, "day_of_year"))
                 .sum()
             )
-        ).reduce(ee.Reducer.mean())
+        ).reduce(ee.Reducer.sum())
 
-        spi = current_year_value.select(["precipitation_mean"]).subtract(
+        spi = current_year_value.select(["precipitation_sum"]).subtract(
             longterm_mean.select(["precipitation_mean"])
         )
         spi = spi.divide(longterm_stddev.select(["precipitation_stdDev"])).rename("spi")
