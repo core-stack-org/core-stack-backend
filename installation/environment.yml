@@ -110,3 +110,4 @@ dependencies:
       - xee==0.0.24
       - zarr==2.18.3
       - xarray
+      - core-geocoder>=0.1.1

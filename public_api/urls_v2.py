@@ -3,6 +3,11 @@ from . import api
 
 urlpatterns = [
     path(
+        "geocode/",
+        api.geocode_v2,
+        name="geocode_v2",
+    ),
+    path(
         "get_admin_details_by_latlon/",
         api.get_admin_details_by_lat_lon_v2,
         name="get_admin_details_by_lat_lon_v2",
