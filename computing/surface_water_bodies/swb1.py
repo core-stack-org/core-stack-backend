@@ -89,7 +89,7 @@ def vectorize_water_pixels(
 
     # Create OR operation string for combining all years
     ored_str = "lulc_water_pixel_collec[0]"
-    for i in range(1, len(lulc_water_pixel_collec) - 1):
+    for i in range(1, len(lulc_water_pixel_collec)):
         ored_str = ored_str + ".Or(lulc_water_pixel_collec[" + str(i) + "])"
 
     ored = eval(ored_str)
