@@ -1144,7 +1144,7 @@ def drought_chunk(
         )
 
         def inner(feature):
-            dryspell_col = concat("dry_spell_", date2str(start_date))
+            dryspell_col = concat("dryspell_", date2str(start_date))
             rfdev_col = concat("rfdev_class_", date2str(start_date))
             spi_col = concat("spi_", date2str(start_date))
 
