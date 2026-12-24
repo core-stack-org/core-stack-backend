@@ -7,7 +7,7 @@ Needs CuPy and a GPU (the heavy worker). Run in the container:
 
 import tempfile
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 import cupy as cp
 import numpy as np
@@ -104,6 +104,25 @@ class RunoffEquationTests(TestCase):
         S = float(cp.asnumpy(LegacyCodes.compute_sr(cp.asarray([0.0])))[0])
         self.assertEqual(S, 0.0)
         self.assertAlmostEqual(runoff(30, 40, S, S, S), 30.0, places=6)
+
+
+class AntecedentRainTests(TestCase):
+    def test_storm_after_a_dry_spell_runs_off(self):
+        # In float32, 0.3 + 0.1 - 0.3 - 0.1 is below zero.
+        rain = [0, 0, 0, 0, 0, 0.3, 0.1, 0, 0, 0, 0, 0, 100]
+        algo = object.__new__(Runoff)
+        algo.logger = mock.Mock()
+        algo.tif_handler = mock.Mock()
+        algo.tif_handler.load_with_padding_inner.side_effect = lambda crs, data, bounds: data
+        algo.load_sr_inputs = lambda: (None, None, None)
+        algo.sr_for = lambda *args: [cp.full((1, 1), s, dtype=cp.float64) for s in (100.0, 50.0, 20.0)]
+        algo.rainfall_iter = mock.Mock()
+        algo.rainfall_iter.main.return_value = [
+            {"crs": None, "bounds": None, "timestamp": str(day), "data": np.full((1, 1), mm, dtype=np.float32)}
+            for day, mm in enumerate(rain)
+        ]
+        *_, (_, R, _) = algo.main()
+        self.assertAlmostEqual(float(cp.asnumpy(R)[0, 0]), scs_cn(100, 100.0), places=4)
 
 
 class SlopeInputTests(TestCase):

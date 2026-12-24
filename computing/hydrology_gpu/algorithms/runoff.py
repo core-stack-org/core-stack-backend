@@ -105,10 +105,10 @@ class Runoff(GenericAlgorithm):
             np.nan_to_num(img, copy=False)
 
             if len(antecedent_images) == ANTECEDENT_DAYS:
-                if P5_sum is None:
-                    P5_sum = cp.sum(cp.stack([cp.asarray(i) for i in antecedent_images]), axis=0)
-                    lead_in_images = None
-                    # self.logger.info("4. Initial antecedent sum creation")
+                lead_in_images = None
+                # Added up afresh every day: a float32 running total can end below zero after
+                # a dry spell, and no AMC class takes a negative P5.
+                P5_sum = cp.sum(cp.stack([cp.asarray(i) for i in antecedent_images]), axis=0)
 
                 # if previous_Runoff is not None:
                 #     P_sum += previous_Runoff
@@ -149,16 +149,14 @@ class Runoff(GenericAlgorithm):
                 # self.logger.info("10. write runoff simulation result")
                 # runoff_rasters.append(R.get())
                 self.tif_handler.save_geozarr_time(R.get(), file['timestamp'], cfg.RUNOFFS_FOLDER, "runoff")
-                old_img = cp.asarray(antecedent_images.pop(0))
-                P5_sum = P5_sum - old_img + P_sum
+                antecedent_images.pop(0)
                 antecedent_images.append(img)
-                del old_img, P_sum
+                del P_sum
                 yield (img, R, file['timestamp'])
 
             else:
                 # The first days: their antecedent rain is partly before the run. With the
-                # lead-in, add up the 5 days before the day afresh (as P5_sum is first made);
-                # without it, these days have no runoff.
+                # lead-in, add up the 5 days before the day; without it, these days have no runoff.
                 R = None
                 if lead_in_images is not None:
                     window = lead_in_images[len(antecedent_images):] + antecedent_images

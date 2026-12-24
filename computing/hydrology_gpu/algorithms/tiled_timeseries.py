@@ -189,23 +189,21 @@ class TiledTimeSeries(GenericAlgorithm):
             self.add_to_series(tile_series_data1, watershed_cp, img, file["timestamp"])
 
             if len(antecedent_images) == ANTECEDENT_DAYS:
-                if p5_sum is None:
-                    p5_sum = self.antecedent_sum(antecedent_images)
-                    lead_in_images = None
-
+                lead_in_images = None
+                # Added up afresh every day: a float32 running total can end below zero after
+                # a dry spell, and no AMC class takes a negative P5.
+                p5_sum = self.antecedent_sum(antecedent_images)
                 p_sum = cp.asarray(img, dtype=cp.float32)
                 runoff = LegacyCodes.calculate_runoff_cupy(
                     p_sum, p5_sum, *runoff_algo.sr_for(sr_state, soil, raw_lulc, slope, file["timestamp"])
                 )
                 self.add_to_series(tile_series_data2, watershed_cp, runoff, file["timestamp"])
-                old_img = cp.asarray(antecedent_images.pop(0), dtype=cp.float32)
-                p5_sum = p5_sum - old_img + p_sum
+                antecedent_images.pop(0)
                 antecedent_images.append(img)
-                del p_sum, runoff, old_img
+                del p_sum, runoff
             else:
                 # The first days: their antecedent rain is partly before the run. With the
-                # lead-in, add up the 5 days before the day afresh, as p5_sum is first made;
-                # without it, these days have no runoff.
+                # lead-in, add up the 5 days before the day; without it, these days have no runoff.
                 if lead_in_images is not None:
                     window = lead_in_images[len(antecedent_images):] + antecedent_images
                     p5_first = self.antecedent_sum(window)
