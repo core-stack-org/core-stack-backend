@@ -138,6 +138,15 @@ base_layers:
           source: ""
           type: file
 
+        - name: geocoder gazetteer
+          aliases:
+              - geocoder
+              - gazetteer
+          local_path: "{DATA_DIR}/base_layers/geocoder/gazetteer.sqlite"
+          source: ""
+          gdrive_id: 1x9Q3ru-hq572ANKdohkmlQ4rPS-_Pr51
+          type: file
+
         - name: MWS Boundaries
           aliases:
               - mws
