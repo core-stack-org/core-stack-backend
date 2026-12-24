@@ -1,5 +1,6 @@
 import ee
 import datetime
+import math
 
 from computing.mws.utils import get_last_date
 from computing.utils import create_chunk, merge_chunks, get_layer_object
@@ -187,8 +188,8 @@ def generate_run_off(roi, description, asset_id, start_date, end_date, is_annual
     geometry = roi.geometry()
     DEM = srtm2.clip(geometry)
 
-    # Calculating Slope
-    slope = ee.Terrain.slope(DEM)
+    # Slope as a gradient (m/m)
+    slope = ee.Terrain.slope(DEM).multiply(math.pi / 180).tan()
 
     # fc = ee.FeatureCollection(shape)
     size = roi.size()
@@ -427,7 +428,7 @@ def generate_run_off(roi, description, asset_id, start_date, end_date, is_annual
             # // runoffs=runoffs.add(runoff);
             return runoff
 
-        ll = ee.List.sequence(0, 364 if is_annual else 14)
+        ll = ee.List.sequence(0, 363 if is_annual else 13)
         runoffs = ll.map(ant)
         runoffs = ee.ImageCollection(runoffs)
         runoffTotal = runoffs.reduce(ee.Reducer.sum())
