@@ -240,6 +240,11 @@ PAN_INDIA_BASINS_GPKG_PATH: Path = _base_layer_path(
     fallback="{DATA_DIR}/base_layers/basins/pan_india_basins.gpkg",
     allowed_suffixes=(".gpkg",),
 )
+CORE_GEOCODER_DB_PATH: Path = _base_layer_path(
+    "geocoder gazetteer",
+    fallback="{DATA_DIR}/base_layers/geocoder/gazetteer.sqlite",
+    allowed_suffixes=(".sqlite", ".db"),
+)
 
 # Admin-boundary dataset (input/ + output/), downloaded from Google Drive.
 ADMIN_BOUNDARY_DIR: Path = DATA_DIR / "base_layers/admin-boundary"
@@ -493,3 +498,12 @@ HIGH_WIND_RT_RE_RASTER_DIR: Path = _base_layer_path(
     fallback="{DATA_DIR}/base_layers/Hazard/highwind_cog.tif",
 )
 LOCAL_HIGH_WIND_RT_RE_OUTPUT = _derived_output_dir("high wind resistance resilience")
+
+PAN_INDIA_SOLAR_POWER_TRACKER_PATH = (
+    DATA_DIR / "base_layers/renewable_energy/india_solar_power_tracker.geojson"
+)
+LOCAL_SOLAR_POWER_TRACKER_OUTPUT = DATA_DIR / "layers/solar_power_tracker"
+PAN_INDIA_WIND_POWER_TRACKER_PATH = (
+    DATA_DIR / "base_layers/renewable_energy/india_wind_power_tracker.geojson"
+)
+LOCAL_WIND_POWER_TRACKER_OUTPUT = DATA_DIR / "layers/wind_power_tracker"

@@ -76,6 +76,8 @@ def _compute_soge_for_watersheds(watersheds_gdf, soge_gdf):
             "objectid": "soge_objectid",
             "state": "soge_state",
             "tehsil": "soge_tehsil",
+            "st_area(shape)": "st_area",
+            "st_length(shape)": "st_length",
         }
         largest_intersections = largest_intersections.rename(columns=col_mapping)
 
@@ -94,11 +96,13 @@ def _compute_soge_for_watersheds(watersheds_gdf, soge_gdf):
         "na_gwa",
         "nat_discharge",
         "sgw_dev_pe",
-        # "soge_block",
-        # "soge_district",
+        "soge_block",
+        "soge_district",
         "soge_objectid",
-        # "soge_state",
-        # "soge_tehsil",
+        "soge_state",
+        "soge_tehsil",
+        "st_area",
+        "st_length",
     ]
 
     # Keep only target columns that actually exist in the intersections
@@ -132,11 +136,11 @@ def _compute_soge_for_watersheds(watersheds_gdf, soge_gdf):
         "sgw_dev_pe",
         "soge_objectid",
     ]
-    for c in numeric_cols:
-        if c in result_gdf.columns:
-            result_gdf[c] = result_gdf[c].fillna(-9999)
-        else:
-            result_gdf[c] = -9999
+    # for c in numeric_cols:
+    #     if c in result_gdf.columns:
+    #         result_gdf[c] = result_gdf[c].fillna(-9999)
+    #     else:
+    #         result_gdf[c] = -9999
 
     # string_cols = ["soge_block", "soge_district", "soge_state", "soge_tehsil"]
     # for c in string_cols:
@@ -144,10 +148,10 @@ def _compute_soge_for_watersheds(watersheds_gdf, soge_gdf):
     #         result_gdf[c] = result_gdf[c].fillna("")
     #     else:
     #         result_gdf[c] = ""
-    result_gdf = result_gdf.drop(
-        columns=["soge_block", "soge_district", "soge_state", "soge_tehsil"],
-        errors="ignore",
-    )
+    # result_gdf = result_gdf.drop(
+    #     columns=["soge_block", "soge_district", "soge_state", "soge_tehsil"],
+    #     errors="ignore",
+    # )
     return result_gdf
 
 

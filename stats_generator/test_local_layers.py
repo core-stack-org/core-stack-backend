@@ -408,3 +408,310 @@ class SwbSeasonalAreaTests(SimpleTestCase):
     def test_area_ored_derived_when_missing(self):
         row = self._sheet({"area_22-23": 6.0, "k_22-23": 60.0, "kr_22-23": 30.0})
         self.assertAlmostEqual(row["rabi_area_in_ha_2022-2023"], 3.0)
+
+
+class SheetDependencyAndSelectiveUpdateTests(SimpleTestCase):
+    """lulc_vector runs before forest_fringes/tree_overall_vector; --workspace updates in-place."""
+
+    LAYERS = [
+        {
+            "layer_name": "{district}_{block}_forest_fringe",
+            "workspace": "forest_fringes",
+            "start_year": None,
+            "end_year": None,
+        },
+        {
+            "layer_name": "mws_{district}_{block}",
+            "workspace": "mws",
+            "start_year": None,
+            "end_year": None,
+        },
+        {
+            "layer_name": "lulc_vector_{district}_{block}",
+            "workspace": "lulc_vector",
+            "start_year": 2017,
+            "end_year": 2019,
+        },
+    ]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.data_dir = self.tmp / "data"
+        self.excel_dir = self.tmp / "stats_excel_files"
+        patchers = [
+            patch.object(local_layers, "DATA_DIR", self.data_dir),
+            patch.object(local_layers, "STATS_EXCEL_BASE_DIR", self.excel_dir),
+            patch.object(
+                local_layers, "sheet_templates", SheetTemplateStore(self.tmp / "t.json")
+            ),
+            patch(
+                "stats_generator.utils.fetch_layers_for_excel_generation",
+                return_value=self.LAYERS,
+            ),
+            patch(
+                "stats_generator.management.commands.generate_local_stats_excel.fetch_layers_for_excel_generation",
+                return_value=self.LAYERS,
+            ),
+        ]
+        for p in patchers:
+            p.start()
+            self.addCleanup(p.stop)
+
+        _write_gpkg(
+            self.data_dir
+            / "base_layers/tehsil_mws/bihar/banka/banka/filtered_mws_banka_banka_uid.geojson",
+            gpd.GeoDataFrame(
+                {
+                    "uid": ["1_1"],
+                    "area_in_ha": [100.0],
+                    "wsconc": ["w1"],
+                    "bacode": [1],
+                    "sbcode": [2],
+                    "geometry": [box(0, 0, 1, 1)],
+                },
+                crs="EPSG:4326",
+            ),
+        )
+        self._write_lulc(tree_2017=30.0, tree_2018=60.0, tree_2019=90.0)
+        self._write_forest_fringe(fringe_area=12.5)
+
+    def _write_lulc(self, *, tree_2017, tree_2018, tree_2019):
+        _write_gpkg(
+            self.data_dir
+            / "layers/bihar/banka/banka/lulc/lulc_vector_local/lulc_vector_banka_banka.gpkg",
+            gpd.GeoDataFrame(
+                {
+                    "uid": ["1_1"],
+                    "area_in_ha": [100.0],
+                    "tree_forest_area_2017": [tree_2017],
+                    "tree_forest_area_2018": [tree_2018],
+                    "tree_forest_area_2019": [tree_2019],
+                    "geometry": [box(0, 0, 1, 1)],
+                },
+                crs="EPSG:4326",
+            ),
+        )
+
+    def _write_forest_fringe(self, *, fringe_area):
+        _write_gpkg(
+            self.data_dir
+            / "layers/bihar/banka/banka/forest_fringe/banka_banka_forest_fringe.gpkg",
+            gpd.GeoDataFrame(
+                {
+                    "uid": ["1_1"],
+                    "mws_area_in_ha": [100.0],
+                    "forest_fringe_area_in_ha": [fringe_area],
+                    "geometry": [box(0, 0, 1, 1)],
+                },
+                crs="EPSG:4326",
+            ),
+        )
+
+    def test_order_layers_places_lulc_vector_before_dependents(self):
+        from stats_generator.utils import order_layers_for_dependencies
+
+        layers = [
+            {"workspace": "forest_fire", "layer_name": "a"},
+            {"workspace": "forest_fringes", "layer_name": "b"},
+            {"workspace": "mws", "layer_name": "c"},
+            {"workspace": "tree_overall_vector", "layer_name": "d"},
+            {"workspace": "lulc_vector", "layer_name": "e"},
+        ]
+        ordered = [l["workspace"] for l in order_layers_for_dependencies(layers)]
+        self.assertLess(ordered.index("lulc_vector"), ordered.index("forest_fringes"))
+        self.assertLess(
+            ordered.index("lulc_vector"), ordered.index("tree_overall_vector")
+        )
+        self.assertEqual(ordered[0], "forest_fire")
+
+    def test_expand_dependent_workspaces(self):
+        from stats_generator.utils import expand_dependent_workspaces
+
+        self.assertEqual(
+            expand_dependent_workspaces(["lulc_vector"]),
+            ["lulc_vector", "forest_fringes", "tree_overall_vector"],
+        )
+        self.assertEqual(
+            expand_dependent_workspaces(["forest_fringes"]),
+            ["forest_fringes"],
+        )
+        self.assertEqual(
+            expand_dependent_workspaces(
+                ["lulc_vector"], available_workspaces={"lulc_vector", "forest_fringes"}
+            ),
+            ["lulc_vector", "forest_fringes"],
+        )
+
+    def test_forest_fringes_gets_area_under_tree_cover_even_when_listed_before_lulc(self):
+        source = LocalLayerSource("bihar", "banka", "banka")
+        out = self.tmp / "full.xlsx"
+        get_vector_layer_geoserver(
+            "bihar", "banka", "banka", layer_source=source, xlsx_file=str(out)
+        )
+        sheets = pd.read_excel(out, sheet_name=None)
+        ff = sheets["forest_fringes"]
+        self.assertIn("area_under_tree_cover", ff.columns)
+        self.assertAlmostEqual(ff.loc[0, "area_under_tree_cover"], 60.0)
+
+    def test_specific_sheets_string_matches_exact_workspace(self):
+        source = LocalLayerSource("bihar", "banka", "banka")
+        out = self.tmp / "exact.xlsx"
+        with pd.ExcelWriter(out, engine="openpyxl") as writer:
+            pd.DataFrame({"UID": ["1_1"]}).to_excel(
+                writer, sheet_name="existing", index=False
+            )
+        results = get_vector_layer_geoserver(
+            "bihar",
+            "banka",
+            "banka",
+            specific_sheets="mws_layers",
+            layer_source=source,
+            xlsx_file=str(out),
+        )
+        # Should NOT substring-match "mws"
+        self.assertEqual(results, [])
+        self.assertEqual(list(pd.read_excel(out, sheet_name=None).keys()), ["existing"])
+
+    def test_selective_workspace_update_preserves_other_sheets_and_updates_target(self):
+        from stats_generator.management.commands.generate_local_stats_excel import (
+            _generate_one,
+        )
+
+        excel_path = local_layers.stats_excel_path("bihar", "banka", "banka")
+        excel_path.parent.mkdir(parents=True, exist_ok=True)
+        # Seed an existing workbook with an outdated forest_fringes (missing
+        # area_under_tree_cover) and an unrelated custom sheet ("mws") that must
+        # remain untouched.
+        with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
+            pd.DataFrame({"UID": ["1_1"], "sentinel": ["keep_me"]}).to_excel(
+                writer, sheet_name="mws", index=False
+            )
+            pd.DataFrame(
+                {
+                    "UID": ["1_1"],
+                    "area_in_ha": [100.0],
+                    "tree_forest_area_in_ha_2017": [15.0],
+                    "tree_forest_area_in_ha_2018": [30.0],
+                    "tree_forest_area_in_ha_2019": [45.0],
+                }
+            ).to_excel(writer, sheet_name="lulc_vector", index=False)
+            pd.DataFrame(
+                {"UID": ["1_1"], "forest_fringe_area_in_ha": [999.0]}
+            ).to_excel(writer, sheet_name="forest_fringes", index=False)
+
+        _, _, rows, _, err, _ = _generate_one(
+            ("bihar", "banka", "banka"),
+            is_active=False,
+            geoserver_fallback=False,
+            skip_existing=False,
+            layers=self.LAYERS,
+            workspaces=["forest_fringes"],
+        )
+        self.assertEqual(err, "")
+        self.assertEqual([r["workspace"] for r in rows], ["forest_fringes"])
+
+        sheets = pd.read_excel(excel_path, sheet_name=None)
+        self.assertEqual(sheets["mws"].loc[0, "sentinel"], "keep_me")
+        # forest_fringes replaced from local file AND read existing lulc_vector (avg 30.0)
+        self.assertAlmostEqual(
+            sheets["forest_fringes"].loc[0, "forest_fringe_area_in_ha"], 12.5
+        )
+        self.assertAlmostEqual(
+            sheets["forest_fringes"].loc[0, "area_under_tree_cover"], 30.0
+        )
+
+    def test_selective_workspace_skips_missing_excel(self):
+        from stats_generator.management.commands.generate_local_stats_excel import (
+            _generate_one,
+        )
+
+        _, _, rows, _, err, _ = _generate_one(
+            ("bihar", "banka", "banka"),
+            is_active=False,
+            geoserver_fallback=False,
+            skip_existing=False,
+            layers=self.LAYERS,
+            workspaces=["forest_fringes"],
+        )
+        self.assertEqual(err, "skipped (no excel)")
+        self.assertEqual(rows, [])
+        self.assertFalse(local_layers.stats_excel_path("bihar", "banka", "banka").exists())
+
+    def test_command_workspace_auto_includes_dependents_and_validates_flags(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from computing.bulk_layer_generation import Location
+
+        loc = Location("Bihar", "Banka", "Banka")
+        excel_path = local_layers.stats_excel_path("bihar", "banka", "banka")
+        excel_path.parent.mkdir(parents=True, exist_ok=True)
+        with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
+            pd.DataFrame({"UID": ["1_1"], "sentinel": ["keep_me"]}).to_excel(
+                writer, sheet_name="mws", index=False
+            )
+
+        with patch(
+            "stats_generator.management.commands.generate_local_stats_excel.get_all_locations",
+            return_value=[loc],
+        ), patch.object(local_layers, "active_location_slugs", return_value=set()):
+            with self.assertRaises(CommandError):
+                call_command("generate_local_stats_excel", workspace=["bogus_ws"])
+            with self.assertRaises(CommandError):
+                call_command(
+                    "generate_local_stats_excel",
+                    workspace=["lulc_vector"],
+                    filters_only=True,
+                )
+            with self.assertRaises(CommandError):
+                call_command(
+                    "generate_local_stats_excel",
+                    workspace=["lulc_vector"],
+                    skip_existing=True,
+                )
+
+            out = StringIO()
+            call_command(
+                "generate_local_stats_excel",
+                workspace=["lulc_vector"],
+                no_probe=True,
+                no_geoserver_fallback=True,
+                stdout=out,
+            )
+            self.assertIn("forest_fringes", out.getvalue())
+
+        sheets = pd.read_excel(excel_path, sheet_name=None)
+        self.assertEqual(sheets["mws"].loc[0, "sentinel"], "keep_me")
+        # lulc_vector updated (avg 60.0) AND dependent forest_fringes updated with 60.0
+        self.assertAlmostEqual(
+            sheets["lulc_vector"].loc[0, "tree_forest_area_in_ha_2019"], 90.0
+        )
+        self.assertAlmostEqual(
+            sheets["forest_fringes"].loc[0, "area_under_tree_cover"], 60.0
+        )
+
+        # Now update lulc_vector with --no-dependents: forest_fringes must NOT change
+        self._write_lulc(tree_2017=3.0, tree_2018=6.0, tree_2019=9.0)
+        with patch(
+            "stats_generator.management.commands.generate_local_stats_excel.get_all_locations",
+            return_value=[loc],
+        ), patch.object(local_layers, "active_location_slugs", return_value=set()):
+            call_command(
+                "generate_local_stats_excel",
+                workspace=["lulc_vector"],
+                no_dependents=True,
+                no_probe=True,
+                no_geoserver_fallback=True,
+                stdout=StringIO(),
+            )
+        sheets = pd.read_excel(excel_path, sheet_name=None)
+        self.assertAlmostEqual(
+            sheets["lulc_vector"].loc[0, "tree_forest_area_in_ha_2019"], 9.0
+        )
+        self.assertAlmostEqual(
+            sheets["forest_fringes"].loc[0, "area_under_tree_cover"], 60.0
+        )

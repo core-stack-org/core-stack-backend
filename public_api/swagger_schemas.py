@@ -2608,3 +2608,241 @@ with partial error isolation.
     },
     "tags": ["Dataset APIs v2"],
 }
+
+
+GEOCODE_V2_EXAMPLE = {
+    "status": "exact",
+    "requested_level": "village",
+    "matched_level": "village",
+    "input": {
+        "state": "Rajasthan",
+        "district": "Bhilwara",
+        "block_or_tehsil": "Mandalgarh",
+        "panchayat": None,
+        "village": "Barundni",
+        "query": None,
+    },
+    "warnings": [],
+    "candidates": [
+        {
+            "score": 1.0,
+            "match_type": "exact",
+            "level": "village",
+            "feature_type": "village",
+            "codes": {
+                "state_soi_id": 15,
+                "district_soi_id": 323,
+                "tehsil_soi_id": 3067,
+                "state_lgd_code": 8,
+                "district_lgd_code": 92,
+                "subdistrict_lgd_code": 637,
+                "panchayat_lgd_code": 35826,
+                "village_lgd_code": 96173,
+                "state_census_2011_code": "8",
+                "district_census_2011_code": "122",
+                "subdistrict_census_2011_code": "637",
+                "village_census_2011_code": "96173",
+            },
+            "names": {
+                "state": "Rajasthan",
+                "district": "Bhilwara",
+                "tehsil": "Mandalgarh",
+                "panchayat": "Barundni",
+                "village": "Barundni",
+            },
+            "representative_point": {
+                "latitude": 25.160392,
+                "longitude": 74.94348,
+                "source": "village_polygon",
+            },
+            "field_scores": {
+                "village": 1.0,
+                "block_or_tehsil": 1.0,
+                "district": 1.0,
+                "state": 1.0,
+            },
+            "is_active": True,
+        }
+    ],
+    "dataset_provenance": {
+        "admin_hierarchy": "Survey of India (~2020, 743 districts / 4,661 tehsils)",
+        "villages_census": "Census of India 2011",
+        "panchayats_and_village_lgd": "LGD GP Mapping (01Apr2026)",
+        "gazetteer_version": "2026.12",
+        "built_at": "2026-12-23T14:16:30Z",
+    },
+}
+
+BATCH_GEOCODE_REQUEST_SCHEMA = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=["locations"],
+    properties={
+        "locations": openapi.Schema(
+            type=openapi.TYPE_ARRAY,
+            max_items=500,
+            description=(
+                "Ordered list of up to 500 location objects. Populate as many structured "
+                "fields as available (state, district, block_or_tehsil, panchayat, village), "
+                "or pass free-text 'query'."
+            ),
+            items=openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                properties={
+                    "id": openapi.Schema(
+                        type=openapi.TYPE_STRING,
+                        description="Optional caller-supplied correlation ID echoed in the result.",
+                    ),
+                    "state": openapi.Schema(type=openapi.TYPE_STRING),
+                    "district": openapi.Schema(type=openapi.TYPE_STRING),
+                    "block_or_tehsil": openapi.Schema(type=openapi.TYPE_STRING),
+                    "panchayat": openapi.Schema(type=openapi.TYPE_STRING),
+                    "village": openapi.Schema(type=openapi.TYPE_STRING),
+                    "query": openapi.Schema(
+                        type=openapi.TYPE_STRING,
+                        description="Optional free-text fallback when structured fields are unavailable.",
+                    ),
+                    "limit": openapi.Schema(
+                        type=openapi.TYPE_INTEGER,
+                        description="Optional per-item max candidates (1-50, default 5).",
+                    ),
+                },
+            ),
+        ),
+        "limit": openapi.Schema(
+            type=openapi.TYPE_INTEGER,
+            default=5,
+            description="Default maximum candidates returned per location (1-50, default 5).",
+        ),
+    },
+)
+
+geocode_schema_v2 = {
+    "method": "get",
+    "operation_id": "geocode_location_v2",
+    "operation_summary": "Geocode an Indian location to CoRE Stack SOI, Census 2011, and LGD codes",
+    "operation_description": """
+Resolves an Indian administrative location into canonical **CoRE Stack codes**
+(SOI State/District/Tehsil IDs, LGD Gram Panchayat & Village codes, and
+Census 2011 Village codes), a guaranteed-interior ``representative_point``
+``(latitude, longitude)`` usable with ``get_mwsid_by_latlon`` /
+``get_waterbodies_by_latlon`` or frontend map zoom-in, and ``is_active``
+indicating whether CoRE Stack data is activated for the matched tehsil.
+
+**How to call (for LLMs & structured callers):**
+Parse the user's location into ``state``, ``district``, ``block_or_tehsil``,
+``panchayat``, and ``village`` — filling as many fields as possible and omitting
+unknown fields rather than guessing. The geocoder narrows the search top-down
+(``state -> district -> tehsil -> panchayat -> village``). For search-bar UIs,
+a single free-text ``query`` parameter (e.g. ``"Barundni, Mandalgarh, Bhilwara"``
+or ``"Bhilwara"``) is also supported.
+
+**Dataset Provenance:**
+- **State / District / Tehsil:** Survey of India (~2020 vintage: 39 state entries, 743 districts, 4,661 tehsils).
+- **Villages (Census):** Census of India 2011 (~670k coded villages, ~608k polygon interior points).
+- **Gram Panchayats & Village LGD:** Local Government Directory (LGD) snapshot ``01Apr2026`` (~255k GPs, ~700k LGD village codes).
+
+**Newly created (post-2020) districts:**
+Admin boundaries follow SOI ~2020. While many post-2020 districts are aliased
+via the 2026 LGD crosswalk, newly carved districts (e.g. Vijayanagara, Tirupati,
+Mauganj) may not match directly and will emit a ``district_unresolved`` warning.
+When calling via MCP/LLM, if a user names a post-2020 district or the response
+flags ``district_unresolved``, first map it to its predecessor/parent ~2020
+district and retry (or omit ``district`` while passing ``state`` +
+``block_or_tehsil`` + ``village``).
+
+**Ambiguous results:**
+Never silently guess when ``status`` is ``"ambiguous"`` — inspect the ranked
+``candidates`` list and either narrow by tehsil/panchayat or present the options
+to the user.
+""",
+    "manual_parameters": [
+        authorization_param,
+        openapi.Parameter(
+            "state",
+            openapi.IN_QUERY,
+            description="State or UT name/abbreviation (e.g. 'Rajasthan', 'UP').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "district",
+            openapi.IN_QUERY,
+            description="District name (SOI ~2020; common renames/aliases supported).",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "block_or_tehsil",
+            openapi.IN_QUERY,
+            description="Tehsil, taluka, block, or mandal name (aliases: 'tehsil', 'block').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "panchayat",
+            openapi.IN_QUERY,
+            description="Gram Panchayat name (alias: 'gram_panchayat').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "village",
+            openapi.IN_QUERY,
+            description="Village name (supports both Census 2011 and LGD spellings).",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "query",
+            openapi.IN_QUERY,
+            description="Free-text fallback query for search boxes (e.g. 'Barundni, Mandalgarh, Bhilwara').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "limit",
+            openapi.IN_QUERY,
+            description="Maximum ranked candidates to return (1-50, default 5).",
+            type=openapi.TYPE_INTEGER,
+            required=False,
+            default=5,
+        ),
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - ranked geocode candidates with SOI/Census/LGD codes, interior (lat, lon), and is_active in the v2 envelope",
+            examples={"application/json": success_example(GEOCODE_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(description="Bad Request - No location parameters provided or invalid limit"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        503: openapi.Response(description="Service Unavailable - Gazetteer SQLite database not installed"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+batch_geocode_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_geocode_locations_v2",
+    "operation_summary": "Batch geocode up to 500 Indian locations to CoRE Stack codes",
+    "operation_description": """
+Resolves up to **500** Indian locations in one ``POST`` request to canonical
+SOI, Census 2011, and LGD codes, guaranteed-interior ``(latitude, longitude)``,
+and ``is_active`` status — with per-item error isolation and zero external API
+charges.
+
+Each item in ``locations`` may provide structured fields
+(``state``, ``district``, ``block_or_tehsil``, ``panchayat``, ``village``) and/or
+a free-text ``query`` fallback.
+""",
+    "request_body": BATCH_GEOCODE_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch geocode results in the v2 envelope"),
+        400: openapi.Response(description="Bad Request - Missing/empty locations or > 500 locations"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        503: openapi.Response(description="Service Unavailable - Gazetteer SQLite database not installed"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
