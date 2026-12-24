@@ -240,6 +240,11 @@ PAN_INDIA_BASINS_GPKG_PATH: Path = _base_layer_path(
     fallback="{DATA_DIR}/base_layers/basins/pan_india_basins.gpkg",
     allowed_suffixes=(".gpkg",),
 )
+CORE_GEOCODER_DB_PATH: Path = _base_layer_path(
+    "geocoder gazetteer",
+    fallback="{DATA_DIR}/base_layers/geocoder/gazetteer.sqlite",
+    allowed_suffixes=(".sqlite", ".db"),
+)
 
 # Admin-boundary dataset (input/ + output/), downloaded from Google Drive.
 ADMIN_BOUNDARY_DIR: Path = DATA_DIR / "base_layers/admin-boundary"

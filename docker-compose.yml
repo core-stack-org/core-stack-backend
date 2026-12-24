@@ -35,6 +35,7 @@ x-backend-environment: &backend-environment
   APP_ENV_FILE: /app/nrm_app/.env
   DATA_DIR: /var/tmp/core-stack-data
   EXCEL_DIR: /var/tmp/core-stack-data/excel_files
+  CORE_GEOCODER_DB_PATH: ${CORE_GEOCODER_DB_PATH:-/var/tmp/core-stack-data/base_layers/geocoder/gazetteer.sqlite}
 
   DB_NAME: ${DB_NAME:-corestack_db}
   DB_USER: ${DB_USER:-corestack_admin}
