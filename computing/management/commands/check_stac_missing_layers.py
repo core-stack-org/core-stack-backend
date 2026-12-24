@@ -3,6 +3,7 @@ import os
 
 from django.core.management.base import BaseCommand
 
+from computing.config_loader import STAC_DATA_DIR
 from computing.STAC_specs.stac_collection import STACConfig, sanitize_text
 from geoadmin.models import StateSOI
 from pathlib import Path
@@ -13,9 +14,7 @@ from django.conf import settings
 #   data/STAC_specs/canonical_layers.json
 # Maintain that file to add/remove layers — no code changes needed.
 # ---------------------------------------------------------------------------
-CANONICAL_LAYERS_JSON = (
-    Path(settings.BASE_DIR) / "data" / "STAC_specs" / "STATS" / "canonical_layers.json"
-)
+CANONICAL_LAYERS_JSON = STAC_DATA_DIR / "STATS" / "canonical_layers.json"
 
 
 def _load_canonical_layers() -> list:

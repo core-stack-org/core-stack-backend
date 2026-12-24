@@ -39,7 +39,7 @@ ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 EXPECTED_MWS_FORTNIGHT_UNITS = {
     "time": "iso8601",
-    "time_step": "15_days",
+    "time_step": "14_days",
     "et": "mm",
     "runoff": "mm",
     "precipitation": "mm",
@@ -47,9 +47,10 @@ EXPECTED_MWS_FORTNIGHT_UNITS = {
 
 EXPECTED_WATERBODY_METADATA_UNITS = {
     "UID": "id",
+    "MWS_UID": "id",
     "sum": "ha",
     "total_cropable_area_ever_hydroyear": "ha",
-    "zoi": "count",
+    "zoi_radius": "m",
     "zoi_area": "ha",
 }
 
@@ -304,7 +305,7 @@ def main() -> int:
         ("/get_mws_geometries/", mws, "mws_geom"),
         ("/get_village_geometries/", geo, "village_geom"),
         ("/get_waterbodies_data_by_admin/", geo, "waterbodies_admin"),
-        ("/get_waterbody_data/", wb, "waterbody"),
+        ("/get_waterbodies_data_by_admin/", wb, "waterbodies_admin"),
     ]
 
     for path, params, kind in endpoints:

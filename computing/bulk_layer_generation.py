@@ -104,6 +104,9 @@ LOCAL_TASK_DATASETS = {
         "Terrain LULC",
     ),
     "computing.misc.soge_vector_local_compute.generate_soge_vector_local": ("SOGE",),
+    "computing.misc.stream_order_local_compute.generate_stream_order_local": (
+        "Stream Order",
+    ),
     "computing.misc.drainage_lines_local_compute.clip_drainage_lines": ("Drainage",),
     "computing.misc.naturaldepression_local_compute.generate_natural_depression_data_local": (
         "Natural Depression",
@@ -195,7 +198,48 @@ LOCAL_TASK_DATASETS = {
     "computing.tree_in_grassland.tree_in_grassland_local_compute.generate_tree_in_grassland_local": (
         "Tree in Grassland",
     ),
+    "computing.drought.drought_local_compute.calculate_drought_local": ("Drought",),
     "computing.drought.drought_causality_local.drought_causality_local": ("Drought Causality",),
+    # Local per-MWS yearly hazard resistance / resilience class-area pipelines.
+    "computing.hazards.drought_sensitivity.drought_rt_re_vector_local.drought_rt_re_vector_local": (
+        "Drought Resistance Resilience",
+    ),
+    "computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local.forest_fire_rt_re_vector_local": (
+        "Forest Fire Resistance Resilience",
+    ),
+    "computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local.rainfall_rt_re_vector_local": (
+        "Rainfall Resistance Resilience",
+    ),
+    "computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local.high_wind_rt_re_vector_local": (
+        "High Wind Resistance Resilience",
+    ),
+}
+
+# Task-to-dataset mappings used by get_layer_sync_filter when a pipeline is
+# GEE-backed (intentionally absent from LOCAL_TASK_DATASETS so local
+# skip-existing and local regeneration do not treat it as a local task) or is a
+# multi-mode task without a single local regeneration target.
+SYNC_TASK_DATASETS = {
+    "computing.misc.ndvi_time_series.ndvi_timeseries": ("NDVI Timeseries",),
+    "computing.clart.clart.generate_clart_layer": ("CLART",),
+    "computing.drought.drought.calculate_drought": ("Drought",),
+    "computing.crop_grid.crop_grid.create_crop_grids": ("Crop GridXlulc",),
+    "computing.mws.mws.mws_layer": ("MWS",),
+    "computing.misc.admin_boundary.generate_tehsil_shape_file_data": (
+        "Admin Boundary",
+    ),
+    "computing.mws.generate_hydrology.generate_hydrology": ("Hydrology",),
+    "computing.mws.generate_hydrology_local.generate_hydrology": ("Hydrology",),
+    "computing.misc.antyodaya.pipeline.generate_antyodaya_layer_task": (
+        "Antyodaya 2020",
+    ),
+    "computing.misc.facilities.pipeline.generate_facilities_proximity_task": (
+        "Facilities Proximity",
+    ),
+    "computing.misc.livestocks.pipeline.generate_livestocks_layer_task": (
+        "Livestock Census",
+        "Livestock Census 2019",
+    ),
 }
 
 
@@ -269,17 +313,39 @@ HYDROLOGY_SYNC_LAYER_PREFIXES = {
 def get_layer_sync_filter(name: str) -> tuple[tuple[str, ...], str | None]:
     """
     (dataset names, layer-name prefix or None) selecting the Layer rows a bulk
-    pipeline produces, for pushing them to GeoServer.
+    pipeline produces, for pushing them to GeoServer or syncing STAC.
+
+    Resolves both local and GEE pipeline names so ``layer_type`` filters work
+    for local-only, shared, and GEE-only layers alike.
     """
     if name in HYDROLOGY_SYNC_LAYER_PREFIXES:
         return HYDROLOGY_SYNC_DATASETS, HYDROLOGY_SYNC_LAYER_PREFIXES[name]
-    dataset_names = get_regeneration_dataset_names(name)
-    pipeline = get_pipeline(name, compute="local")
-    prefix = (
-        None
-        if isinstance(pipeline, PipelineSpec)
-        else LOCAL_TASK_LAYER_PREFIXES.get(getattr(pipeline, "name", None))
+
+    pipeline = None
+    for compute in ("local", "gee"):
+        try:
+            pipeline = get_pipeline(name, compute=compute)
+            break
+        except ValueError:
+            continue
+    if pipeline is None:
+        raise ValueError(
+            f"Unknown pipeline '{name}'. Use --list-pipelines "
+            "to see available pipelines."
+        )
+
+    if isinstance(pipeline, PipelineSpec):
+        return pipeline.dataset_names, None
+
+    task_name = getattr(pipeline, "name", None)
+    dataset_names = LOCAL_TASK_DATASETS.get(task_name) or SYNC_TASK_DATASETS.get(
+        task_name
     )
+    if not dataset_names:
+        raise ValueError(
+            f"Sync datasets are not configured for pipeline '{name}'."
+        )
+    prefix = LOCAL_TASK_LAYER_PREFIXES.get(task_name)
     return dataset_names, prefix
 
 
@@ -303,7 +369,10 @@ def layer_exists_locally(name: str, location: Mapping[str, str]) -> bool:
 
 # Dataset names that are alternatives for the same layer (a task writes
 # whichever exists), so having either one counts.
-DATASET_ALIAS_GROUPS = (frozenset({"LULC_v3", "LULC_level_3"}),)
+DATASET_ALIAS_GROUPS = (
+    frozenset({"LULC_v3", "LULC_level_3"}),
+    frozenset({"Livestock Census", "Livestock Census 2019"}),
+)
 
 
 def _required_dataset_groups(dataset_names):
@@ -328,20 +397,35 @@ def datasets_exist_locally(
             state__state_name__iexact=location["state"],
             district__district_name__iexact=location["district"],
             block__tehsil_name__iexact=location["block"],
-        )
+        ).select_related("dataset")
         if layer_name_prefix:
             layers = layers.filter(layer_name__startswith=layer_name_prefix)
-        if not any(_layer_output_present(layer) for layer in layers):
+        if not any(_layer_output_present(layer, location=location) for layer in layers):
             return False
     return True
 
 
-def _layer_output_present(layer: Layer) -> bool:
+def _layer_output_present(
+    layer: Layer, location: Mapping[str, str] | None = None
+) -> bool:
     path = layer.gee_asset_path
-    if not path or not os.path.isabs(path):
+    if not path or str(path).startswith("projects/"):
         # Not a local file path; the Layer row is the only evidence we have.
         return True
-    return os.path.exists(path) or bool(glob.glob(glob.escape(path) + ".*"))
+    from computing.pending_geoserver_sync import _resolve_local_path
+
+    entry = None
+    if location is not None:
+        dataset = getattr(layer, "dataset", None)
+        entry = {
+            "state": location.get("state"),
+            "district": location.get("district"),
+            "block": location.get("block"),
+            "workspace": getattr(dataset, "workspace", None),
+            "layer_type": getattr(dataset, "layer_type", None),
+        }
+    resolved = _resolve_local_path(path, entry=entry)
+    return os.path.exists(resolved) or bool(glob.glob(glob.escape(resolved) + ".*"))
 
 
 def _legacy_runner_kwargs(

@@ -2,7 +2,7 @@ import copy
 
 from drf_yasg import openapi
 
-from .dataset_filters import tehsil_data_type_help_markdown
+from .dataset_filters import COVERAGE_DATASET_KEYS
 
 # ============= COMMON PARAMETERS =============
 
@@ -77,9 +77,10 @@ tehsil_data_filter_param = openapi.Parameter(
     "data",
     openapi.IN_QUERY,
     description=(
-        "Optional v2 sheet filter. Omit or pass `all` for every sheet. "
-        "Pass one or more sheet names: `data=croppingdrought_kharif,stream_order` or "
-        "`data=croppingdrought_kharif&data=stream_order`."
+        "Optional v2 sheet filter. Omit or pass ``all`` for every available sheet. "
+        "Pass one or more canonical sheet keys (or aliases such as ``drought`` or ``ndvi_shrub``): "
+        "``data=croppingdrought_kharif,stream_order`` or ``data=croppingdrought_kharif&data=stream_order``. "
+        "Use ``list_tehsils`` to discover valid and available dataset keys for a tehsil."
     ),
     type=openapi.TYPE_STRING,
     required=False,
@@ -492,7 +493,7 @@ generate_api_key_schema = {
     ``data.api_key``. Send it as ``X-API-Key`` on every public request.
 
     **Related**
-    Create a session · List active locations
+    Create a session · List app-enabled locations
     """,
     "manual_parameters": [jwt_authorization_param],
     "request_body": openapi.Schema(
@@ -558,17 +559,19 @@ admin_by_latlon_schema = {
     "operation_id": "get_admin_details_by_latlon",
     "operation_summary": "Retrieve admin details",
     "operation_description": """
-    Retrieves the ``State``, ``District``, and ``Tehsil`` for a WGS84 point.
+    Retrieves the ``State``, ``District``, and ``Tehsil`` for a given latitude and longitude.
 
-    Use these exact strings on every other dataset route. Confirm the tehsil
-    appears in List active locations first. If it does not, request it with the
+    Use these exact strings on every other dataset route. CoRE Stack has
+    generated datasets across Pan-India tehsils — a tehsil does not need to
+    appear in List app-enabled locations before querying dataset endpoints.
+    If data for a specific tehsil is missing, request it with the
     [Geospatial Data Request Form](https://docs.google.com/forms/d/e/1FAIpQLSesYshZg_HmNc0FgF-JSBye-AeN6mdyrhF2cjGmqLYeD7WgZA/viewform).
 
     **Returns**
     A raw admin object. Points outside the SOI boundary return ``{"error": "..."}``.
 
     **Related**
-    List active locations · Retrieve a micro-watershed ID
+    List app-enabled locations · Retrieve a micro-watershed ID
     """,
     "manual_parameters": [latitude_param, longitude_param, authorization_param],
     "responses": {
@@ -604,7 +607,7 @@ mws_by_latlon_schema = {
     "operation_id": "get_mwsid_by_latlon",
     "operation_summary": "Retrieve a micro-watershed ID",
     "operation_description": """
-    Retrieves the micro-watershed that contains a WGS84 point.
+    Retrieves the micro-watershed that contains a given latitude and longitude.
 
     ``uid`` (also ``mws_id``) is the join key for time series, KYL, reports,
     and geometries.
@@ -699,8 +702,8 @@ get_mws_data_v2_schema = {
     Retrieves hydrology time series for one micro-watershed: evapotranspiration
     (ET), runoff, and precipitation.
 
-    Requires ``state``, ``district``, ``tehsil``, and ``mws_id`` from List
-    active locations and Retrieve a micro-watershed ID.
+    Requires ``state``, ``district``, ``tehsil``, and ``mws_id`` (for example,
+    from Retrieve admin details and Retrieve a micro-watershed ID).
 
     **Returns**
     ``{status, error_message, data}``. ``data.fortnight`` is aligned ~15-day
@@ -709,7 +712,7 @@ get_mws_data_v2_schema = {
     not the v1 ``time_series`` row list.
 
     **Related**
-    List active locations · Retrieve a micro-watershed ID
+    Retrieve admin details · Retrieve a micro-watershed ID
     """,
     "manual_parameters": [
         state_param,
@@ -734,7 +737,7 @@ get_mws_data_v2_schema = {
                         },
                         "fortnight_units": {
                             "time": "iso8601",
-                            "time_step": "15_days",
+                            "time_step": "14_days",
                             "et": "mm",
                             "runoff": "mm",
                             "precipitation": "mm",
@@ -781,14 +784,21 @@ tehsil_data_schema = {
     Lists every analytical sheet for a tehsil: drought, hydrology, LULC,
     NREGA, and others.
 
-    Requires ``state``, ``district``, and ``tehsil``. Stats must already exist
-    for that location (see List active locations).
+    Requires ``state``, ``district``, and ``tehsil``. Datasets are available
+    across Pan-India tehsils where pre-generated (not restricted to locations
+    in List app-enabled locations).
+
+    **Boundary MWS overlap**
+    A tehsil includes all overlapping micro-watersheds (MWSes), so MWSes on the
+    boundary appear in adjacent tehsils as well. If you are doing an analysis
+    beyond a single tehsil, de-duplicate overlapping MWSes using their unique
+    ID (``uid`` / ``mws_id``).
 
     **Returns**
     A raw object keyed by sheet name, one row per MWS. v1 has no ``data=`` filter.
 
     **Related**
-    List active locations · Retrieve KYL indicators
+    Retrieve admin details · Retrieve KYL indicators
     """,
     "manual_parameters": [
         state_param,
@@ -802,7 +812,7 @@ tehsil_data_schema = {
             examples={"application/json": TEHSIL_V1_EXAMPLE},
         ),
         400: openapi.Response(
-            description="Bad Request - 'state', 'district', and 'tehsil' are required. OR State/District/Tehsil must contain only letters, spaces, and underscores"
+            description="Bad Request - 'state', 'district', and 'tehsil' are required. OR State/District/Tehsil contains invalid characters"
         ),
         401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
         404: openapi.Response(
@@ -844,7 +854,7 @@ kyl_indicators_schema = {
             examples={"application/json": KYL_V1_EXAMPLE},
         ),
         400: openapi.Response(
-            description="Bad Request - 'state', 'district', 'tehsil', and 'mws_id' parameters are required. OR State/District/Tehsil must contain only letters, spaces, and underscores OR MWS id can only contain numbers and underscores"
+            description="Bad Request - 'state', 'district', 'tehsil', and 'mws_id' parameters are required. OR State/District/Tehsil contains invalid characters OR MWS id can only contain numbers and underscores"
         ),
         401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
         404: openapi.Response(
@@ -870,7 +880,7 @@ generated_layer_urls_schema = {
     Raw layer records. Missing locations return ``{"error": "..."}``.
 
     **Related**
-    List active locations · List MWS geometries
+    List app-enabled locations · List MWS geometries
     """,
     "manual_parameters": [
         state_param,
@@ -884,7 +894,7 @@ generated_layer_urls_schema = {
             examples={"application/json": LAYER_V1_EXAMPLE},
         ),
         400: openapi.Response(
-            description="Bad Request - 'state', 'district', and 'tehsil' parameters are required. OR State/District/Tehsil must contain only letters, spaces, and underscores"
+            description="Bad Request - 'state', 'district', and 'tehsil' parameters are required. OR State/District/Tehsil contains invalid characters"
         ),
         401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
         404: openapi.Response(
@@ -902,16 +912,22 @@ mws_report_urls_schema = {
     "operation_id": "get_mws_report",
     "operation_summary": "Retrieve an MWS report",
     "operation_description": """
-    Retrieves the URL for a micro-watershed PDF/HTML report.
+    Retrieves the URL for a formatted micro-watershed PDF/HTML report intended
+    for domain experts and planners (for visual review, sharing, or printing).
 
     Requires ``state``, ``district``, ``tehsil``, and ``mws_id``. The stats
     file and MWS layer must already exist.
+
+    **When to use:** Only use this endpoint when you need the human-readable
+    expert report URL. Do not use it to extract data or run analyses — for
+    actual data, use the tabular APIs (``get_mws_kyl_indicators``,
+    ``get_mws_data``, ``get_tehsil_data``).
 
     **Returns**
     A raw object with ``Mws_report_url``.
 
     **Related**
-    Retrieve a micro-watershed ID · Retrieve KYL indicators
+    Retrieve a micro-watershed ID · Retrieve KYL indicators · List tehsil datasets
     """,
     "manual_parameters": [
         state_param,
@@ -926,7 +942,7 @@ mws_report_urls_schema = {
             examples={"application/json": REPORT_V1_EXAMPLE},
         ),
         400: openapi.Response(
-            description="Bad Request - 'state', 'district', 'tehsil', and 'mws_id' parameters are required. OR State/District/Tehsil must contain only letters, spaces, and underscores OR MWS id can only contain numbers and underscores"
+            description="Bad Request - 'state', 'district', 'tehsil', and 'mws_id' parameters are required. OR State/District/Tehsil contains invalid characters OR MWS id can only contain numbers and underscores"
         ),
         401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
         404: openapi.Response(
@@ -1017,7 +1033,7 @@ village_geometries_schema = {
     Save the collection to open it in QGIS.
 
     **Related**
-    List MWS geometries · List active locations
+    List MWS geometries · List app-enabled locations
     """,
     "manual_parameters": [
         state_param,
@@ -1069,23 +1085,27 @@ village_geometries_schema = {
 }
 
 
-### Get active locations
+### Get app-enabled locations (legacy path: get_active_locations)
 generate_active_locations_schema = {
     "method": "get",
     "operation_id": "generate_active_locations",
-    "operation_summary": "List active locations",
+    "operation_summary": "List app-enabled locations",
     "operation_description": """
-    Lists tehsils where the full Core Stack dataset is already available.
+    Lists app-enabled tehsils where data is enabled on the CoRE Stack app /
+    Know Your Landscape (KYL) interface.
 
-    Each tehsil is computed on Google Earth Engine on partner request.
-    Use the returned ``state``, ``district``, and ``tehsil`` strings on
-    every other dataset route.
+    **Not a dataset coverage list:** CoRE Stack also has generated datasets
+    for Pan-India tehsils beyond the locations listed here. Do not treat this
+    endpoint as a coverage list or restrict other dataset queries to the
+    locations returned here.
 
-    To request a new location, submit the
+    Use Retrieve admin details (by lat/lon) or SOI state, district, and tehsil
+    names to query any Pan-India tehsil directly. To request a location to be
+    enabled on the app, submit the
     [Geospatial Data Request Form](https://docs.google.com/forms/d/e/1FAIpQLSesYshZg_HmNc0FgF-JSBye-AeN6mdyrhF2cjGmqLYeD7WgZA/viewform).
 
     **Returns**
-    A raw state → district → tehsil tree. v1 has no place filter.
+    A raw state → district → tehsil tree of app-enabled locations. v1 has no place filter.
 
     **Related**
     Retrieve admin details · List tehsil datasets
@@ -1095,7 +1115,7 @@ generate_active_locations_schema = {
     ],
     "responses": {
         200: openapi.Response(
-            description="Success - Returns activated locations data",
+            description="Success - Returns app-enabled locations data (not a dataset coverage list)",
             examples={"application/json": ACTIVE_LOCATIONS_V1_EXAMPLE},
         ),
         401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
@@ -1120,6 +1140,9 @@ get_mws_geometries_schema = {
     Lists every micro-watershed boundary in a tehsil.
 
     Each feature has ``properties.uid`` and a Polygon or MultiPolygon ring.
+    A tehsil includes all overlapping MWSes, so boundary MWSes appear in
+    adjacent tehsils as well; de-duplicate by ``uid`` when analysing beyond a
+    single tehsil.
 
     **Returns**
     A GeoJSON FeatureCollection at the top level. Save the file and open it
@@ -1228,7 +1251,7 @@ get_village_geometries_schema = {
     in QGIS. Coordinates are the actual GeoServer vertices.
 
     **Related**
-    List MWS geometries · List active locations
+    List MWS geometries · List app-enabled locations
     """,
     "manual_parameters": [
         state_param,
@@ -1341,17 +1364,19 @@ _set_json_example(
 )
 admin_by_latlon_schema_v2["operation_summary"] = "Retrieve admin details"
 admin_by_latlon_schema_v2["operation_description"] = """
-Retrieves the ``State``, ``District``, and ``Tehsil`` for a WGS84 point.
+Retrieves the ``State``, ``District``, and ``Tehsil`` for a given latitude and longitude.
 
-Use these exact strings on every other dataset route. Confirm the tehsil
-appears in List active locations first. If it does not, request it with the
+Use these exact strings on every other dataset route. CoRE Stack has generated
+datasets across Pan-India tehsils — a tehsil does not need to appear in
+List app-enabled locations before querying dataset endpoints. If data for a
+specific tehsil is missing, request it with the
 [Geospatial Data Request Form](https://docs.google.com/forms/d/e/1FAIpQLSesYshZg_HmNc0FgF-JSBye-AeN6mdyrhF2cjGmqLYeD7WgZA/viewform).
 
 **Returns**
 ``{status, error_message, data}`` with ``admin_details`` and ``admin_field_hints``.
 
 **Related**
-List active locations · Retrieve a micro-watershed ID
+List app-enabled locations · Retrieve a micro-watershed ID
 """
 mws_by_latlon_schema_v2 = v2_schema_from(
     mws_by_latlon_schema,
@@ -1366,7 +1391,7 @@ _set_json_example(
 )
 mws_by_latlon_schema_v2["operation_summary"] = "Retrieve a micro-watershed ID"
 mws_by_latlon_schema_v2["operation_description"] = """
-Retrieves the micro-watershed that contains a WGS84 point.
+Retrieves the micro-watershed that contains a given latitude and longitude.
 
 Use ``uid`` as ``mws_id`` on other v2 dataset routes.
 
@@ -1382,23 +1407,139 @@ tehsil_data_schema_v2 = v2_schema_from(
     "get_tehsil_data/",
 )
 tehsil_data_schema_v2["operation_summary"] = "List tehsil datasets"
-tehsil_data_schema_v2["operation_description"] = f"""
-Lists analytical sheets for a tehsil: drought, hydrology, LULC, NREGA, and others.
+tehsil_fields_filter_param = openapi.Parameter(
+    "fields",
+    openapi.IN_QUERY,
+    description=(
+        "Optional comma-separated column/series names to keep in each returned "
+        "sheet (e.g. ``mild,moderate,severe,no_drought``). Identifier columns "
+        "(``uid`` / ``mws_id``) and ``time`` are always preserved."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
 
-Filter with ``data=all`` (default) or sheet names:
-``data=croppingdrought_kharif,stream_order``.
+tehsil_years_filter_param = openapi.Parameter(
+    "years",
+    openapi.IN_QUERY,
+    description=(
+        "Optional year filter for annual sheets: comma-separated 4-digit years "
+        "(``2022,2023,2024``), inclusive range (``2020-2024``), or ``latest``."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+tehsil_mws_id_filter_param = openapi.Parameter(
+    "mws_id",
+    openapi.IN_QUERY,
+    description=(
+        "Optional comma-separated micro-watershed UID(s) to restrict returned rows "
+        "(e.g. ``12_100174`` or ``12_100174,12_100175``)."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+tehsil_compact_param = openapi.Parameter(
+    "compact",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``compact=true`` to omit repeated per-row ``annual_units`` and "
+        "``metadata_units`` (already in ``data.tehsil_units``) and hoist shared "
+        "``annual.time`` arrays once into ``data.tehsil_time``."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+tehsil_limit_param = openapi.Parameter(
+    "limit",
+    openapi.IN_QUERY,
+    description=(
+        "Optional max number of watershed rows to return per dataset sheet "
+        "(sliced in lockstep across all requested sheets; returns ``data.pagination``)."
+    ),
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+tehsil_offset_param = openapi.Parameter(
+    "offset",
+    openapi.IN_QUERY,
+    description=(
+        "Optional 0-based row offset for paginating tehsil sheets in lockstep "
+        "with ``limit`` (e.g. ``limit=50&offset=50``)."
+    ),
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+tehsil_summary_param = openapi.Parameter(
+    "summary",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``summary=tehsil`` to collapse watershed rows into one "
+        "area-weighted tehsil summary per dataset sheet (using MWS areas from "
+        "the tehsil's ``mws`` sheet; includes ``aggregation_methods``)."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+tehsil_data_schema_v2["operation_description"] = """
+Returns analytical dataset sheets for a tehsil (drought, hydrology, LULC,
+cropping intensity, NREGA, soil, terrain, and more).
+
+Datasets are available across Pan-India tehsils where pre-generated (not
+restricted to locations in List app-enabled locations). Filter with
+``data=all`` (default) or comma-separated sheet keys such as
+``data=croppingdrought_kharif,stream_order`` (aliases such as ``drought`` and
+``ndvi_shrub`` are also accepted). Call ``list_tehsils`` to discover all valid
+dataset keys and see which ones are generated for a tehsil; passing an unknown
+``data=`` key also returns the full list of accepted keys.
+
+**Filtering, aggregation & paging**
+- ``summary=tehsil`` — collapse watershed rows into one area-weighted tehsil summary per sheet (with ``aggregation_methods``).
+- ``fields=`` — keep only selected columns/series (e.g. ``fields=mild,moderate,severe,no_drought``).
+- ``years=`` — slice annual series (``2020-2024``, ``2022,2024``, or ``latest``).
+- ``mws_id=`` — restrict rows to one or more micro-watershed UIDs.
+- ``compact=true`` — drop repeated per-row unit maps (already in ``tehsil_units``) and hoist shared ``annual.time`` into ``tehsil_time``.
+- ``limit=`` / ``offset=`` — paginate all requested sheets in lockstep (returns ``data.pagination``).
+- ``data.missing_datasets`` lists any requested sheet not generated for the tehsil.
+
+**Boundary MWS overlap**
+A tehsil includes all overlapping micro-watersheds (MWSes), so boundary MWSes
+appear in adjacent tehsils as well. When analyzing across multiple tehsils,
+de-duplicate overlapping MWSes by ``uid`` / ``mws_id``.
+
+**Zero-occurrence datasets**
+If no forest fires or mines exist in a tehsil/MWS, ``forest_fire`` and
+``mining`` return ``0`` rather than being flagged as missing data.
 
 **Returns**
-``{{status, error_message, data}}`` with ``tehsil_data`` and ``tehsil_units``.
+``{status, error_message, request, data}`` with ``tehsil_data``,
+``tehsil_units``, and optional ``tehsil_field_metadata`` (field definitions,
+formulas, and class legends for returned sheets where applicable),
+``tehsil_time`` (when ``compact=true``), ``pagination`` (when ``limit`` /
+``offset`` is used), ``summary_level`` + ``aggregation_methods`` (when
+``summary=tehsil``), and ``missing_datasets``.
 
 **Related**
-List active locations · Retrieve KYL indicators
-
-{tehsil_data_type_help_markdown()}
+List tehsils and dataset availability · Retrieve state summary · Retrieve KYL indicators
 """
 tehsil_data_schema_v2["manual_parameters"] = list(
     tehsil_data_schema_v2["manual_parameters"]
-) + [tehsil_data_filter_param]
+) + [
+    tehsil_data_filter_param,
+    tehsil_summary_param,
+    tehsil_fields_filter_param,
+    tehsil_years_filter_param,
+    tehsil_mws_id_filter_param,
+    tehsil_compact_param,
+    tehsil_limit_param,
+    tehsil_offset_param,
+]
 _set_json_example(
     tehsil_data_schema_v2,
     200,
@@ -1463,16 +1604,26 @@ generated_layer_urls_schema_v2 = v2_schema_from(
 )
 generated_layer_urls_schema_v2["operation_summary"] = "List generated layers"
 generated_layer_urls_schema_v2["operation_description"] = """
-Lists every generated dataset layer for a tehsil.
+Lists every generated dataset layer for a tehsil (LULC rasters return Level 3
+only; legacy ``LULC_level_1`` and ``LULC_level_2`` are excluded).
 
 Each record includes a GeoServer ``layer_url`` (WFS for vectors, WCS for
-rasters). Open that URL in QGIS or any WFS/WCS client.
+rasters) or a signed local download URL. Open that URL in QGIS or any WFS/WCS client.
+
+**When to use:** Only use this route when you actually need downloadable GIS
+rasters/vectors (e.g. for QGIS or external GIS workflows). For analytical
+queries, village/tehsil names, MWS-village/waterbody links, and indicators —
+especially from LLMs/MCP agents — use the regular tabular/summary APIs
+(``list_tehsils``, ``get_state_summary``, ``get_tehsil_data``, ``get_mws_data``,
+``get_mws_kyl_indicators``, ``get_waterbodies_data_by_admin``) instead of
+downloading layers and running spatial operations.
 
 **Returns**
-``{status, error_message, data}`` with ``layers`` and ``layer_field_units``.
+``{status, error_message, request, data}`` with ``layers`` (sorted by dataset
+and layer name) and ``layer_field_units``.
 
 **Related**
-List active locations · List MWS geometries
+List tehsils and dataset availability · List tehsil datasets · List MWS geometries
 """
 _set_json_example(
     generated_layer_urls_schema_v2,
@@ -1487,16 +1638,23 @@ mws_report_urls_schema_v2 = v2_schema_from(
 )
 mws_report_urls_schema_v2["operation_summary"] = "Retrieve an MWS report"
 mws_report_urls_schema_v2["operation_description"] = """
-Retrieves the URL for a micro-watershed PDF/HTML report.
+Retrieves the URL for a formatted micro-watershed PDF/HTML report intended for
+domain experts and planners (for visual review, sharing, or printing).
 
 The stats file and MWS layer must already exist.
+
+**When to use:** Only use this endpoint when you need a human-readable expert
+report to read, print, or share. Do not use it to fetch or parse underlying
+numbers — for actual data and analysis (especially from scripts or LLM/MCP
+agents), use the tabular APIs (``get_mws_kyl_indicators``, ``get_mws_data``,
+``get_tehsil_data``, ``get_state_summary``) instead.
 
 **Returns**
 ``{status, error_message, data}`` with ``report.Mws_report_url`` and
 ``report_field_hints``.
 
 **Related**
-Retrieve a micro-watershed ID · Retrieve KYL indicators
+Retrieve a micro-watershed ID · Retrieve KYL indicators · List tehsil datasets
 """
 _set_json_example(
     mws_report_urls_schema_v2,
@@ -1514,14 +1672,24 @@ mws_geometries_schema_v2["operation_description"] = """
 Lists micro-watershed polygons for a tehsil.
 
 Omit ``mws_id`` for every MWS; pass ``mws_id`` for one feature.
+A tehsil includes all overlapping MWSes, so boundary MWSes appear in adjacent
+tehsils as well; de-duplicate by ``uid`` when analysing beyond a single tehsil.
+
+**When to use:** Only call this when polygon coordinates are strictly needed
+(for example, plotting on a map or opening in QGIS). Do not fetch MWS
+geometries to list watersheds, compute areas, or join with villages/waterbodies —
+the regular tabular APIs (``get_tehsil_data`` with ``mws``,
+``mws_intersect_villages``, ``mws_intersect_swb``, ``list_tehsils``,
+``get_state_summary``, and ``get_mwsid_by_latlon``) already provide IDs, areas,
+and relational links directly.
 
 **Returns**
-``{status, error_message, data}``. Without ``mws_id``, ``data`` is a
+``{status, error_message, request, data}``. Without ``mws_id``, ``data`` is a
 FeatureCollection. With ``mws_id``, ``data`` has ``mws_geometry``.
 Save ``data`` to open it in QGIS.
 
 **Related**
-Retrieve a micro-watershed ID · List village geometries
+Retrieve a micro-watershed ID · List tehsil datasets · List village geometries
 """
 _set_json_example(
     mws_geometries_schema_v2,
@@ -1540,12 +1708,17 @@ Lists village / panchayat polygons for a tehsil.
 
 Optional ``village_id`` keeps a single feature.
 
+**When to use:** Only call this when village polygon coordinates are strictly
+needed (e.g. map rendering or QGIS). Do not fetch village geometries just to
+get village names, Gram Panchayat mappings, or MWS-to-village links — use
+``get_tehsil_data`` with ``data=village_gp,mws_intersect_villages`` instead.
+
 **Returns**
-``{status, error_message, data}``. ``data`` is a FeatureCollection.
+``{status, error_message, request, data}``. ``data`` is a FeatureCollection.
 Save ``data`` to open it in QGIS.
 
 **Related**
-List MWS geometries · List active locations
+List tehsil datasets · List MWS geometries · List app-enabled locations
 """
 _set_json_example(
     village_geometries_schema_v2,
@@ -1558,18 +1731,24 @@ generate_active_locations_schema_v2 = v2_schema_from(
     "get_active_locations_v2",
     "get_active_locations/",
 )
-generate_active_locations_schema_v2["operation_summary"] = "List active locations"
+generate_active_locations_schema_v2["operation_summary"] = "List app-enabled locations"
 generate_active_locations_schema_v2["operation_description"] = """
-Lists tehsils where the full Core Stack dataset is already available.
+Lists app-enabled tehsils where data is enabled on the CoRE Stack app / Know
+Your Landscape (KYL) interface.
 
-Each tehsil is computed on Google Earth Engine on partner request.
+**Not a dataset coverage list:** CoRE Stack also has generated datasets for
+Pan-India tehsils beyond the locations listed here. Do not treat this endpoint
+as a coverage list or restrict other dataset queries to the locations returned
+here.
+
 Filter with optional ``state``, ``district``, and ``tehsil`` (alias ``block``).
-
-To request a new location, submit the
+Use Retrieve admin details (by lat/lon) or SOI state, district, and tehsil
+names to query any Pan-India tehsil directly. To request a location to be
+enabled on the app, submit the
 [Geospatial Data Request Form](https://docs.google.com/forms/d/e/1FAIpQLSesYshZg_HmNc0FgF-JSBye-AeN6mdyrhF2cjGmqLYeD7WgZA/viewform).
 
 **Returns**
-``{status, error_message, data}`` with ``locations`` and ``location_field_hints``.
+``{status, error_message, data}`` with ``locations`` (app-enabled only) and ``location_field_hints``.
 
 **Related**
 Retrieve admin details · List tehsil datasets
@@ -1586,7 +1765,7 @@ _set_json_example(
     generate_active_locations_schema_v2,
     200,
     success_example(ACTIVE_LOCATIONS_V2_EXAMPLE),
-    "Success - activated locations in the v2 envelope",
+    "Success - app-enabled locations in the v2 envelope (not a dataset coverage list)",
 )
 _set_json_example(
     generate_active_locations_schema_v2,
@@ -1597,3 +1776,1073 @@ _set_json_example(
     ),
     "Internal Server Error",
 )
+
+list_tehsils_dataset_filter_param = openapi.Parameter(
+    "dataset",
+    openapi.IN_QUERY,
+    description=(
+        "Optional comma-separated dataset key(s) to restrict the returned "
+        "``datasets`` boolean map (e.g. ``croppingintensity_annual,kyl_indicators``). "
+        "Omit to return flags for all datasets."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+coverage_dataset_param = openapi.Parameter(
+    "dataset",
+    openapi.IN_QUERY,
+    description=(
+        "Canonical dataset key (or alias such as ``drought``) to check coverage for. "
+        "Valid keys: " + ", ".join(COVERAGE_DATASET_KEYS) + "."
+    ),
+    type=openapi.TYPE_STRING,
+    required=True,
+)
+
+LIST_TEHSILS_V2_EXAMPLE = {
+    "state": "Punjab",
+    "state_id": 32,
+    "district_filter": None,
+    "tehsil_count": 78,
+    "tehsils": [
+        {
+            "tehsil_id": 4874,
+            "tehsil": "Amritsar 1",
+            "district_id": 456,
+            "district": "Amritsar",
+            "app_enabled": False,
+            "mws_count": 62,
+            "layer_count": 1,
+            "datasets": {
+                "croppingintensity_annual": True,
+                "hydrological_annual": True,
+                "nrega_annual": False,
+                "kyl_indicators": True,
+                "mws_geometries": True,
+            },
+        }
+    ],
+    "tehsil_field_hints": {
+        "tehsil_id": "soi_tehsil_identifier",
+        "tehsil": "exact_tehsil_name_for_dataset_routes",
+        "district_id": "soi_district_identifier",
+        "district": "exact_district_name_for_dataset_routes",
+        "app_enabled": "enabled_in_core_stack_app_kyl_ui",
+        "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+        "layer_count": "number_of_servable_geospatial_layers",
+        "datasets": "boolean_availability_flag_per_dataset_key",
+    },
+}
+
+DATASET_COVERAGE_STATE_V2_EXAMPLE = {
+    "dataset": "croppingintensity_annual",
+    "state": "Punjab",
+    "state_id": 32,
+    "district_filter": None,
+    "total_tehsils": 78,
+    "available_tehsils": 78,
+    "missing_tehsils": 0,
+    "coverage_pct": 100.0,
+    "tehsils": [
+        {
+            "tehsil_id": 4874,
+            "tehsil": "Amritsar 1",
+            "district_id": 456,
+            "district": "Amritsar",
+            "available": True,
+            "mws_count": 62,
+        }
+    ],
+    "coverage_field_hints": {
+        "dataset": "canonical_dataset_key",
+        "total_tehsils": "total_soi_tehsils_in_scope",
+        "available_tehsils": "tehsils_with_dataset_available",
+        "missing_tehsils": "tehsils_without_dataset",
+        "coverage_pct": "percentage_of_tehsils_with_dataset",
+        "available": "boolean_dataset_availability_for_tehsil",
+        "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+    },
+}
+
+list_tehsils_schema_v2 = {
+    "method": "get",
+    "operation_id": "list_tehsils_v2",
+    "operation_summary": "List tehsils and dataset availability",
+    "operation_description": """
+Lists every Survey of India (SOI) tehsil in a state (optionally narrowed to a
+single ``district``), along with its tehsil ID, micro-watershed count, servable
+layer count, app/KYL-enabled flag, and a boolean availability flag for every
+CoRE Stack dataset.
+
+Use this endpoint to discover exact ``state``, ``district``, and ``tehsil``
+names across Pan-India tehsils and cheaply check which datasets are generated
+before fetching full dataset payloads.
+
+Pass optional ``dataset=`` (comma-separated canonical keys) to limit the
+``datasets`` map to specific datasets for an even smaller response.
+
+**Boundary MWS overlap**
+Each tehsil's ``mws_count`` includes boundary micro-watersheds that overlap
+adjacent tehsils, so do not sum ``mws_count`` across tehsils to get a district
+or state total.
+
+**Returns**
+``{status, error_message, data}`` with ``state``, ``state_id``,
+``district_filter``, ``tehsil_count``, ``tehsils``, and ``tehsil_field_hints``.
+
+**Related**
+Check dataset coverage · List tehsil datasets · Retrieve admin details
+""",
+    "manual_parameters": [
+        state_param,
+        active_locations_district_filter_param,
+        list_tehsils_dataset_filter_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - tehsil inventory and dataset flags in the v2 envelope",
+            examples={"application/json": success_example(LIST_TEHSILS_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing state or invalid parameter",
+            examples={
+                "application/json": error_example("'state' parameter is required.")
+            },
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(
+            description="Not Found - Unknown state or district",
+            examples={
+                "application/json": error_example(
+                    "Unknown state 'Punjb'. Accepted name: 'Punjab'."
+                )
+            },
+        ),
+        500: openapi.Response(
+            description="Internal Server Error",
+            examples={
+                "application/json": error_example(
+                    "Internal server error while listing tehsils",
+                    details="Error message details",
+                )
+            },
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+dataset_coverage_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_dataset_coverage_v2",
+    "operation_summary": "Check dataset coverage",
+    "operation_description": """
+Cheaply checks whether a CoRE Stack dataset is available without downloading
+dataset payloads or full layer catalogs.
+
+- Pass ``dataset`` and ``state`` (plus optional ``district``) to get per-tehsil
+  ``available`` booleans, ``mws_count``, and coverage totals.
+- Pass only ``dataset`` (omit ``state``) to get a Pan-India per-state coverage
+  summary.
+
+Accepts any canonical ``get_tehsil_data`` sheet key (or alias such as
+``drought``) as well as ``kyl_indicators``, ``waterbodies``,
+``fortnight_hydrology``, ``mws_geometries``, ``village_geometries``, and
+``generated_layers``.
+
+**Boundary MWS overlap**
+Per-tehsil ``mws_count`` includes boundary micro-watersheds that overlap
+adjacent tehsils; do not sum ``mws_count`` across multiple tehsils.
+
+**Returns**
+``{status, error_message, data}`` with coverage totals and either ``tehsils``
+(when ``state`` is given) or ``states`` (Pan-India summary).
+
+**Related**
+List tehsils and dataset availability · List tehsil datasets
+""",
+    "manual_parameters": [
+        coverage_dataset_param,
+        active_locations_state_filter_param,
+        active_locations_district_filter_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - dataset coverage summary in the v2 envelope",
+            examples={
+                "application/json": success_example(DATASET_COVERAGE_STATE_V2_EXAMPLE)
+            },
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing or unknown dataset key",
+            examples={
+                "application/json": error_example(
+                    "'dataset' parameter is required."
+                )
+            },
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(
+            description="Not Found - Unknown state or district",
+            examples={
+                "application/json": error_example(
+                    "Unknown state 'Punjb'. Accepted name: 'Punjab'."
+                )
+            },
+        ),
+        500: openapi.Response(
+            description="Internal Server Error",
+            examples={
+                "application/json": error_example(
+                    "Internal server error while checking dataset coverage",
+                    details="Error message details",
+                )
+            },
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+state_summary_dataset_param = openapi.Parameter(
+    "dataset",
+    openapi.IN_QUERY,
+    description=(
+        "Single canonical tehsil dataset name (or alias such as ``drought``) "
+        "to aggregate per tehsil across the state (e.g. ``croppingdrought_kharif``, "
+        "``hydrological_annual``, ``croppingintensity_annual``)."
+    ),
+    type=openapi.TYPE_STRING,
+    required=True,
+)
+
+STATE_SUMMARY_V2_EXAMPLE = {
+    "state": "Punjab",
+    "state_id": 32,
+    "district_filter": None,
+    "dataset": "croppingdrought_kharif",
+    "tehsil_count": 78,
+    "tehsils_with_data": 78,
+    "tehsils_missing_data": 0,
+    "time": ["2020", "2021", "2022", "2023", "2024", "2025"],
+    "units": {
+        "time": "agricultural_year",
+        "mild": "weeks",
+        "moderate": "weeks",
+        "severe": "weeks",
+    },
+    "aggregation_methods": {
+        "mild": "area_weighted_mean",
+        "moderate": "area_weighted_mean",
+        "severe": "area_weighted_mean",
+    },
+    "tehsils": [
+        {
+            "tehsil_id": 4874,
+            "tehsil": "Amritsar 1",
+            "district_id": 456,
+            "district": "Amritsar",
+            "mws_count": 62,
+            "total_mws_area_ha": 52130.4,
+            "annual": {
+                "mild": [0.52, 1.18, 0.0, 0.34, 0.0, 0.12],
+                "moderate": [0.0, 0.21, 0.0, 0.0, 0.0, 0.0],
+                "severe": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            },
+        }
+    ],
+    "missing_tehsils": [],
+    "notes": [
+        "Values are aggregated per tehsil from its overlapping micro-watersheds (see aggregation_methods). Because boundary micro-watersheds overlap adjacent tehsils, do not sum tehsil totals directly across multiple tehsils without de-duplicating MWS UIDs."
+    ],
+    "summary_field_hints": {
+        "tehsil_id": "soi_tehsil_identifier",
+        "tehsil": "exact_soi_tehsil_name",
+        "district_id": "soi_district_identifier",
+        "district": "exact_soi_district_name",
+        "mws_count": "number_of_overlapping_micro_watersheds_aggregated",
+        "total_mws_area_ha": "sum_of_overlapping_mws_areas_in_tehsil_ha",
+        "time": "shared_annual_time_axis_when_identical_across_tehsils",
+        "units": "unit_for_each_aggregated_field",
+        "aggregation_methods": "aggregation_rule_applied_per_field",
+    },
+}
+
+state_summary_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_state_summary_v2",
+    "operation_summary": "Retrieve state summary",
+    "operation_description": """
+Returns one server-side aggregated row per tehsil across an entire ``state``
+(optionally narrowed to a single ``district``) for one tehsil ``dataset``.
+
+Watershed values are aggregated per tehsil using MWS area weights from each
+tehsil's ``mws`` sheet (``area_weighted_mean`` for intensive metrics such as
+``mm``, ``%``, ``weeks``, ``ratio``; ``sum`` for areas and counts; ``min``/``max``
+for extremes; ``area_weighted_mode`` for categorical values). The exact rule
+applied to each field is returned in ``data.aggregation_methods``.
+
+Filter with optional ``fields=`` (comma-separated) and ``years=`` (e.g.
+``2020-2025``, ``2022,2024``, or ``latest``). Shared ``time``, ``units``, and
+``aggregation_methods`` are hoisted once at the top level. Any tehsil lacking
+the dataset is listed explicitly in ``data.missing_tehsils``.
+
+**Boundary MWS overlap**
+Each tehsil aggregates all overlapping micro-watersheds (MWSes), so boundary
+MWSes appear in adjacent tehsils as well. Do not sum per-tehsil totals
+(such as ``mws_count``, ``total_mws_area_ha``, or area/count sums) across
+multiple tehsils without de-duplicating MWSes by ``uid`` / ``mws_id``.
+
+**Returns**
+``{status, error_message, request, data}`` with ``tehsils`` (one aggregated row
+per tehsil), ``missing_tehsils``, ``units``, ``aggregation_methods``, hoisted
+``time`` (for annual sheets), and optional ``field_metadata`` (field
+definitions, formulas, and class legends when applicable).
+
+**Related**
+List tehsils and dataset availability · List tehsil datasets · Check dataset coverage
+""",
+    "manual_parameters": [
+        state_param,
+        state_summary_dataset_param,
+        active_locations_district_filter_param,
+        tehsil_fields_filter_param,
+        tehsil_years_filter_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - per-tehsil aggregated state summary in the v2 envelope",
+            examples={"application/json": success_example(STATE_SUMMARY_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing/invalid state, dataset, fields, or years",
+            examples={
+                "application/json": error_example(
+                    "'state' and 'dataset' parameters are required."
+                )
+            },
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(
+            description="Not Found - Unknown state or district",
+            examples={
+                "application/json": error_example(
+                    "Unknown state 'Punjb'. Accepted name: 'Punjab'."
+                )
+            },
+        ),
+        500: openapi.Response(
+            description="Internal Server Error",
+            examples={
+                "application/json": error_example(
+                    "Internal server error while building state summary",
+                    details="Error message details",
+                )
+            },
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+basin_optional_param = openapi.Parameter(
+    "basin",
+    openapi.IN_QUERY,
+    description=(
+        "River basin name or India-WRIS code (e.g. ``Ganga``, ``Godavari``, "
+        "``2A``, ``03``). Minor typos and common spelling aliases (e.g. "
+        "``Ganges``, ``Kaveri``, ``Godavri``) are fuzzy-matched automatically; "
+        "ambiguous names return ranked suggestions."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+sub_basin_optional_param = openapi.Parameter(
+    "sub_basin",
+    openapi.IN_QUERY,
+    description=(
+        "River sub-basin name or India-WRIS code (e.g. ``Yamuna Upper``, "
+        "``Indravati``, ``YAU``, ``IND``). Can be passed alone without "
+        "``basin`` (the parent basin is resolved automatically). Minor typos "
+        "are fuzzy-matched; ambiguous names (such as ``Yamuna``) return all "
+        "matching sub-basins."
+    ),
+    type=openapi.TYPE_STRING,
+    required=False,
+)
+
+include_sub_basins_param = openapi.Parameter(
+    "include_sub_basins",
+    openapi.IN_QUERY,
+    description="Set ``false`` to return basin-level totals without nested ``sub_basins`` (default ``true``).",
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+basin_include_datasets_param = openapi.Parameter(
+    "include_datasets",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``true`` to include per-tehsil boolean availability flags for all "
+        "CoRE Stack datasets (default ``false`` to keep large basin responses compact; "
+        "passing ``dataset=`` always returns flags for the requested datasets)."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+basin_include_mws_param = openapi.Parameter(
+    "include_mws",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``true`` to include deduplicated micro-watershed records (``mws_id``, "
+        "``watershed_code``, ``area_in_ha``, ``sub_basin_code``, ``tehsil_paths``) "
+        "paginated with ``limit`` (default 500, max 5000) and ``offset``."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+basin_mws_limit_param = openapi.Parameter(
+    "limit",
+    openapi.IN_QUERY,
+    description="Max micro-watershed rows returned when ``include_mws=true`` (default 500, max 5000).",
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+basin_mws_offset_param = openapi.Parameter(
+    "offset",
+    openapi.IN_QUERY,
+    description="0-based offset for paginating ``mws`` when ``include_mws=true``.",
+    type=openapi.TYPE_INTEGER,
+    required=False,
+)
+
+LIST_BASINS_V2_EXAMPLE = {
+    "basin_count": 1,
+    "sub_basin_count": 8,
+    "match_info": {
+        "basin": {
+            "query": "Godavri",
+            "matched_name": "Godavari",
+            "matched_code": "03",
+            "match_type": "fuzzy",
+            "score": 0.933,
+        }
+    },
+    "basins": [
+        {
+            "basin_code": "03",
+            "basin_name": "Godavari",
+            "sub_basin_count": 8,
+            "tehsil_count": 214,
+            "unique_mws_count": 8742,
+            "total_area_ha": 31281200.5,
+            "states": [
+                "Andhra Pradesh",
+                "Chhattisgarh",
+                "Karnataka",
+                "Madhya Pradesh",
+                "Maharashtra",
+                "Odisha",
+                "Telangana",
+            ],
+            "sub_basins": [
+                {
+                    "sub_basin_code": "IND",
+                    "sub_basin_name": "Indravati",
+                    "tehsil_count": 41,
+                    "unique_mws_count": 1204,
+                    "total_area_ha": 4062500.2,
+                    "states": ["Chhattisgarh", "Maharashtra", "Odisha"],
+                }
+            ],
+        }
+    ],
+    "basin_field_hints": {
+        "basin_code": "india_wris_river_basin_code",
+        "basin_name": "canonical_india_wris_river_basin_name",
+        "sub_basin_code": "india_wris_sub_basin_code",
+        "sub_basin_name": "canonical_india_wris_sub_basin_name",
+        "sub_basin_count": "number_of_sub_basins_in_basin",
+        "tehsil_count": "number_of_overlapping_tehsils_in_scope",
+        "unique_mws_count": "deduplicated_micro_watershed_count_in_scope",
+        "total_area_ha": "deduplicated_mws_area_sum_in_hectares",
+        "states": "states_spanned_by_basin_or_sub_basin",
+    },
+}
+
+LIST_BASIN_TEHSILS_V2_EXAMPLE = {
+    "basin_code": "03",
+    "basin_name": "Godavari",
+    "sub_basin_code": "IND",
+    "sub_basin_name": "Indravati",
+    "match_info": {
+        "sub_basin": {
+            "query": "Indravti",
+            "matched_name": "Indravati",
+            "matched_code": "IND",
+            "match_type": "fuzzy",
+            "score": 0.941,
+        },
+        "basin": {
+            "query": None,
+            "matched_name": "Godavari",
+            "matched_code": "03",
+            "match_type": "inferred_from_sub_basin",
+            "score": 1.0,
+        },
+    },
+    "state_filter": None,
+    "district_filter": None,
+    "states": ["Chhattisgarh", "Maharashtra", "Odisha"],
+    "sub_basins": [
+        {
+            "sub_basin_code": "IND",
+            "sub_basin_name": "Indravati",
+            "unique_mws_count": 1204,
+            "total_area_ha": 4062500.2,
+        }
+    ],
+    "tehsil_count": 41,
+    "unique_mws_count": 1204,
+    "total_area_ha": 4062500.2,
+    "tehsils": [
+        {
+            "state_id": 7,
+            "state": "Chhattisgarh",
+            "district_id": 112,
+            "district": "Bastar",
+            "tehsil_id": 1450,
+            "tehsil": "Jagdalpur",
+            "app_enabled": True,
+            "mws_count_in_basin": 34,
+            "total_tehsil_mws_count": 34,
+            "mws_share_pct": 100.0,
+            "area_in_basin_ha": 102450.5,
+            "sub_basin_codes": ["IND"],
+        }
+    ],
+    "notes": [
+        "A tehsil can span multiple basins or sub-basins, and boundary micro-watersheds (MWSes) overlap adjacent tehsils. Use 'unique_mws_count' for the deduplicated basin/sub-basin total, and pass specific MWS UIDs (via 'mws_id=' on get_tehsil_data) when querying partially overlapping tehsils."
+    ],
+}
+
+basin_include_tehsils_param = openapi.Parameter(
+    "include_tehsils",
+    openapi.IN_QUERY,
+    description=(
+        "Set ``false`` to return only the basin/sub-basin summary profile "
+        "(states, sub_basins, tehsil_count, unique_mws_count, total_area_ha) "
+        "without the full ``tehsils`` array (default ``true``)."
+    ),
+    type=openapi.TYPE_BOOLEAN,
+    required=False,
+)
+
+list_basins_schema_v2 = {
+    "method": "get",
+    "operation_id": "list_basins_v2",
+    "operation_summary": "List all India-WRIS river basins and sub-basins",
+    "operation_description": """
+Pure discovery catalog listing all India-WRIS river basins and (by default)
+their sub-basins with canonical names, India-WRIS codes (``basin_code``,
+``sub_basin_code``), overlapping tehsil counts, deduplicated micro-watershed
+counts, total areas, and states spanned.
+
+Set ``include_sub_basins=false`` to list only top-level basins. To inspect a
+specific basin or sub-basin in detail (including overlapping SOI tehsils,
+dataset availability flags, and optional MWS IDs), call ``describe_basin``.
+
+**Returns**
+``{status, error_message, request, data}`` with ``basin_count``,
+``sub_basin_count``, ``basins``, and ``basin_field_hints``.
+
+**Related**
+Describe a river basin or sub-basin · List tehsils and dataset availability
+""",
+    "manual_parameters": [
+        include_sub_basins_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - river basin and sub-basin catalog in the v2 envelope",
+            examples={"application/json": success_example(LIST_BASINS_V2_EXAMPLE)},
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        503: openapi.Response(
+            description="Service Unavailable - Precomputed basin GeoPackage index not built yet",
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+describe_basin_schema_v2 = {
+    "method": "get",
+    "operation_id": "describe_basin_v2",
+    "operation_summary": "Describe a river basin or sub-basin (tehsils, MWSes, coverage)",
+    "operation_description": """
+Describes an India-WRIS river ``basin`` and/or ``sub_basin`` with its canonical
+metadata, sub-basins, states spanned, deduplicated micro-watershed count &
+area, overlapping SOI tehsils (exact ``state``, ``district``, ``tehsil`` names
+ready for dataset routes), per-tehsil in-basin MWS counts & share %, optional
+dataset availability flags, and optional paginated deduplicated micro-watershed
+IDs.
+
+**Fuzzy matching & sub-basin-only lookup**
+- Accepts canonical names, India-WRIS codes (e.g. ``2A``, ``IND``), common
+  aliases (``Ganges`` -> ``Ganga``, ``Kaveri`` -> ``Cauvery``), and minor
+  misspellings (``Godavri`` -> ``Godavari``). Always check ``data.match_info``
+  to confirm fuzzy resolutions.
+- Ambiguous names (e.g. ``sub_basin=Yamuna`` matching Upper/Middle/Lower)
+  return ``404`` with ranked candidate suggestions rather than guessing.
+- You can pass ``sub_basin`` without ``basin``; the parent basin is resolved
+  automatically.
+
+**Filtering & response size controls**
+- Set ``include_tehsils=false`` to return only the compact basin/sub-basin
+  profile without the tehsils list.
+- Narrow results with optional ``state=`` and ``district=``.
+- Pass ``dataset=`` (comma-separated canonical keys, e.g.
+  ``croppingintensity_annual,hydrological_annual``) to include per-tehsil
+  dataset availability flags, or ``include_datasets=true`` for all datasets.
+- Pass ``include_mws=true`` (with optional ``limit`` / ``offset``, default
+  500) to include deduplicated micro-watershed IDs and their overlapping
+  tehsil paths.
+
+**Returns**
+``{status, error_message, request, data}`` with matched basin/sub-basin
+metadata, ``match_info``, ``sub_basins``, ``unique_mws_count``,
+``total_area_ha``, ``tehsils`` (when ``include_tehsils=true``), optional
+paginated ``mws`` + ``mws_pagination``, and ``basin_tehsil_field_hints``.
+
+**Related**
+List all India-WRIS river basins and sub-basins · List tehsils and dataset availability · List tehsil datasets
+""",
+    "manual_parameters": [
+        basin_optional_param,
+        sub_basin_optional_param,
+        basin_include_tehsils_param,
+        active_locations_state_filter_param,
+        active_locations_district_filter_param,
+        list_tehsils_dataset_filter_param,
+        basin_include_datasets_param,
+        basin_include_mws_param,
+        basin_mws_limit_param,
+        basin_mws_offset_param,
+        authorization_param,
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - basin/sub-basin details, overlapping tehsils, and optional MWS list",
+            examples={"application/json": success_example(LIST_BASIN_TEHSILS_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(
+            description="Bad Request - Missing basin/sub_basin or invalid parameter",
+            examples={
+                "application/json": error_example(
+                    "At least one of 'basin' or 'sub_basin' parameter is required."
+                )
+            },
+        ),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(
+            description="Not Found - Unknown or ambiguous basin/sub-basin/state/district",
+            examples={
+                "application/json": error_example(
+                    "Ambiguous sub_basin 'Yamuna'. Did you mean one of: 'Yamuna Lower' (YAL, basin: Ganga), 'Yamuna Middle' (YAM, basin: Ganga), 'Yamuna Upper' (YAU, basin: Ganga)?"
+                )
+            },
+        ),
+        503: openapi.Response(
+            description="Service Unavailable - Precomputed basin GeoPackage index not built yet",
+        ),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+BATCH_POINTS_REQUEST_SCHEMA = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=["points"],
+    properties={
+        "points": openapi.Schema(
+            type=openapi.TYPE_ARRAY,
+            description=(
+                "List of 1 to 500 coordinate objects with ``latitude`` & ``longitude`` "
+                "(or ``lat`` & ``lon``) and optional caller ``id`` echoed in results."
+            ),
+            items=openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                required=["latitude", "longitude"],
+                properties={
+                    "id": openapi.Schema(type=openapi.TYPE_STRING),
+                    "latitude": openapi.Schema(type=openapi.TYPE_NUMBER, format=openapi.FORMAT_DOUBLE),
+                    "longitude": openapi.Schema(type=openapi.TYPE_NUMBER, format=openapi.FORMAT_DOUBLE),
+                },
+            ),
+        ),
+    },
+)
+
+batch_admin_by_latlon_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_get_admin_details_by_latlon_v2",
+    "operation_summary": "Batch retrieve admin details (up to 500 points)",
+    "operation_description": """
+Resolves up to **500** ``(latitude, longitude)`` coordinates in one ``POST``
+request to canonical SOI ``State``, ``District``, and ``Tehsil`` names.
+
+Uses a cached local SOI ``STRtree`` (with batched GeoServer WFS ``MULTIPOINT``
+fallback) and returns ordered per-point results with partial error isolation.
+""",
+    "request_body": BATCH_POINTS_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch admin results in the v2 envelope"),
+        400: openapi.Response(description="Bad Request - Missing/empty points or > 500 points"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+batch_mws_by_latlon_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_get_mwsid_by_latlon_v2",
+    "operation_summary": "Batch retrieve micro-watershed IDs and basins (up to 500 points)",
+    "operation_description": """
+Resolves up to **500** ``(latitude, longitude)`` coordinates in one ``POST``
+request to their containing micro-watershed ID (``mws_id``), ``watershed_code``,
+India-WRIS ``basin`` / ``sub_basin``, and SOI ``admin_details``.
+
+Prioritizes the local Pan-India MWS FlatGeobuf (``Microwatershed_v2_with_details.fgb``)
+with cached ``STRtree`` lookups and returns ordered per-point results with
+partial error isolation.
+""",
+    "request_body": BATCH_POINTS_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch MWS results in the v2 envelope"),
+        400: openapi.Response(description="Bad Request - Missing/empty points or > 500 points"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+VILLAGE_BY_LATLON_V2_EXAMPLE = {
+    "village_details": {
+        "State": "Rajasthan",
+        "District": "Bhilwara",
+        "Tehsil": "Mandalgarh",
+        "village_id": "97412",
+        "village_name": "Kachhola",
+    },
+    "village_field_hints": {
+        "State": "state_name",
+        "District": "district_name",
+        "Tehsil": "tehsil_or_block_name",
+        "village_id": "village_identifier_for_geometry_and_dataset_routes",
+        "village_name": "village_name",
+    },
+}
+
+village_by_latlon_schema_v2 = {
+    "method": "get",
+    "operation_id": "get_villageid_by_latlon_v2",
+    "operation_summary": "Retrieve a village ID and name (by lat/lon)",
+    "operation_description": """
+Resolves a ``(latitude, longitude)`` coordinate to its containing village
+identifier (``village_id``), ``village_name``, and SOI ``State``, ``District``,
+and ``Tehsil``.
+
+Use ``POST`` on this same route to batch-resolve up to **500** coordinates in
+one request.
+
+**Returns**
+``{status, error_message, request, data}`` with ``village_details`` and
+``village_field_hints``.
+
+**Related**
+List village geometries · Retrieve admin details · Retrieve a micro-watershed ID
+""",
+    "manual_parameters": [latitude_param, longitude_param, authorization_param],
+    "responses": {
+        200: openapi.Response(
+            description="Success - village ID and admin details in the v2 envelope",
+            examples={"application/json": success_example(VILLAGE_BY_LATLON_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(description="Bad Request - Missing or invalid latitude/longitude"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        404: openapi.Response(description="Not Found - Outside SOI boundary or village layer unavailable"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+batch_village_by_latlon_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_get_villageid_by_latlon_v2",
+    "operation_summary": "Batch retrieve village IDs and names (up to 500 points)",
+    "operation_description": """
+Resolves up to **500** ``(latitude, longitude)`` coordinates in one ``POST``
+request to their containing ``village_id``, ``village_name``, and SOI
+``admin_details``.
+
+Groups valid points by tehsil and loads each tehsil's village boundary layer
+**once** (GeoServer ``panchayat_boundaries`` with LC ``local_layer_serving``
+fallback) into an LRU-cached ``STRtree``, returning ordered per-point results
+with partial error isolation.
+""",
+    "request_body": BATCH_POINTS_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch village results in the v2 envelope"),
+        400: openapi.Response(description="Bad Request - Missing/empty points or > 500 points"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+
+GEOCODE_V2_EXAMPLE = {
+    "status": "exact",
+    "requested_level": "village",
+    "matched_level": "village",
+    "input": {
+        "state": "Rajasthan",
+        "district": "Bhilwara",
+        "block_or_tehsil": "Mandalgarh",
+        "panchayat": None,
+        "village": "Barundni",
+        "query": None,
+    },
+    "warnings": [],
+    "candidates": [
+        {
+            "score": 1.0,
+            "match_type": "exact",
+            "level": "village",
+            "feature_type": "village",
+            "codes": {
+                "state_soi_id": 15,
+                "district_soi_id": 323,
+                "tehsil_soi_id": 3067,
+                "state_lgd_code": 8,
+                "district_lgd_code": 92,
+                "subdistrict_lgd_code": 637,
+                "panchayat_lgd_code": 35826,
+                "village_lgd_code": 96173,
+                "state_census_2011_code": "8",
+                "district_census_2011_code": "122",
+                "subdistrict_census_2011_code": "637",
+                "village_census_2011_code": "96173",
+            },
+            "names": {
+                "state": "Rajasthan",
+                "district": "Bhilwara",
+                "tehsil": "Mandalgarh",
+                "panchayat": "Barundni",
+                "village": "Barundni",
+            },
+            "representative_point": {
+                "latitude": 25.160392,
+                "longitude": 74.94348,
+                "source": "village_polygon",
+            },
+            "field_scores": {
+                "village": 1.0,
+                "block_or_tehsil": 1.0,
+                "district": 1.0,
+                "state": 1.0,
+            },
+            "is_active": True,
+        }
+    ],
+    "dataset_provenance": {
+        "admin_hierarchy": "Survey of India (~2020, 743 districts / 4,661 tehsils)",
+        "villages_census": "Census of India 2011",
+        "panchayats_and_village_lgd": "LGD GP Mapping (01Apr2026)",
+        "gazetteer_version": "2026.12",
+        "built_at": "2026-12-23T14:16:30Z",
+    },
+}
+
+BATCH_GEOCODE_REQUEST_SCHEMA = openapi.Schema(
+    type=openapi.TYPE_OBJECT,
+    required=["locations"],
+    properties={
+        "locations": openapi.Schema(
+            type=openapi.TYPE_ARRAY,
+            max_items=500,
+            description=(
+                "Ordered list of up to 500 location objects. Populate as many structured "
+                "fields as available (state, district, block_or_tehsil, panchayat, village), "
+                "or pass free-text 'query'."
+            ),
+            items=openapi.Schema(
+                type=openapi.TYPE_OBJECT,
+                properties={
+                    "id": openapi.Schema(
+                        type=openapi.TYPE_STRING,
+                        description="Optional caller-supplied correlation ID echoed in the result.",
+                    ),
+                    "state": openapi.Schema(type=openapi.TYPE_STRING),
+                    "district": openapi.Schema(type=openapi.TYPE_STRING),
+                    "block_or_tehsil": openapi.Schema(type=openapi.TYPE_STRING),
+                    "panchayat": openapi.Schema(type=openapi.TYPE_STRING),
+                    "village": openapi.Schema(type=openapi.TYPE_STRING),
+                    "query": openapi.Schema(
+                        type=openapi.TYPE_STRING,
+                        description="Optional free-text fallback when structured fields are unavailable.",
+                    ),
+                    "limit": openapi.Schema(
+                        type=openapi.TYPE_INTEGER,
+                        description="Optional per-item max candidates (1-50, default 5).",
+                    ),
+                },
+            ),
+        ),
+        "limit": openapi.Schema(
+            type=openapi.TYPE_INTEGER,
+            default=5,
+            description="Default maximum candidates returned per location (1-50, default 5).",
+        ),
+    },
+)
+
+geocode_schema_v2 = {
+    "method": "get",
+    "operation_id": "geocode_location_v2",
+    "operation_summary": "Geocode an Indian location to CoRE Stack SOI, Census 2011, and LGD codes",
+    "operation_description": """
+Resolves an Indian administrative location into canonical **CoRE Stack codes**
+(SOI State/District/Tehsil IDs, LGD Gram Panchayat & Village codes, and
+Census 2011 Village codes), a guaranteed-interior ``representative_point``
+``(latitude, longitude)`` usable with ``get_mwsid_by_latlon`` /
+``get_waterbodies_by_latlon`` or frontend map zoom-in, and ``is_active``
+indicating whether CoRE Stack data is activated for the matched tehsil.
+
+**How to call (for LLMs & structured callers):**
+Parse the user's location into ``state``, ``district``, ``block_or_tehsil``,
+``panchayat``, and ``village`` — filling as many fields as possible and omitting
+unknown fields rather than guessing. The geocoder narrows the search top-down
+(``state -> district -> tehsil -> panchayat -> village``). For search-bar UIs,
+a single free-text ``query`` parameter (e.g. ``"Barundni, Mandalgarh, Bhilwara"``
+or ``"Bhilwara"``) is also supported.
+
+**Dataset Provenance:**
+- **State / District / Tehsil:** Survey of India (~2020 vintage: 39 state entries, 743 districts, 4,661 tehsils).
+- **Villages (Census):** Census of India 2011 (~670k coded villages, ~608k polygon interior points).
+- **Gram Panchayats & Village LGD:** Local Government Directory (LGD) snapshot ``01Apr2026`` (~255k GPs, ~700k LGD village codes).
+
+**Newly created (post-2020) districts:**
+Admin boundaries follow SOI ~2020. While many post-2020 districts are aliased
+via the 2026 LGD crosswalk, newly carved districts (e.g. Vijayanagara, Tirupati,
+Mauganj) may not match directly and will emit a ``district_unresolved`` warning.
+When calling via MCP/LLM, if a user names a post-2020 district or the response
+flags ``district_unresolved``, first map it to its predecessor/parent ~2020
+district and retry (or omit ``district`` while passing ``state`` +
+``block_or_tehsil`` + ``village``).
+
+**Ambiguous results:**
+Never silently guess when ``status`` is ``"ambiguous"`` — inspect the ranked
+``candidates`` list and either narrow by tehsil/panchayat or present the options
+to the user.
+""",
+    "manual_parameters": [
+        authorization_param,
+        openapi.Parameter(
+            "state",
+            openapi.IN_QUERY,
+            description="State or UT name/abbreviation (e.g. 'Rajasthan', 'UP').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "district",
+            openapi.IN_QUERY,
+            description="District name (SOI ~2020; common renames/aliases supported).",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "block_or_tehsil",
+            openapi.IN_QUERY,
+            description="Tehsil, taluka, block, or mandal name (aliases: 'tehsil', 'block').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "panchayat",
+            openapi.IN_QUERY,
+            description="Gram Panchayat name (alias: 'gram_panchayat').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "village",
+            openapi.IN_QUERY,
+            description="Village name (supports both Census 2011 and LGD spellings).",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "query",
+            openapi.IN_QUERY,
+            description="Free-text fallback query for search boxes (e.g. 'Barundni, Mandalgarh, Bhilwara').",
+            type=openapi.TYPE_STRING,
+            required=False,
+        ),
+        openapi.Parameter(
+            "limit",
+            openapi.IN_QUERY,
+            description="Maximum ranked candidates to return (1-50, default 5).",
+            type=openapi.TYPE_INTEGER,
+            required=False,
+            default=5,
+        ),
+    ],
+    "responses": {
+        200: openapi.Response(
+            description="Success - ranked geocode candidates with SOI/Census/LGD codes, interior (lat, lon), and is_active in the v2 envelope",
+            examples={"application/json": success_example(GEOCODE_V2_EXAMPLE)},
+        ),
+        400: openapi.Response(description="Bad Request - No location parameters provided or invalid limit"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        503: openapi.Response(description="Service Unavailable - Gazetteer SQLite database not installed"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}
+
+batch_geocode_schema_v2 = {
+    "method": "post",
+    "operation_id": "batch_geocode_locations_v2",
+    "operation_summary": "Batch geocode up to 500 Indian locations to CoRE Stack codes",
+    "operation_description": """
+Resolves up to **500** Indian locations in one ``POST`` request to canonical
+SOI, Census 2011, and LGD codes, guaranteed-interior ``(latitude, longitude)``,
+and ``is_active`` status — with per-item error isolation and zero external API
+charges.
+
+Each item in ``locations`` may provide structured fields
+(``state``, ``district``, ``block_or_tehsil``, ``panchayat``, ``village``) and/or
+a free-text ``query`` fallback.
+""",
+    "request_body": BATCH_GEOCODE_REQUEST_SCHEMA,
+    "manual_parameters": [authorization_param],
+    "responses": {
+        200: openapi.Response(description="Success - ordered batch geocode results in the v2 envelope"),
+        400: openapi.Response(description="Bad Request - Missing/empty locations or > 500 locations"),
+        401: openapi.Response(description="Unauthorized - Invalid or missing API key"),
+        503: openapi.Response(description="Service Unavailable - Gazetteer SQLite database not installed"),
+        500: openapi.Response(description="Internal Server Error"),
+    },
+    "tags": ["Dataset APIs v2"],
+}

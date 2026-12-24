@@ -4,6 +4,8 @@ Copied unchanged from 4_temporal_correction.py (Scrubland-Field-Delineation, bra
 `latest`, 2026-11-16), the script that made the pan-India temporally corrected LULC v4
 layers. Keep this file identical to that script so the APIs reproduce its output pixel
 for pixel; test_temporal_correction.py checks it against the reference outputs.
+2026-12: _safe_crop() added (pixels corrected to crop with no cropping-frequency class
+become single crop, 8, not 0); the standalone script does not have it.
 
 Every function takes lists of uint8 arrays, one per year:
 
@@ -20,8 +22,9 @@ import numpy as np
 # Class space
 # ---------------------------------------------------------------------------
 # Fine -> grouped. Water {2,3,4} and crop {8,9,10,11} are merged so that the
-# temporal reasoning is not driven by subclass churn. Class 5 is legacy and
-# never appears in the data, hence its absence here.
+# temporal reasoning is not driven by subclass churn. Class 5 is the generation
+# script's farm placeholder; since 2026-12 the script turns any 5 left without a
+# cropping-frequency class into single crop (8), so 5 is not expected here.
 ORIG = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13]
 GROUP = [0, 1, 2, 2, 2, 6, 7, 8, 8, 8, 8, 12, 13]
 
@@ -298,6 +301,15 @@ def _safe_water(fine):
     return out
 
 
+def _safe_crop(fine):
+    """Force a valid crop subclass, falling back to single crop (8). A pixel corrected to crop
+    takes its subclass from predicted_cluster, which is 0 where the year had no cropping-frequency
+    class (no NDVI time series); without this it would come out as 0 (no data)."""
+    out = fine.copy()
+    out[~_IS_CROP[fine]] = 8
+    return out
+
+
 def reinstate_6yr(fine, cluster, corrected_grouped, pat):
     """
     Expand grouped corrected labels back to the fine legend for all six years.
@@ -334,6 +346,7 @@ def reinstate_6yr(fine, cluster, corrected_grouped, pat):
         crop_fill = orig.copy()
         not_crop = ~_IS_CROP[orig]
         crop_fill[not_crop] = cluster[t - 1][not_crop]
+        crop_fill = _safe_crop(crop_fill)
         final[is_crop] = crop_fill[is_crop]
 
         # (C) water: keep an existing water subclass, else borrow from the
@@ -376,6 +389,7 @@ def reinstate_one_year(orig, cluster, corr_grp, prev_fine):
     crop_fill = orig.copy()
     not_crop = ~_IS_CROP[orig]
     crop_fill[not_crop] = cluster[not_crop]
+    crop_fill = _safe_crop(crop_fill)
     final[is_crop] = crop_fill[is_crop]
 
     water_source = _safe_water(prev_fine)

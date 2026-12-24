@@ -33,6 +33,11 @@ urlpatterns = [
         name="generate_tehsil_report",
     ),
     path(
+        "tehsil_report_status/",
+        api.tehsil_report_status,
+        name="tehsil_report_status",
+    ),
+    path(
         "generate_tehsil_patterns_data/",
         api.generate_tehsil_patterns_data,
         name="generate_tehsil_patterns_data",

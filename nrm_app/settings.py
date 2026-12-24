@@ -319,6 +319,15 @@ CELERY_TASK_EAGER_PROPAGATES = env.bool(
 )
 CELERY_TIMEZONE = "Asia/Kolkata"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# Redis puts a delivered task back in its queue when it is not acknowledged within the
+# visibility timeout (1 hour by default). The solo-pool heavy worker acknowledges a task only
+# after it ends, so every task longer than the timeout (a runoff year takes ~7 hours) ran
+# again straight after finishing. Any worker restores any task, so every worker needs the
+# same value; it must exceed the longest task. A task of a worker that crashed is retried
+# after this long.
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "visibility_timeout": env.int("CELERY_VISIBILITY_TIMEOUT_SECONDS", default=48 * 3600),
+}
 # Long-running tasks (runoff_gpu, et_download, Pan-India hydrology) are queued
 # on the "heavy" queue, served by a single serialized worker that only runs on
 # deployments started with compose.sh --gpu.
@@ -326,8 +335,11 @@ HEAVY_TASK_QUEUE = env("HEAVY_TASK_QUEUE", default="heavy")
 HEAVY_WORKER_ENABLED = env.bool("HEAVY_WORKER_ENABLED", default=False)
 LAYER_GENERATION_SYNC_MODE = env.bool("LAYER_GENERATION_SYNC_MODE", default=False)
 SYNC_LAYER = env.bool("SYNC_LAYER", default=False)
+STAC_AUTO_TRIGGER_ON_SYNC = env.bool("STAC_AUTO_TRIGGER_ON_SYNC", default=True)
 STAC_UPLOAD_TO_S3 = env.bool("STAC_UPLOAD_TO_S3", default=False)
-STAC_OVERWRITE_METADATA = env.bool("STAC_OVERWRITE_METADATA", default=True)
+STAC_OVERWRITE_METADATA = env.bool("STAC_OVERWRITE_METADATA", default=False)
+STAC_CELERY_QUEUE = env("STAC_CELERY_QUEUE", default="nrm")
+STAC_GEOSERVER_BASE_URL = env("STAC_GEOSERVER_BASE_URL", default="")
 
 # Set to True only on machines with a CUDA GPU and cupy installed
 # (see installation/environment.yml). Gates GPU-only local hydrology compute
@@ -411,6 +423,12 @@ LOGGING = {
 # MARK: Report requirements
 OVERPASS_URL = env("OVERPASS_URL")
 BASE_API_URL = env("BASE_API_URL")
+# Ask CoRE Stack API, the source of the tehsil report (see API.md)
+ASK_CORESTACK_API_URL = env(
+    "ASK_CORESTACK_API_URL", default="http://localhost:8000"
+).rstrip("/")
+ASK_CORESTACK_API_KEY = env("ASK_CORESTACK_API_KEY", default="")
+ASK_CORESTACK_USER_ID = env("ASK_CORESTACK_USER_ID", default="tehsil-report")
 
 # MARK: Email Settings
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
@@ -455,6 +473,14 @@ GEE_DATASETS_SERVICE_ACCOUNT_KEY_PATH = env("GEE_DATASETS_SERVICE_ACCOUNT_KEY_PA
 GCS_BUCKET_NAME = env("GCS_BUCKET_NAME")
 
 LOCAL_COMPUTE_API_URL = env("LOCAL_COMPUTE_API_URL")
+
+# Signed download serving for locally generated (unsynced) layers
+LOCAL_LAYER_DOWNLOAD_BASE_URL = env("LOCAL_LAYER_DOWNLOAD_BASE_URL", default="").rstrip("/")
+LOCAL_LAYER_SIGNING_SECRET = env("LOCAL_LAYER_SIGNING_SECRET", default="")
+LOCAL_LAYER_URL_TTL_SECONDS = env.int("LOCAL_LAYER_URL_TTL_SECONDS", default=0)
+LOCAL_LAYER_TLS_VERIFY = env("LOCAL_LAYER_TLS_VERIFY", default="true")
+LOCAL_LAYER_SENDFILE_HEADER = env("LOCAL_LAYER_SENDFILE_HEADER", default="").strip()
+LOCAL_LAYER_ACCEL_PREFIX = env("LOCAL_LAYER_ACCEL_PREFIX", default="/internal_layers").rstrip("/")
 
 # MongoDB cache settings (optional)
 MONGODB_URI = env("MONGODB_URI", default="")

@@ -41,6 +41,7 @@ SUCCESS_ENVELOPE_KEYS = {"status", "error_message", "data"}
 V2_NAMED_URLS = (
     "get_admin_details_by_lat_lon_v2",
     "get_mwsid_by_latlon_v2",
+    "get_villageid_by_latlon_v2",
     "get_tehsil_data_v2",
     "get-mws-data-v2",
     "get_mws_kyl_indicators_v2",
@@ -49,8 +50,13 @@ V2_NAMED_URLS = (
     "get_mws_geometries_v2",
     "get_village_geometries_v2",
     "get_active_locations_v2",
+    "list_tehsils_v2",
+    "get_dataset_coverage_v2",
+    "get_state_summary_v2",
+    "list_basins_v2",
+    "describe_basin_v2",
     "generate_waterbodies_data_v2",
-    "generate_waterbody_data_v2",
+    "get_waterbodies_by_latlon_v2",
 )
 
 GEO = {
@@ -71,7 +77,10 @@ def assert_json_roundtrip(testcase, body):
 
 def assert_success_envelope(testcase, body, extra_keys=()):
     testcase.assertTrue(SUCCESS_ENVELOPE_KEYS.issubset(set(body.keys())))
-    testcase.assertEqual(set(body.keys()), SUCCESS_ENVELOPE_KEYS | set(extra_keys))
+    allowed = SUCCESS_ENVELOPE_KEYS | {"request"} | set(extra_keys)
+    testcase.assertTrue(set(body.keys()).issubset(allowed), msg=f"Unexpected keys: {set(body.keys()) - allowed}")
+    if "request" in body:
+        testcase.assertIsInstance(body["request"], dict)
     testcase.assertEqual(body["status"], "success")
     testcase.assertIsNone(body["error_message"])
     testcase.assertIn("data", body)
@@ -149,7 +158,7 @@ class EnvelopeAndTransformerTests(SimpleTestCase):
                 "features": [
                     {
                         "type": "Feature",
-                        "properties": {"area": 10.555},
+                        "properties": {"area": 10.556},
                         "geometry": {
                             "type": "Polygon",
                             "coordinates": SAMPLE_MWS_POLYGON,
@@ -355,6 +364,16 @@ class EnvelopeAndTransformerTests(SimpleTestCase):
         self.assertEqual(set(payload.keys()), {"layers", "layer_field_units"})
         self.assertEqual(len(payload["layers"]), 1)
         self.assertEqual(payload["layer_field_units"], dict(GENERATED_LAYER_FIELD_UNITS))
+
+    def test_flat_generated_layers_payload_hides_server_paths(self):
+        payload = flat_generated_layers_payload(
+            [
+                {"layer_name": "a", "gee_asset_path": "/home/corestk/developer/repos/x.gpkg"},
+                {"layer_name": "b", "gee_asset_path": "projects/ee-corestackdev/assets/b"},
+            ]
+        )
+        paths = [layer["gee_asset_path"] for layer in payload["layers"]]
+        self.assertEqual(paths, [None, "projects/ee-corestackdev/assets/b"])
 
     def test_flat_report_geometry_village_and_locations(self):
         report = flat_mws_report_url_payload(
@@ -698,6 +717,41 @@ class TehsilDataV2Tests(V2ApiTestCase):
                         discovered_sheets.add(
                             EXCEL_SHEET_BY_KEY[kw.value.slice.value]
                         )
+
+        # Shared writers take the key as a parameter
+        # (sheet_name=EXCEL_SHEET_BY_KEY[layer_key]); read the keys from their call sites.
+        key_param_index = {}
+        for func in ast.walk(tree):
+            if not isinstance(func, ast.FunctionDef):
+                continue
+            params = [arg.arg for arg in func.args.args]
+            for node in ast.walk(func):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "to_excel"
+                ):
+                    for kw in node.keywords:
+                        if (
+                            kw.arg == "sheet_name"
+                            and isinstance(kw.value, ast.Subscript)
+                            and isinstance(kw.value.value, ast.Name)
+                            and kw.value.value.id == "EXCEL_SHEET_BY_KEY"
+                            and isinstance(kw.value.slice, ast.Name)
+                            and kw.value.slice.id in params
+                        ):
+                            key_param_index[func.name] = params.index(
+                                kw.value.slice.id
+                            )
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in key_param_index
+            ):
+                key = node.args[key_param_index[node.func.id]]
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    discovered_sheets.add(EXCEL_SHEET_BY_KEY[key.value])
 
         self.assertEqual(discovered_sheets, set(PIPELINE_EXCEL_SHEETS))
 

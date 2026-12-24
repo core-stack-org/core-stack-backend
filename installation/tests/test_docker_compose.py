@@ -49,7 +49,9 @@ class DockerComposeArchitectureTests(unittest.TestCase):
 
         self.assertIn("database-init:", compose)
         self.assertIn("data-download:", compose)
-        self.assertIn("tehsil-watershed-setup:", compose)
+        self.assertNotIn("tehsil-watershed-setup:", compose)
+        self.assertNotIn("SKIP_TEHSIL_WATERSHEDS", compose)
+        self.assertIn("SKIP_TEHSIL_MWS_DOWNLOAD", compose)
         self.assertIn("condition: service_completed_successfully", compose)
 
     def test_runtime_entrypoint_does_not_mutate_database_schema(self) -> None:
@@ -86,15 +88,21 @@ class DockerComposeArchitectureTests(unittest.TestCase):
         self.assertIn('chmod 600 "$APP_ENV_FILE"', app_init)
         self.assertIn('chown "$checkout_owner" "$APP_ENV_FILE"', app_init)
 
-    def test_tehsil_bootstrap_explicitly_uses_geoserver(self) -> None:
+    def test_base_layer_bootstrap_uses_admin_zip_and_tehsil_mws_drive_links(self) -> None:
         download_script = (
             REPO_ROOT / "installation" / "docker" / "download-data.sh"
         ).read_text(encoding="utf-8")
+        entrypoint = ENTRYPOINT.read_text(encoding="utf-8")
+        app_init = APP_INIT.read_text(encoding="utf-8")
 
-        self.assertIn(
-            "local_compute_layer_setup --ensure-tehsil-watersheds --geoserver",
-            download_script,
-        )
+        self.assertIn("1nwImymR86Zl7gFauD_EtqTiD9txSQxLo", download_script)
+        self.assertIn("1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I", download_script)
+        self.assertIn("download_tehsil_mws", download_script)
+        self.assertNotIn("tehsil_watersheds", download_script)
+        self.assertNotIn("tehsil_watersheds", entrypoint)
+        self.assertNotIn("tehsil_watersheds", app_init)
+        self.assertIn("base_layers/tehsil_mws", entrypoint)
+        self.assertIn("base_layers/tehsil_mws", app_init)
 
     def test_heavy_worker_is_opt_in_and_serialized(self) -> None:
         compose = COMPOSE_FILE.read_text(encoding="utf-8")

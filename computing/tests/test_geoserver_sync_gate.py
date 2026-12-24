@@ -202,3 +202,157 @@ class HydrologySyncFilterTests(SimpleTestCase):
 
         with self.assertRaises(ValueError):
             get_regeneration_dataset_names("hydrology_annual")
+
+
+class GeeAndSyncFilterTests(SimpleTestCase):
+    def test_all_local_and_gee_pipelines_have_sync_filters(self):
+        from computing.bulk_layer_generation import get_layer_sync_filter, pipeline_names
+
+        for compute in ("local", "gee"):
+            for name in pipeline_names(compute):
+                datasets, _prefix = get_layer_sync_filter(name)
+                self.assertTrue(datasets, f"{compute}:{name}")
+
+    def test_gee_pipeline_sync_filters(self):
+        from computing.bulk_layer_generation import get_layer_sync_filter
+
+        self.assertEqual(
+            get_layer_sync_filter("ndvi_timeseries"),
+            (("NDVI Timeseries",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_ndvi_timeseries"),
+            (("NDVI Timeseries",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_clart"),
+            (("CLART",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("crop_grid"),
+            (("Crop GridXlulc",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("mws_layer"),
+            (("MWS",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_tehsil_shape_file_data"),
+            (("Admin Boundary",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("calculate_drought"),
+            (("Drought",), None),
+        )
+        self.assertEqual(
+            get_layer_sync_filter("generate_hydrology"),
+            (("Hydrology",), None),
+        )
+
+    def test_unknown_pipeline_raises_value_error(self):
+        from computing.bulk_layer_generation import get_layer_sync_filter
+
+        with self.assertRaises(ValueError):
+            get_layer_sync_filter("not_a_real_pipeline")
+
+    def test_unsynced_querysets_accept_gee_only_layer_type(self):
+        from computing.pending_geoserver_sync import (
+            unsynced_gee_layers_queryset,
+            unsynced_local_layers_queryset,
+        )
+
+        for queryset_fn in (unsynced_local_layers_queryset, unsynced_gee_layers_queryset):
+            sql = str(queryset_fn(layer_type="ndvi_timeseries", force=True).query)
+            self.assertIn("NDVI Timeseries", sql)
+
+    @patch("computing.bulk_layer_generation.datasets_exist_locally", return_value=True)
+    def test_gee_tasks_still_not_skipped_by_local_skip_existing(self, _exists):
+        from utilities.skip_existing import maybe_skip, skip_existing_context
+
+        task = SimpleNamespace(name="computing.misc.ndvi_time_series.ndvi_timeseries")
+        with skip_existing_context(True, *LOCATION):
+            self.assertIsNone(maybe_skip(task))
+
+    @override_settings(PROD_BACKEND_URL="https://prod.example", PROD_BACKEND_API_KEY="k")
+    @patch("computing.pending_geoserver_sync.requests.get")
+    def test_fetch_unsynced_layers_surfaces_prod_400_error(self, mock_get):
+        from computing.pending_geoserver_sync import fetch_unsynced_layers
+
+        mock_get.return_value = SimpleNamespace(
+            status_code=400,
+            json=lambda: {"error": "Unknown pipeline 'bad'."},
+            raise_for_status=lambda: (_ for _ in ()).throw(AssertionError("should raise ValueError first")),
+        )
+        with self.assertRaisesMessage(ValueError, "Unknown pipeline 'bad'."):
+            fetch_unsynced_layers(layer_type="bad")
+
+
+class LeakPreventionTests(SimpleTestCase):
+    @patch("utilities.geoserver_utils.Geoserver")
+    def test_terrain_clusters_push_respects_closed_gate(self, mock_gs):
+        from computing.terrain_descriptor.terrain_clusters_local import (
+            _push_vector_to_geoserver,
+        )
+
+        with gate.geoserver_sync_context(False, *LOCATION):
+            result = _push_vector_to_geoserver(
+                gdf=None, layer_name="pune_mulshi_paud_cluster", local_path="/tmp/x.gpkg"
+            )
+        self.assertTrue(result["skipped"])
+        mock_gs.assert_not_called()
+
+    @patch("computing.local_compute_helper._push_to_geoserver_targets")
+    def test_direct_local_push_and_boundary_sync_respect_closed_gate(self, mock_push):
+        from computing.local_compute_helper import (
+            push_local_raster_to_geoserver,
+            push_local_vector_to_geoserver,
+            sync_tehsil_boundaries_to_geoserver,
+        )
+
+        with gate.geoserver_sync_context(False, *LOCATION):
+            r_vec = push_local_vector_to_geoserver("/tmp/a", "a", "ws")
+            r_ras = push_local_raster_to_geoserver("/tmp/a.tif", "a", "ws")
+            r_bnd = sync_tehsil_boundaries_to_geoserver(*LOCATION)
+        self.assertTrue(r_vec["skipped"])
+        self.assertTrue(r_ras["skipped"])
+        self.assertTrue(r_bnd["skipped"])
+        mock_push.assert_not_called()
+
+    @patch("computing.STAC_specs.stac_collection.generate_stac_collection_task.apply_async")
+    @patch("computing.signals.stac_task_kwargs_for_layer")
+    def test_stac_signal_skips_inactive_tehsil(self, mock_kwargs, mock_apply_async):
+        from computing.signals import trigger_stac_on_geoserver_sync
+
+        mock_kwargs.return_value = {
+            "layer_type": "vector",
+            "state": "Bihar",
+            "district": "Banka",
+            "block": "Banka",
+            "layer_name": "terrain_vector",
+            "start_year": "",
+            "end_year": "",
+            "upload_to_s3": False,
+            "overwrite_metadata": False,
+            "layer_id": 42,
+        }
+
+        inactive_layer = SimpleNamespace(
+            id=42,
+            is_sync_to_geoserver=True,
+            is_stac_specs_generated=False,
+            state=SimpleNamespace(active_status=True),
+            district=SimpleNamespace(active_status=True),
+            block=SimpleNamespace(active_status=False),
+        )
+        with override_settings(STAC_AUTO_TRIGGER_ON_SYNC=True):
+            trigger_stac_on_geoserver_sync(
+                None, inactive_layer, created=False, update_fields=["is_sync_to_geoserver"]
+            )
+            mock_apply_async.assert_not_called()
+
+            inactive_layer.block.active_status = True
+            trigger_stac_on_geoserver_sync(
+                None, inactive_layer, created=False, update_fields=["is_sync_to_geoserver"]
+            )
+            mock_apply_async.assert_called_once()
+

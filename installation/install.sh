@@ -852,17 +852,26 @@ function finalize_admin_boundary_extraction() {
     local extracted_root="$1"
     local admin_boundary_dir="$CORE_STACK_DATA_DIR/base_layers/admin-boundary"
     local candidate_dir=""
-    local first_child=""
+    local child=""
 
-    if [ -d "$extracted_root/admin-boundary" ]; then
+    rm -rf "$extracted_root/__MACOSX"
+
+    if [ -d "$extracted_root/admin-boundary" ] && { [ -d "$extracted_root/admin-boundary/input" ] || [ -d "$extracted_root/admin-boundary/output" ]; }; then
         candidate_dir="$extracted_root/admin-boundary"
     elif [ -d "$extracted_root/input" ] || [ -d "$extracted_root/output" ]; then
         candidate_dir="$extracted_root"
     else
-        first_child="$(find "$extracted_root" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-        if [ -n "$first_child" ] && { [ -d "$first_child/input" ] || [ -d "$first_child/output" ]; }; then
-            candidate_dir="$first_child"
-        fi
+        while IFS= read -r child; do
+            [ -n "$child" ] || continue
+            if [ -d "$child/admin-boundary/input" ] || [ -d "$child/admin-boundary/output" ]; then
+                candidate_dir="$child/admin-boundary"
+                break
+            fi
+            if [ -d "$child/input" ] || [ -d "$child/output" ]; then
+                candidate_dir="$child"
+                break
+            fi
+        done < <(find "$extracted_root" -mindepth 1 -maxdepth 1 -type d ! -name '__MACOSX' | sort)
     fi
 
     if [ -z "$candidate_dir" ]; then
@@ -2159,9 +2168,9 @@ function install_gdown_if_missing() {
 function download_admin_boundary_data() {
     local force="${1:-0}"
     local admin_boundary_dir="$CORE_STACK_DATA_DIR/base_layers/admin-boundary"
-    local archive_path="$CORE_STACK_DATA_DIR/dataset.7z"
+    local archive_path="$CORE_STACK_DATA_DIR/admin-boundary.zip"
     local extraction_root="$CORE_STACK_DATA_DIR/.admin-boundary-extract"
-    local fileid="1VqIhB6HrKFDkDnlk1vedcEHhh5fk4f1d"
+    local fileid="1nwImymR86Zl7gFauD_EtqTiD9txSQxLo"
 
     if [ "$force" -ne 1 ] && admin_boundary_data_present; then
         echo "Admin-boundary data already present. Skipping download."
@@ -2174,18 +2183,22 @@ function download_admin_boundary_data() {
         return
     fi
 
-    echo "Downloading admin-boundary data (~8GB, this may take a while)..."
+    echo "Downloading zipped admin-boundary data (this may take a while)..."
     rm -rf "$admin_boundary_dir" "$extraction_root"
     rm -f "$archive_path"
     mkdir -p "$CORE_STACK_DATA_DIR" "$extraction_root"
 
     install_gdown_if_missing
-    sudo apt-get install -y p7zip-full
+    sudo apt-get install -y unzip p7zip-full
 
     activate_conda_env
     cd "$BACKEND_DIR"
     gdown "$fileid" -O "$archive_path"
-    7z x "$archive_path" -o"$extraction_root"
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -oq "$archive_path" -d "$extraction_root"
+    else
+        7z x -y "$archive_path" -o"$extraction_root"
+    fi
     rm -f "$archive_path"
 
     finalize_admin_boundary_extraction "$extraction_root"

@@ -4,20 +4,23 @@
       "max": 15
     },
     "stream_order": {
-      "accepted": [1, 2, 3],
-      "partially_accepted": [4, 5, 6],
-      "not_accepted": ">6"
+      "accepted": [2, 3],
+      "partially_accepted": [1, 4],
+      "not_accepted": ">4"
     },
     "catchment_area": {
-      "accepted": { "min": 10, "max": 40 },
-      "partially_accepted": { "min": 40, "max": 100 },
-      "not_accepted": "<10 or >100"
+      "accepted": { "min": 40, "max": 500 },
+      "partially_accepted": [
+        { "min": 25, "max": 40 },
+        { "min": 500, "max": 1000 }
+      ],
+      "not_accepted": "<25 or >1000"
     },
     
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": { "min": 0, "max": 30 },
+      "partially_accepted": { "min": 30, "max": 60 },
+      "not_accepted": ">60"
     },
     "lulc": {
       "accepted": [
@@ -43,20 +46,22 @@
 
   "farm_pond": {
     "slope": {
-      "accepted": { "min": 0, "max": 6 },
-      "not_accepted": ">6"
+      "accepted": { "min": 0, "max": 5 },
+      "partially_accepted": { "min": 5, "max": 10 },
+      "not_accepted": ">10"
     },
     "stream_order": {
       "accepted": [2, 3, 4, 5, 6]
     },
     "catchment_area": {
-      "accepted": { "min": 1, "max": 2 },
-      "not_accepted": "<1 or >2"
+      "accepted": { "min": 1, "max": 5 },
+      "partially_accepted": { "min": 5, "max": 14 },
+      "not_accepted": "<1 or >14"
     },
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": { "min": 0, "max": 150 },
+      "partially_accepted": { "min": 150, "max":300 },
+      "not_accepted": ">300"
     },
     "lulc": {
       "accepted": [
@@ -99,17 +104,31 @@
         "Kharif and rabi water",
         "Kharif, rabi and zaid water"
       ]
+    },
+    "slope": {
+      "accepted": { "min": 0, "max": 3 },
+      "partially_accepted":{"min": 3, "max": 6},
+      "not_accepted": ">6"
+    },
+    "drainage_distance": {
+      "accepted": {"min": 30.01}
     }
   },
 
   "30_40_model_structure": {
     "slope": {
-      "accepted": { "min": 3, "max": 10 },
-      "not_accepted": "<3 or >10"
+      "accepted": { "min": 3, "max": 8 },
+      "partially_accepted": [
+        { "min": 1, "max": 3 },
+        {"min": 8, "max": 10}
+      ],
+      "not_accepted": ">10"
     },
 
     "stream_order": {
-      "accepted": [2, 3, 4, 5, 6]
+      "accepted": [1,2, 3],
+      "partially_accepted": [4],
+      "not_accepted": ">4"
       
     },
 
@@ -119,9 +138,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -225,18 +242,21 @@
     },
 
     "stream_order": {
-      "accepted": [2, 3, 4, 5, 6]      
+      "accepted": [2, 3],
+      "partially_accepted": [4],
+      "not_accepted": "1 0r >4"
     },
 
     "catchment_area": {
-      "accepted": { "min": 40, "max": 250 },
-      "not_accepted": "<40 or >250"
+      "accepted": { "min": 30, "max": 150 },
+      "partially_accepted": { "min": 150, "max": 250 },
+      "not_accepted": "<30 or >250"
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": { "min": 0, "max": 30 },
+      "partially_accepted": { "min": 30, "max": 60 },
+      "not_accepted": ">60"
     },
 
     "lulc": {
@@ -387,19 +407,27 @@
 
   "percolation_tank": {
     "slope": {
-      "accepted": { "min": 3, "max": 6 },
-      "not_accepted": "<3 or >6"
+      "accepted": { "min": 3, "max": 5 },
+      "partially_accepted": [
+        { "min": 1, "max": 3 },
+        {"min": 5, "max": 10}
+      ],
+      "not_accepted": ">10"
     },
 
     "stream_order": {
       "accepted": [2, 3],
-      "partially_accepted": [4]
+      "partially_accepted": [1, 4],
+      "not_accepted": ">4"
     },
 
     "catchment_area": {
-      "accepted": { "min": 10, "max": 40 },
-      "partially_accepted": { "min": 40, "max": 100 },
-      "not_accepted": "<10 or >100"
+      "accepted": { "min": 250, "max": 800 },
+      "partially_accepted": [
+        { "min": 25, "max": 250 },
+        { "min": 800, "max": 1000 }
+      ],
+      "not_accepted": "<25 or >1000"
     },
 
     "drainage_distance": {
@@ -496,9 +524,9 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": { "min": 0, "max": 150 },
+      "partially_accepted": { "min": 150, "max": 500 },
+      "not_accepted": ">500"
     },
 
     "lulc": {
@@ -585,9 +613,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -629,9 +655,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -676,9 +700,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -707,26 +729,30 @@
 
   "earthen_gully_plug": {
     "slope": {
-      "accepted": { "min": 10, "max": 20 },
-      "not_accepted": "<10 or >20"
+      "accepted": { "min": 4, "max": 15 },
+      "partially_accepted": [
+        { "min": 15, "max": 20 },
+        { "min": 2, "max": 4 }
+      ],
+      "not_accepted": "<2 or >20"
     },
 
     "stream_order": {
       "accepted": [1],
-      "partially_accepted": [2, 3],
-      "not_accepted": ">3"
+      "partially_accepted": [2],
+      "not_accepted": ">2"
     },
 
     "catchment_area": {
       "accepted": { "max": 2 },
-      "partially_accepted": { "min": 2, "max": 10 },
-      "not_accepted": ">10"
+      "partially_accepted": { "min": 2, "max": 20 },
+      "not_accepted": ">20"
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": { "min": 0, "max": 30 },
+      "partially_accepted": { "min": 30, "max": 60 },
+      "not_accepted": ">60"
     },
 
     "lulc": {
@@ -768,9 +794,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -799,8 +823,8 @@
 
   "loose_boulder_structure": {
     "slope": {
-      "accepted": { "min": 1, "max": 10 },
-      "partially_accepted": { "min": 6, "max": 20 },
+      "accepted": { "min": 3, "max": 20 },
+      "partially_accepted": { "min": 1, "max": 3 },
       "not_accepted": ">20"
     },
 
@@ -811,14 +835,15 @@
     },
 
     "catchment_area": {
-      "accepted": { "min": 2, "max": 10 },
-      "not_accepted": "<2 or >10"
+      "accepted": { "min": 2, "max": 50 },
+      "partially_accepted": {"max": 2},
+      "not_accepted": ">50"
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": { "min": 0, "max": 30 },
+      "partially_accepted": { "min": 30, "max": 60 },
+      "not_accepted": ">60"
     },
 
     "lulc": {
@@ -845,8 +870,12 @@
 
   "continuous_contour_trenches_cct": {
     "slope": {
-      "accepted": { "min": 1, "max": 10 },
-      "not_accepted": "<1 or >10"
+      "accepted": { "min": 10, "max": 25 },
+      "partially_accepted": [
+        { "min": 8, "max": 10 },
+        {"min": 25}
+      ],
+      "not_accepted": "<8"
     },
 
     "stream_order": {
@@ -862,9 +891,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -895,7 +922,11 @@
   "staggered_contour_trenches_sct": {
     "slope": {
       "accepted": { "min": 10, "max": 25 },
-      "not_accepted": "<10 or >25"
+      "partially_accepted": [
+        { "min": 8, "max": 10 },
+        {"min": 25, "max": 30}
+      ],
+      "not_accepted": "<8 or >30"
     },
 
     "stream_order": {
@@ -911,9 +942,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -960,9 +989,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {
@@ -996,9 +1023,7 @@
     },
 
     "stream_order": {
-      "accepted": [1, 2, 3],
-      "partially_accepted": [4],
-      "not_accepted": ">4"
+      "accepted": [2, 3, 4, 5, 6]
     },
 
     "catchment_area": {
@@ -1008,9 +1033,7 @@
     },
 
     "drainage_distance": {
-      "accepted": { "min": 0, "max": 60 },
-      "partially_accepted": { "min": 60, "max": 150 },
-      "not_accepted": ">150"
+      "accepted": {"min": 30.01}
     },
 
     "lulc": {

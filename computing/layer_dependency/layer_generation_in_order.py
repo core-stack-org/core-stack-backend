@@ -127,6 +127,7 @@ from computing.misc.slope_percentage_local_compute import (
     generate_slope_percentage_data_local,
 )
 from computing.misc.soge_vector_local_compute import generate_soge_vector_local
+from computing.misc.stream_order_local_compute import generate_stream_order_local
 from computing.mws.mws_centroid_local_compute import generate_mws_centroid_data_local
 from computing.mws.mws_connectivity_local_compute import mws_connectivity_vector
 from computing.surface_water_bodies.swb_local import (
@@ -150,6 +151,18 @@ from computing.forest_fringe.forest_fringe_local_compute import (
 from computing.tree_in_grassland.tree_in_grassland_local_compute import (
     generate_tree_in_grassland_local,
 )
+from computing.hazards.drought_sensitivity.drought_rt_re_vector_local import (
+    drought_rt_re_vector_local,
+)
+from computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local import (
+    forest_fire_rt_re_vector_local,
+)
+from computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (
+    rainfall_rt_re_vector_local,
+)
+from computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (
+    high_wind_rt_re_vector_local,
+)
 from stats_generator.utils import generate_stats_excel_file
 from utilities.gee_utils import valid_gee_text
 import os
@@ -159,14 +172,13 @@ from computing.models import Layer
 from django.conf import settings
 import json
 from contextvars import ContextVar
+from computing.config_loader import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
 VALID_COMPUTE_TYPES = {"gee", "local"}
 
-EXTERNAL_CONFIG_DIR = os.path.join(
-    settings.BASE_DIR, "data", "layers", "layer_dependency"
-)
+EXTERNAL_CONFIG_DIR = os.path.join(str(DATA_DIR), "layer_dependency")
 
 MAP_CONFIG_FILES = {
     "gee": "layer_map.json",
@@ -326,6 +338,8 @@ LOCAL_TASK_REGISTRY = {
     "terrain_lulc_slope_cluster": lulc_on_slope_cluster_local,
     "generate_soge_vector": generate_soge_vector_local,
     "soge_vector": generate_soge_vector_local,
+    "generate_stream_order": generate_stream_order_local,
+    "stream_order": generate_stream_order_local,
     "clip_drainage_lines": clip_drainage_lines_local,
     "generate_drainage_layer": clip_drainage_lines_local,
     "generate_natural_depression_data": generate_natural_depression_data_local,
@@ -382,12 +396,19 @@ LOCAL_TASK_REGISTRY = {
     "generate_drought_layer": calculate_drought_local,
     "drought_causality": drought_causality_local,
     "mws_drought_causality": drought_causality_local,
+    # Local per-MWS yearly hazard resistance / resilience class-area pipelines.
+    "drought_rt_re": drought_rt_re_vector_local,
+    "generate_drought_rt_re": drought_rt_re_vector_local,
+    "forest_fire_rt_re": forest_fire_rt_re_vector_local,
+    "generate_forest_fire_rt_re": forest_fire_rt_re_vector_local,
+    "rainfall_rt_re": rainfall_rt_re_vector_local,
+    "generate_rainfall_rt_re": rainfall_rt_re_vector_local,
+    "high_wind_rt_re": high_wind_rt_re_vector_local,
+    "generate_high_wind_rt_re": high_wind_rt_re_vector_local,
     # GEE-backed tasks that can be triggered from the local map
     # (nodes need "pass_gee_account_id": true).
     "ndvi_timeseries": ndvi_timeseries,
     "generate_ndvi_timeseries": ndvi_timeseries,
-    "generate_stream_order": generate_stream_order,
-    "stream_order": generate_stream_order,
     "generate_clart_layer": generate_clart_layer,
     "generate_clart": generate_clart_layer,
 }

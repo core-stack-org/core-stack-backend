@@ -13,8 +13,9 @@ from tqdm import tqdm
 
 from .. import config as cfg
 from ..downloads import rainfall
+from ..rainfall_archive import ANTECEDENT_DAYS
 from . import GenericAlgorithm
-from .runoff import ANTECEDENT_DAYS, Runoff, LegacyCodes
+from .runoff import Runoff, LegacyCodes
 
 
 def per_watershed_sum_count(mws, raster):
@@ -42,6 +43,11 @@ def per_watershed_sum_count(mws, raster):
 
 
 class TiledTimeSeries(GenericAlgorithm):
+    """Rainfall and runoff per watershed, tile by tile, into the tile series CSVs
+    (<name>_tile_series next to the timeseries vector) and the timeseries vector
+    cfg.TIMESERIES_VECTOR. The first ANTECEDENT_DAYS days take their antecedent rain partly from
+    the lead-in (cfg.LEAD_IN_RAINFALL); without it they have no runoff."""
+
     def __init__(
         self,
         tile_size: int,
@@ -102,6 +108,38 @@ class TiledTimeSeries(GenericAlgorithm):
                     writer.writerow((timestamp, rainfall_sum, rainfall_count, runoff_sum, runoff_count))
         self.logger.info("Stored tile %s series for %s watershed(s) in %s", tile_index, len(watershed_ids), self.series_dir)
 
+    @staticmethod
+    def antecedent_sum(images):
+        """The rain of the antecedent days, added up one day at a time in float32."""
+        total = cp.zeros_like(cp.asarray(images[0], dtype=cp.float32))
+        for image in images:
+            total = total + cp.asarray(image, dtype=cp.float32)
+        return total
+
+    def load_lead_in_images(self, tile_handler, rainfall_iter):
+        """The rain of the days before the run (cfg.LEAD_IN_RAINFALL) on this tile, oldest first,
+        or None without a lead-in."""
+        lead_in = getattr(cfg, "LEAD_IN_RAINFALL", None)
+        if not lead_in:
+            return None
+        loader = rainfall.LoadTile_from_database(
+            tile_handler,
+            zarr_path=lead_in["zarr_path"],
+            dates=lead_in["dates"],
+            lut_from=rainfall_iter,
+        )
+        images = []
+        for file in loader.main():
+            img = file["data"]
+            np.nan_to_num(img, copy=False)
+            images.append(img)
+        del loader
+        if len(images) != ANTECEDENT_DAYS:
+            raise ValueError(
+                f"The lead-in has {len(images)} days of rain, the runoff needs {ANTECEDENT_DAYS}: {lead_in}"
+            )
+        return images
+
     def add_to_series(self, running_data, watershed_raster, raster, name):
         raw_date = name
         dt = datetime.strptime(raw_date, "%Y%m%d_%H").isoformat()
@@ -138,12 +176,12 @@ class TiledTimeSeries(GenericAlgorithm):
         runoff_algo.tif_handler = tile_handler
 
         soil, raw_lulc, slope = runoff_algo.load_sr_inputs()
-        current_sr_key = None
-        sr1 = sr2 = sr3 = None
+        sr_state = {}
 
         antecedent_images = []
         p5_sum = None
         rainfall_iter = rainfall.LoadTile_from_database(tile_handler)
+        lead_in_images = self.load_lead_in_images(tile_handler, rainfall_iter)
 
         for index, file in enumerate(rainfall_iter.main()):
             img = file["data"]
@@ -152,39 +190,36 @@ class TiledTimeSeries(GenericAlgorithm):
 
             if len(antecedent_images) == ANTECEDENT_DAYS:
                 if p5_sum is None:
-                    p5_sum = cp.zeros_like(cp.asarray(antecedent_images[0], dtype=cp.float32))
-                    for previous_img in antecedent_images:
-                        p5_sum = p5_sum + cp.asarray(previous_img, dtype=cp.float32)
+                    p5_sum = self.antecedent_sum(antecedent_images)
+                    lead_in_images = None
 
                 p_sum = cp.asarray(img, dtype=cp.float32)
-                sr_key = runoff_algo.sr_cache_key(file["timestamp"])
-                if sr_key != current_sr_key:
-                    if sr1 is not None:
-                        del sr1, sr2, sr3
-                    sr1, sr2, sr3 = runoff_algo.compute_sr_for_timestamp(
-                        soil,
-                        raw_lulc,
-                        slope,
-                        file["timestamp"],
-                    )
-                    current_sr_key = sr_key
-                    self.logger.info("Loaded SR for LULC key %s", sr_key)
-                m1_cp = LegacyCodes.compute_M(sr1, p5_sum)
-                m2_cp = LegacyCodes.compute_M(sr2, p5_sum)
-                m3_cp = LegacyCodes.compute_M(sr3, p5_sum)
-                runoff = LegacyCodes.calculate_runoff_cupy(p_sum, p5_sum, m1_cp, m2_cp, m3_cp, sr1, sr2, sr3)
+                runoff = LegacyCodes.calculate_runoff_cupy(
+                    p_sum, p5_sum, *runoff_algo.sr_for(sr_state, soil, raw_lulc, slope, file["timestamp"])
+                )
                 self.add_to_series(tile_series_data2, watershed_cp, runoff, file["timestamp"])
                 old_img = cp.asarray(antecedent_images.pop(0), dtype=cp.float32)
                 p5_sum = p5_sum - old_img + p_sum
                 antecedent_images.append(img)
-                del p_sum, m1_cp, m2_cp, m3_cp, runoff, old_img
+                del p_sum, runoff, old_img
             else:
+                # The first days: their antecedent rain is partly before the run. With the
+                # lead-in, add up the 5 days before the day afresh, as p5_sum is first made;
+                # without it, these days have no runoff.
+                if lead_in_images is not None:
+                    window = lead_in_images[len(antecedent_images):] + antecedent_images
+                    p5_first = self.antecedent_sum(window)
+                    p_first = cp.asarray(img, dtype=cp.float32)
+                    runoff = LegacyCodes.calculate_runoff_cupy(
+                        p_first, p5_first, *runoff_algo.sr_for(sr_state, soil, raw_lulc, slope, file["timestamp"])
+                    )
+                    self.add_to_series(tile_series_data2, watershed_cp, runoff, file["timestamp"])
+                    del window, p5_first, p_first, runoff
                 antecedent_images.append(img)
 
         self.write_tile_series(tile_index, tile_series_data1, tile_series_data2)
-        if sr1 is not None:
-            del sr1, sr2, sr3
-        del watershed_cp, soil, raw_lulc, slope, rainfall_iter, antecedent_images, p5_sum, tile_series_data1, tile_series_data2
+        sr_state.clear()
+        del watershed_cp, soil, raw_lulc, slope, rainfall_iter, antecedent_images, lead_in_images, p5_sum, tile_series_data1, tile_series_data2
         cp.get_default_memory_pool().free_all_blocks()
         gc.collect()
 

@@ -24,11 +24,11 @@ UNIT_KEYWORDS = [
     ("runoff", "mm"),
     ("evapotranspiration", "mm"),
     ("et", "mm"),
+    ("percentage", "%"),
+    ("percent", "%"),
     ("area", "ha"),
     ("count", "number"),
     ("total", "number"),
-    ("percentage", "%"),
-    ("percent", "%"),
     ("ratio", "ratio"),
     ("intensity", "ratio"),
     ("ndvi", "index"),
@@ -60,16 +60,29 @@ METRIC_KEY_RENAMES = {
 METADATA_FIELD_UNITS = {
     "uid": "id",
     "mws_id": "id",
+    "mws_uid": "id",
+    "unique_id": "id",
+    "waterbody_id": "id",
     "vill_id": "id",
     "village_id": "id",
     "vill_name": "name",
     "village_name": "name",
+    "waterbody_name": "name",
+    "water_body_name": "name",
     "area": "ha",
+    "area_ored": "ha",
     "sum": "ha",
     "sum_area": "ha",
     "total_swb_area": "ha",
-    "zoi": "count",
+    "zoi": "m",
+    "zoi_wb": "m",
+    "zoi_radius": "m",
     "zoi_area": "ha",
+    "latitude": "degrees",
+    "longitude": "degrees",
+    "latitude_dec": "degrees",
+    "longitude_dec": "degrees",
+    "max_depth_water_body_fully_filled": "m",
 }
 
 HYDROYEAR_CUMULATIVE_FIELD_UNITS = {
@@ -90,6 +103,7 @@ ANNUAL_METRIC_UNIT_OVERRIDES = {
     "total_weeks": "weeks",
     "monsoon_onset": "iso8601",
     "kharif_cropped": "sqkm",
+    "kharif_cropped_area": "% of 2017-2024 normal kharif area",
     "cropping_intensity": "ratio",
     "severe_moderate_drought_causality": "category",
     "mild_drought_causality": "category",
@@ -345,17 +359,29 @@ GENERATED_LAYER_FIELD_UNITS = {
     "layer_name": "name",
     "dataset_name": "name",
     "layer_type": "vector|raster|point|custom",
-    "layer_url": "geoserver_wfs_or_wcs_url",
+    "layer_url": "geoserver_wfs_or_wcs_url_or_signed_download_url",
     "layer_version": "version_label",
     "style_url": "style_url_or_empty",
     "gee_asset_path": "earth_engine_asset_id_or_null",
+    "source": "geoserver|local",
+    "delivery": "wfs|wcs|download",
+    "format": "file_format_or_null",
+    "expires_at": "iso8601_or_null_if_never",
 }
+
+
+def _public_layer_entry(layer):
+    if not isinstance(layer, dict):
+        return layer
+    asset = str(layer.get("gee_asset_path") or "")
+    return {**layer, "gee_asset_path": asset if asset.startswith("projects/") else None}
 
 
 def flat_generated_layers_payload(layers):
     """Flat catalog of generated layers with field semantics (not annual/hourly bundles)."""
     if not isinstance(layers, list):
         layers = []
+    layers = [_public_layer_entry(layer) for layer in layers]
     return round_floats(
         {
             "layers": layers,
@@ -390,6 +416,123 @@ def flat_active_locations_payload(locations):
         },
         precision=2,
     )
+
+
+TEHSIL_LIST_FIELD_HINTS = {
+    "tehsil_id": "soi_tehsil_identifier",
+    "tehsil": "exact_tehsil_name_for_dataset_routes",
+    "district_id": "soi_district_identifier",
+    "district": "exact_district_name_for_dataset_routes",
+    "app_enabled": "enabled_in_core_stack_app_kyl_ui",
+    "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+    "layer_count": "number_of_servable_geospatial_layers",
+    "datasets": "boolean_availability_flag_per_dataset_key",
+}
+
+
+DATASET_COVERAGE_FIELD_HINTS = {
+    "dataset": "canonical_dataset_key",
+    "total_tehsils": "total_soi_tehsils_in_scope",
+    "available_tehsils": "tehsils_with_dataset_available",
+    "missing_tehsils": "tehsils_without_dataset",
+    "coverage_pct": "percentage_of_tehsils_with_dataset",
+    "available": "boolean_dataset_availability_for_tehsil",
+    "mws_count": "number_of_micro_watersheds_in_tehsil_overlap_included",
+}
+
+
+STATE_SUMMARY_FIELD_HINTS = {
+    "tehsil_id": "soi_tehsil_identifier",
+    "tehsil": "exact_soi_tehsil_name",
+    "district_id": "soi_district_identifier",
+    "district": "exact_soi_district_name",
+    "mws_count": "number_of_overlapping_micro_watersheds_aggregated",
+    "total_mws_area_ha": "sum_of_overlapping_mws_areas_in_tehsil_ha",
+    "time": "shared_annual_time_axis_when_identical_across_tehsils",
+    "units": "unit_for_each_aggregated_field",
+    "aggregation_methods": "aggregation_rule_applied_per_field",
+}
+
+
+BASIN_LIST_FIELD_HINTS = {
+    "basin_code": "india_wris_river_basin_code",
+    "basin_name": "canonical_india_wris_river_basin_name",
+    "sub_basin_code": "india_wris_sub_basin_code",
+    "sub_basin_name": "canonical_india_wris_sub_basin_name",
+    "sub_basin_count": "number_of_sub_basins_in_basin",
+    "tehsil_count": "number_of_overlapping_tehsils_in_scope",
+    "unique_mws_count": "deduplicated_micro_watershed_count_in_scope",
+    "total_area_ha": "deduplicated_mws_area_sum_in_hectares",
+    "states": "states_spanned_by_basin_or_sub_basin",
+}
+
+
+BASIN_TEHSIL_LIST_FIELD_HINTS = {
+    "basin_code": "india_wris_river_basin_code",
+    "basin_name": "canonical_india_wris_river_basin_name",
+    "sub_basin_code": "india_wris_sub_basin_code_when_filtered",
+    "sub_basin_name": "canonical_india_wris_sub_basin_name_when_filtered",
+    "match_info": "how_query_was_resolved_exact_code_alias_or_fuzzy",
+    "tehsil_id": "soi_tehsil_identifier",
+    "tehsil": "exact_tehsil_name_for_dataset_routes",
+    "district_id": "soi_district_identifier",
+    "district": "exact_district_name_for_dataset_routes",
+    "state_id": "soi_state_identifier",
+    "state": "exact_state_name_for_dataset_routes",
+    "mws_count_in_basin": "micro_watersheds_of_tehsil_lying_in_requested_basin_or_sub_basin",
+    "total_tehsil_mws_count": "total_micro_watersheds_in_tehsil",
+    "mws_share_pct": "percentage_of_tehsil_micro_watersheds_in_requested_basin_or_sub_basin",
+    "area_in_basin_ha": "sum_of_in_basin_mws_areas_for_tehsil_ha",
+    "unique_mws_count": "deduplicated_micro_watershed_count_across_filtered_scope",
+    "total_area_ha": "deduplicated_mws_area_sum_across_filtered_scope_ha",
+}
+
+
+VILLAGE_BY_LATLON_FIELD_HINTS = {
+    "State": "state_name",
+    "District": "district_name",
+    "Tehsil": "tehsil_or_block_name",
+    "village_id": "village_identifier_for_geometry_and_dataset_routes",
+    "village_name": "village_name",
+}
+
+
+BATCH_ADMIN_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
+    "tehsils_touched": "distinct_tehsils_resolved_for_this_batch",
+}
+
+
+BATCH_MWS_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
+    "mws_id": "micro_watershed_uid_containing_point",
+    "watershed_code": "india_wris_watershed_code_when_available",
+    "basin": "india_wris_river_basin_and_sub_basin_for_point",
+    "tehsils_touched": "distinct_tehsils_resolved_for_this_batch",
+}
+
+
+BATCH_VILLAGE_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "admin_details": "soi_state_district_tehsil_names_for_dataset_routes",
+    "village_id": "village_identifier_containing_point",
+    "village_name": "village_name_containing_point",
+    "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
+}
+
+
+BATCH_WATERBODY_LATLON_FIELD_HINTS = {
+    "id": "caller_supplied_point_identifier_or_0_based_index",
+    "status": "ok_or_error_for_this_point",
+    "location": "soi_state_district_tehsil_names_for_dataset_routes",
+    "waterbodies": "nearest_surface_waterbodies_sorted_by_geodesic_distance",
+    "tehsils_touched": "distinct_tehsils_loaded_for_this_batch",
+}
 
 
 ADMIN_DETAIL_FIELD_HINTS = {
@@ -529,18 +672,65 @@ def flat_village_geometries_payload(rows):
     )
 
 
-def error_envelope(message, details=None):
+_SENSITIVE_ECHO_KEYS = {
+    "api_key",
+    "apikey",
+    "x-api-key",
+    "x_api_key",
+    "key",
+    "token",
+    "access_token",
+    "secret",
+    "password",
+    "authorization",
+    "sig",
+    "signature",
+    "regenerate",
+}
+
+
+def echo_query_params(request):
+    """Return a sanitized dict of query parameters from ``request`` for response echo."""
+    if request is None:
+        return {}
+    params = getattr(request, "query_params", None)
+    if params is None:
+        params = getattr(request, "GET", None)
+    if params is None:
+        return {}
+
+    echo = {}
+    keys = params.keys() if hasattr(params, "keys") else []
+    for key in keys:
+        k_str = str(key).strip()
+        if not k_str or k_str.lower() in _SENSITIVE_ECHO_KEYS:
+            continue
+        if hasattr(params, "getlist"):
+            values = [str(v).strip() for v in params.getlist(key) if str(v).strip()]
+        else:
+            raw = params.get(key)
+            values = [str(raw).strip()] if raw is not None and str(raw).strip() else []
+        if not values:
+            continue
+        echo[k_str] = values[0] if len(values) == 1 else values
+    return echo
+
+
+def error_envelope(message, details=None, request_params=None):
     payload = {"status": "error", "error_message": message, "error": message}
+    if request_params is not None:
+        payload["request"] = request_params
     if details is not None:
         payload["details"] = details
     return round_floats(payload, precision=2)
 
 
-def success_envelope(data_block):
-    return round_floats(
-        {"status": "success", "error_message": None, "data": data_block},
-        precision=2,
-    )
+def success_envelope(data_block, request_params=None):
+    envelope = {"status": "success", "error_message": None}
+    if request_params is not None:
+        envelope["request"] = request_params
+    envelope["data"] = data_block
+    return round_floats(envelope, precision=2)
 
 
 def _period_sort_key(period_label):
@@ -670,17 +860,62 @@ def _hydroyear_cumulative_field(key):
     return _normalize_key_name(match.group("metric"))
 
 
+def _rename_waterbody_zoi_radius(props):
+    """Normalize raw ZOI radius keys (``zoi`` / ``zoi_wb``) to ``zoi_radius`` (meters)."""
+    out = {}
+    for k, v in props.items():
+        lk = str(k).strip().lower()
+        if lk in ("zoi", "zoi_wb"):
+            if "zoi_radius" not in out or out["zoi_radius"] in (None, ""):
+                out["zoi_radius"] = v
+            continue
+        out[k] = v
+    return out
+
+
 def waterbody_structure_from_dict(item):
-    """Flatten waterbody + zoi_properties into one Open-Meteo annual block."""
+    """Flatten waterbody + zoi_properties into one Open-Meteo annual block.
+
+    Preserves waterbody properties over overlapping ZOI keys (deduplicating
+    case-variants of ``UID``) and normalizes the ZOI buffer radius key
+    (``zoi`` / ``zoi_wb``) to ``zoi_radius`` (unit ``m``).
+    """
     if not isinstance(item, dict):
         return annual_structure_from_dict(item)
 
-    flat = {k: v for k, v in item.items() if k != "zoi_properties"}
+    wb_props = {k: v for k, v in item.items() if k != "zoi_properties"}
     zoi = item.get("zoi_properties")
+
+    flat = {}
+    seen_lower = {}
+
+    def _put(key, val, *, overwrite=True):
+        lk = str(key).strip().lower()
+        existing_key = seen_lower.get(lk)
+        if existing_key is not None:
+            if not overwrite and flat.get(existing_key) not in (None, ""):
+                return
+            if existing_key != key:
+                flat.pop(existing_key, None)
+        seen_lower[lk] = key
+        flat[key] = val
+
+    # Apply ZOI properties first so waterbody properties win on shared keys (e.g. UID/MWS_UID),
+    # while ZOI-only fields (zoi_radius, zoi_area, cropping intensity, etc.) are preserved.
     if isinstance(zoi, dict):
-        flat.update(zoi)
+        for k, v in _rename_waterbody_zoi_radius(zoi).items():
+            _put(k, v, overwrite=True)
     elif zoi is not None:
-        flat["zoi_properties"] = zoi
+        _put("zoi_properties", zoi, overwrite=True)
+
+    for k, v in _rename_waterbody_zoi_radius(wb_props).items():
+        _put(k, v, overwrite=True)
+
+    # Canonicalize uid casing to UID when present
+    if "uid" in seen_lower and seen_lower["uid"] != "UID":
+        uid_val = flat.pop(seen_lower["uid"])
+        flat["UID"] = uid_val
+
     return annual_structure_from_dict(flat)
 
 
@@ -749,7 +984,7 @@ def annual_structure_from_dict(item):
     annual = {"time": periods}
     annual_units = {"time": "agricultural_year"}
     fortnight = {"time": []}
-    fortnight_units = {"time": "iso8601", "time_step": "15_days"}
+    fortnight_units = {"time": "iso8601", "time_step": "14_days"}
 
     for metric in metric_names:
         values = [grouped[period].get(metric) for period in periods]
@@ -774,6 +1009,17 @@ def annual_structure_from_dict(item):
             continue
 
         annual[metric] = values
+
+    # Drop trailing empty periods (e.g. a placeholder 2026 column with all nulls)
+    annual_metric_keys = [k for k in annual.keys() if k != "time"]
+    while (
+        annual_metric_keys
+        and len(annual["time"]) > 1
+        and all(annual[k][-1] is None for k in annual_metric_keys)
+    ):
+        annual["time"].pop()
+        for k in annual_metric_keys:
+            annual[k].pop()
 
     _merge_sheet_units(annual_units, metric_units)
 
@@ -1013,14 +1259,136 @@ def _normalize_tehsil_row(sheet_name, row):
     return out, units
 
 
+_NATURAL_SPLIT_RE = re.compile(r"(\d+)")
+
+
+def _natural_id_tokens(value):
+    text = str(value or "").strip()
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in _NATURAL_SPLIT_RE.split(text)
+        if part
+    )
+
+
+def _tehsil_row_sort_key(row):
+    if not isinstance(row, dict):
+        return (1, ())
+    sources = (
+        [row.get("metadata"), row] if isinstance(row.get("metadata"), dict) else [row]
+    )
+    for src in sources:
+        for key in ("uid", "UID", "mws_id", "MWS_ID", "vill_id", "vill_ID", "village_id"):
+            val = src.get(key)
+            if val is not None and str(val).strip():
+                return (0, _natural_id_tokens(val))
+    return (1, ())
+
+
+def _sort_dict_keys_with_priority(mapping, priority_keys=("uid", "mws_id", "vill_id", "time")):
+    if not isinstance(mapping, dict):
+        return mapping
+    priority_rank = {k: idx for idx, k in enumerate(priority_keys)}
+    return {
+        k: mapping[k]
+        for k in sorted(
+            mapping.keys(),
+            key=lambda key: (priority_rank.get(str(key).lower(), len(priority_rank)), str(key).lower()),
+        )
+    }
+
+
+# Sheet-level and field-level definitions/legends returned alongside *_units
+# in get_tehsil_data and get_state_summary when those sheets/fields are present.
+_SHEET_LEVEL_METADATA_KEYS = frozenset({"lulc_classes"})
+
+TEHSIL_SHEET_FIELD_METADATA = {
+    "croppingdrought_kharif": {
+        "kharif_cropped_area": {
+            "unit": "% of 2017-2024 normal kharif area",
+            "formula": "(season kharif-sown share / 2017-2024 mean kharif-sown share) * 100",
+            "notes": (
+                "Values can legitimately exceed 100% in above-normal sowing years "
+                "(e.g. 117% = 17% above the 2017-2024 average). Per the Drought "
+                "Manual (§3.2.3.1), <= 75% is severe, < 85% is moderate, and "
+                ">= 85% is normal. In legacy GEE-generated drought layers, the "
+                "denominator was area ever sown in Kharif rather than the "
+                "2017-2024 average."
+            ),
+        },
+    },
+    "lulc_vector": {
+        "time": {
+            "notes": (
+                "Agricultural years 2017-2018 through 2025-2026 "
+                "(indexed by start year 2017-2025)."
+            ),
+        },
+        "lulc_classes": {
+            "notes": "LULC v4 Level 3 class areas in hectares (ha).",
+            "legend": {
+                "1": "Built-up",
+                "2": "Kharif water",
+                "3": "Kharif+Rabi water",
+                "4": "Kharif+Rabi+Zaid water",
+                "5": "Cropland",
+                "6": "Trees/Forest",
+                "7": "Barren land",
+                "8": "Single Kharif crop",
+                "9": "Single Non-Kharif crop",
+                "10": "Double crop",
+                "11": "Triple/Annual/Perennial crop",
+                "12": "Shrubs/Scrubs",
+            },
+        },
+    },
+}
+
+
+def tehsil_field_metadata_for_sheet(sheet_name, field_keys=None):
+    """Return field definitions/legends for one canonical tehsil sheet.
+
+    When ``field_keys`` is provided, field-specific entries are kept only if
+    that field is present in ``field_keys``; sheet-level entries (e.g.
+    ``lulc_classes``) are kept whenever ``field_keys`` is non-empty.
+    """
+    spec = TEHSIL_SHEET_FIELD_METADATA.get(_normalize_key_name(sheet_name))
+    if not spec:
+        return {}
+    if field_keys is None:
+        return json.loads(json.dumps(spec))
+    present = {str(k).lower() for k in field_keys}
+    if not present:
+        return {}
+    out = {}
+    for key, meta in spec.items():
+        if key in _SHEET_LEVEL_METADATA_KEYS or key.lower() in present:
+            out[key] = json.loads(json.dumps(meta))
+    return out
+
+
+def tehsil_field_metadata_for_sheets(tehsil_units):
+    """Return ``{sheet: field_metadata}`` for sheets in ``tehsil_units``."""
+    out = {}
+    for sheet, unit_map in (tehsil_units or {}).items():
+        keys = unit_map.keys() if isinstance(unit_map, dict) else ()
+        meta = tehsil_field_metadata_for_sheet(sheet, keys)
+        if meta:
+            out[sheet] = meta
+    return out
+
+
 def tehsil_structure_from_dict(payload):
-    """Normalize tehsil sheet payloads into consistent keys + explicit units."""
+    """Normalize tehsil sheet payloads into deterministically sorted sheets, rows, and units."""
     if not isinstance(payload, dict):
         return {"tehsil_data": {}, "tehsil_units": {}}
 
     tehsil_data = {}
     tehsil_units = {}
-    for sheet_name, rows in payload.items():
+    sorted_items = sorted(
+        payload.items(), key=lambda kv: _normalize_key_name(kv[0])
+    )
+    for sheet_name, rows in sorted_items:
         normalized_sheet = _normalize_key_name(sheet_name)
         if normalized_sheet == "canopy_height":
             normalized_sheet = "canopy_height"
@@ -1035,6 +1403,18 @@ def tehsil_structure_from_dict(payload):
             normalized_keys_row = _normalize_row_keys_for_annual(row)
             if _has_timeseries_keys(normalized_keys_row):
                 annual_block = annual_structure_from_dict(normalized_keys_row)
+                if isinstance(annual_block.get("metadata"), dict):
+                    annual_block["metadata"] = _sort_dict_keys_with_priority(
+                        annual_block["metadata"]
+                    )
+                if isinstance(annual_block.get("metadata_units"), dict):
+                    annual_block["metadata_units"] = _sort_dict_keys_with_priority(
+                        annual_block["metadata_units"]
+                    )
+                if isinstance(annual_block.get("annual_units"), dict):
+                    annual_block["annual_units"] = _sort_dict_keys_with_priority(
+                        annual_block["annual_units"]
+                    )
                 normalized_rows.append(annual_block)
                 _merge_sheet_units(sheet_units, annual_block.get("annual_units", {}))
                 _merge_sheet_units(
@@ -1042,28 +1422,33 @@ def tehsil_structure_from_dict(payload):
                 )
                 continue
             normalized_row, row_units = _normalize_tehsil_row(normalized_sheet, row)
+            if isinstance(normalized_row, dict):
+                normalized_row = _sort_dict_keys_with_priority(normalized_row)
             normalized_rows.append(normalized_row)
             _merge_sheet_units(sheet_units, row_units)
 
+        normalized_rows.sort(key=_tehsil_row_sort_key)
         tehsil_data[normalized_sheet] = normalized_rows
-        tehsil_units[normalized_sheet] = sheet_units
+        tehsil_units[normalized_sheet] = _sort_dict_keys_with_priority(sheet_units)
 
-    return _finalize_openmeteo_block(
-        {
-            "tehsil_data": tehsil_data,
-            "tehsil_units": tehsil_units,
-        }
-    )
+    result = {
+        "tehsil_data": tehsil_data,
+        "tehsil_units": tehsil_units,
+    }
+    field_metadata = tehsil_field_metadata_for_sheets(tehsil_units)
+    if field_metadata:
+        result["tehsil_field_metadata"] = field_metadata
+    return _finalize_openmeteo_block(result)
 
 
 def fortnight_structure_from_mws(payload):
-    """GeoServer MWS JSON (15-day / fortnightly steps) -> aligned arrays (Open-Meteo-style keys).
+    """GeoServer MWS JSON (14-day / fortnightly steps) -> aligned arrays (Open-Meteo-style keys).
 
-    Each ``time_series`` row is one period (~15 days); ``date`` is the period start (ISO).
+    Each ``time_series`` row is one period (14 days); ``date`` is the period start (ISO).
     """
     fortnight_units = {
         "time": "iso8601",
-        "time_step": "15_days",
+        "time_step": "14_days",
         "et": "mm",
         "runoff": "mm",
         "precipitation": "mm",

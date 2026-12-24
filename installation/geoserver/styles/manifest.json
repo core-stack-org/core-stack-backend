@@ -139,6 +139,11 @@
       "file": "workspaces/LULC_level_3/lulc_all_pixels.sld"
     },
     {
+      "name": "lulc_land_use_KYL",
+      "workspace": "LULC_level_3",
+      "file": "workspaces/LULC_level_3/lulc_land_use_KYL.sld"
+    },
+    {
       "name": "lulc_level_3_style",
       "workspace": "LULC_level_3",
       "file": "workspaces/LULC_level_3/lulc_level_3_style.sld"

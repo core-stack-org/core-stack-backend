@@ -12,7 +12,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR: Path = (
     Path(os.environ.get("DATA_DIR", str(PROJECT_ROOT / "data"))).expanduser().resolve()
 )
+STAC_DATA_DIR: Path = DATA_DIR / "STAC_specs"
+STATS_EXCEL_DIR: Path = DATA_DIR / "stats_excel_files"
 LULC_VERSION: str = os.environ.get("LULC_VERSION", "v4").strip().lower() or "v4"
+
+
+def resolve_stats_excel_base_dir(excel_path=None) -> Path:
+    """
+    Return the ``stats_excel_files`` root directory.
+
+    Uses ``DATA_DIR / "stats_excel_files"`` when ``EXCEL_PATH`` is unset or
+    still at its legacy ``PROJECT_ROOT`` (``$BACKEND_DIR``) default, so Docker
+    deployments with an external ``DATA_DIR`` mount read and write on the data
+    volume. If ``excel_path`` (or ``settings.EXCEL_PATH``) is explicitly set
+    to a different root (e.g. a custom directory or unit-test tempdir), honors
+    ``<excel_path>/data/stats_excel_files``.
+    """
+    raw = excel_path
+    if raw is None:
+        try:
+            from django.conf import settings as django_settings
+
+            raw = getattr(django_settings, "EXCEL_PATH", "")
+        except Exception:
+            raw = os.environ.get("EXCEL_PATH", "")
+
+    if raw:
+        candidate = Path(os.path.normpath(str(raw))).expanduser().resolve()
+        if candidate != PROJECT_ROOT.resolve():
+            return candidate / "data" / "stats_excel_files"
+    return STATS_EXCEL_DIR
 
 
 def _load(path: Path) -> dict:
@@ -196,9 +225,26 @@ SOIL_RASTER_PATH: Path = _base_layer_path(
     allowed_suffixes=(".tif", ".tiff"),
 )
 
+# Slope gradient (m/m) read by the local runoff; the terrain raster above stays
+# the runoff's reference grid.
+RUNOFF_SLOPE_RASTER_PATH: Path = _base_layer_path(
+    "runoff slope",
+    allowed_suffixes=(".tif", ".tiff"),
+)
+
 AEZ_VECTOR_PATH: Path = _base_layer_path("aez")
 
 PRECOMPUTED_TEHSIL_WATERSHED_DIR: Path = DATA_DIR / "base_layers/tehsil_mws"
+PAN_INDIA_BASINS_GPKG_PATH: Path = _base_layer_path(
+    "basin index",
+    fallback="{DATA_DIR}/base_layers/basins/pan_india_basins.gpkg",
+    allowed_suffixes=(".gpkg",),
+)
+CORE_GEOCODER_DB_PATH: Path = _base_layer_path(
+    "geocoder gazetteer",
+    fallback="{DATA_DIR}/base_layers/geocoder/gazetteer.sqlite",
+    allowed_suffixes=(".sqlite", ".db"),
+)
 
 # Admin-boundary dataset (input/ + output/), downloaded from Google Drive.
 ADMIN_BOUNDARY_DIR: Path = DATA_DIR / "base_layers/admin-boundary"
@@ -247,6 +293,9 @@ VILLAGE_BOUNDARIES_DIR: Path = DATA_DIR / "base_layers/village_boundaries"
 GDRIVE_ADMIN_BOUNDARY_FILE_ID: str = _base_layer("admin boundaries").get(
     "gdrive_id", ""
 )
+
+_tehsil_mws_layer = _base_layer("tehsil_mws", required=False) or {}
+GDRIVE_TEHSIL_MWS_FOLDER_ID: str = _tehsil_mws_layer.get("gdrive_folder_id", "")
 
 # MWS boundaries are now sourced from S3 (see config.yaml); no Google Drive
 # file ID is configured for it anymore.
@@ -375,7 +424,11 @@ PAN_INDIA_SITE_SUITABILITY_PATH = _base_layer_path(
 )
 LOCAL_SITE_SUITABILITY_OUTPUT = DATA_DIR / "layers/site_suitability"
 
-PAN_INDIA_STREAM_ORDER_PATH = DATA_DIR / "base_layers/Pan_India_stream_order_raster.tif"
+PAN_INDIA_STREAM_ORDER_PATH = _base_layer_path(
+    "stream order",
+    fallback="{DATA_DIR}/base_layers/stream_order/Pan_India_stream_order_raster.tif",
+)
+LOCAL_STREAM_ORDER_OUTPUT = _derived_output_dir("stream_order")
 PAN_INDIA_VILLAGE_PATH = DATA_DIR / "base_layers/Village_pan_India.geojson"
 # Field in PAN_INDIA_VILLAGE_PATH holding the village name.
 PAN_INDIA_VILLAGE_NAME_FIELD = "name"
@@ -418,6 +471,33 @@ PAN_INDIA_FOREST_FIRE = _base_layer_path(
     allowed_suffixes=(".geojson", ".gpkg", ".shp"),
 )
 LOCAL_FOREST_FIRE_OUTPUT = _derived_output_dir("forest fire")
+
+# Hazard resistance / resilience: *_RT_RE_RASTER_DIR is the pan-India GeoTIFF
+# of the yearly class bands (base layer); outputs are per-tehsil GPKGs of
+# yearly class areas per MWS (computing/hazards/hazard_rt_re_vector_local.py).
+FIRE_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "forest fire resistance resilience raster",
+    fallback="{DATA_DIR}/base_layers/Hazard/forest_fire_cog.tif",
+)
+LOCAL_FIRE_RT_RE_OUTPUT = _derived_output_dir("forest fire resistance resilience")
+
+DROUGHT_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "drought resistance resilience raster",
+    fallback="{DATA_DIR}/base_layers/Hazard/drought_cog.tif",
+)
+LOCAL_DROUGHT_RT_RE_OUTPUT = _derived_output_dir("drought resistance resilience")
+
+RAINFALL_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "rainfall resistance resilience raster",
+    fallback="{DATA_DIR}/base_layers/Hazard/rainfall_cog.tif",
+)
+LOCAL_RAINFALL_RT_RE_OUTPUT = _derived_output_dir("rainfall resistance resilience")
+
+HIGH_WIND_RT_RE_RASTER_DIR: Path = _base_layer_path(
+    "high wind resistance resilience raster",
+    fallback="{DATA_DIR}/base_layers/Hazard/highwind_cog.tif",
+)
+LOCAL_HIGH_WIND_RT_RE_OUTPUT = _derived_output_dir("high wind resistance resilience")
 
 PAN_INDIA_SOLAR_POWER_TRACKER_PATH = (
     DATA_DIR / "base_layers/renewable_energy/india_solar_power_tracker.geojson"

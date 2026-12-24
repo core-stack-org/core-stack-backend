@@ -1,6 +1,8 @@
 import os
 
+import numpy as np
 import pandas as pd
+import shapely
 from utilities.gee_utils import valid_gee_text
 
 from nrm_app.celery import app
@@ -13,7 +15,7 @@ from computing.local_compute_helper import (
     PRECOMPUTED_TEHSIL_WATERSHED_DIR,
     build_output_vector_path,
     get_watershed_areas_in_hectares,
-    load_precomputed_watersheds,
+    get_roi,
     read_validated_vector_file,
     validate_geometry,
     write_vector_output,
@@ -190,6 +192,18 @@ def _prepare_aquifers_for_intersection(aquifers_gdf):
     if aquifers_gdf.crs is None:
         raise ValueError("Aquifer source CRS is missing; cannot compute overlaps.")
 
+    # Text missing from the map would quietly count as "no yield" and shrink the yield of every
+    # watershed it touches, so stop instead (the GEE code fails on it too).
+    unrecognised = sorted(
+        {_safe_string(value) for value in aquifers_gdf["yeild__"]}
+        - set(YIELD_VALUE_MAP)
+    )
+    if unrecognised:
+        raise ValueError(
+            f"Aquifer source has yield text missing from YIELD_VALUE_MAP: {unrecognised}. "
+            "Add each one to the map (None if it means no data)."
+        )
+
     aquifers_with_yield = aquifers_gdf.copy()
     aquifers_with_yield["y_value"] = aquifers_with_yield["yeild__"].apply(
         _map_yield_value
@@ -309,23 +323,81 @@ def _compute_aquifer_properties_for_watersheds(
         watersheds_result[column] = computed_df[column].values
     return watersheds_result
 
+
+def compute_watershed_specific_yield(watersheds_gdf, aquifers_projected):
+    """Specific yield of each watershed, for well depth.
+
+    The yield of the aquifer polygons is averaged over only the part of the watershed they
+    cover. total_weighted_yield above divides by the whole watershed instead, so a watershed
+    mostly inside a polygon with no yield ('-', blank) gets a yield near 0 and a huge well depth.
+
+    aquifers_projected comes from _prepare_aquifers_for_intersection, which keeps only polygons
+    with a yield. Returns uid, yield_known_share (0-1: share of the watershed with a known yield)
+    and weighted_avg_yeild (NaN where no part has one), one row per valid watershed.
+    """
+    watersheds_gdf = validate_geometry(watersheds_gdf)
+    if watersheds_gdf.crs is None:
+        raise ValueError("Watershed CRS is missing; cannot compute aquifer overlaps.")
+
+    geometries = watersheds_gdf.to_crs("EPSG:6933").geometry.to_numpy()
+    watershed_area = shapely.area(geometries)
+    watershed_pos, aquifer_pos = aquifers_projected.sindex.query(
+        geometries,
+        predicate="intersects",
+    )
+    keep = watershed_area[watershed_pos] > 0
+    watershed_pos, aquifer_pos = watershed_pos[keep], aquifer_pos[keep]
+    overlap_area = shapely.area(
+        shapely.intersection(
+            geometries[watershed_pos],
+            aquifers_projected.geometry.to_numpy()[aquifer_pos],
+        )
+    )
+    fraction = overlap_area / watershed_area[watershed_pos]
+    y_values = aquifers_projected["y_value"].to_numpy(dtype=float)[aquifer_pos]
+
+    count = len(geometries)
+    known_share = np.bincount(watershed_pos, weights=fraction, minlength=count)
+    weighted_sum = np.bincount(
+        watershed_pos,
+        weights=fraction * y_values,
+        minlength=count,
+    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        weighted_avg = np.where(known_share > 0, weighted_sum / known_share, np.nan)
+
+    return pd.DataFrame(
+        {
+            "uid": watersheds_gdf["uid"].to_numpy(),
+            # Overlapping aquifer polygons can push the sum a little past 1.
+            "yield_known_share": np.minimum(known_share, 1.0),
+            "weighted_avg_yeild": weighted_avg,
+        },
+        index=watersheds_gdf.index,
+    )
+
 def run_aquifer_vector_local(
-    state,
-    district,
-    block,
+    state=None,
+    district=None,
+    block=None,
     aquifer_vector_path=AQUIFER_VECTOR_PATH,
     precomputed_roi_dir=PRECOMPUTED_TEHSIL_WATERSHED_DIR,
     push_to_geoserver=True,
     sync_layer_metadata=True,
+    asset_suffix=None,
+    roi=None,
 ):
-    state = str(state).strip().lower()
-    district = str(district).strip().lower()
-    block = str(block).strip().lower()
+    if state and district and block:
+        state = str(state).strip().lower()
+        district = str(district).strip().lower()
+        block = str(block).strip().lower()
 
-    watersheds_gdf, watershed_source = load_precomputed_watersheds(
-        state=state,
-        district=district,
-        block=block,
+    asset_suffix, watersheds_gdf = get_roi(
+        asset_suffix,
+        block,
+        district,
+        roi,
+        state,
         precomputed_roi_dir=precomputed_roi_dir,
     )
     aquifers_gdf = read_validated_vector_file(
@@ -338,10 +410,7 @@ def run_aquifer_vector_local(
         aquifers_gdf=aquifers_gdf,
     )
 
-    layer_name = (
-        f"aquifer_vector_{valid_gee_text(district.lower())}_"
-        f"{valid_gee_text(block.lower())}"
-    )
+    layer_name = f"aquifer_vector_{valid_gee_text(asset_suffix).lower()}"
     output_path = build_output_vector_path(
         layer_name=layer_name,
         state=state,
@@ -356,8 +425,8 @@ def run_aquifer_vector_local(
         layer_name=layer_name,
     )
     print(f"Saved local aquifer vector: {asset_id}")
-    print(f"Watershed boundary source: {watershed_source}")
 
+    geoserver_response = None
     if push_to_geoserver:
         geoserver_response = push_shape_to_geoserver(
             os.path.splitext(asset_id)[0],
@@ -371,9 +440,7 @@ def run_aquifer_vector_local(
         ) not in (200, 201):
             return False
 
-    if sync_layer_metadata:
-        from computing.STAC_specs import generate_STAC_layerwise
-
+    if sync_layer_metadata and state and district and block:
         layer_id = save_layer_info_to_db(
             state=state,
             district=district,
@@ -383,27 +450,26 @@ def run_aquifer_vector_local(
             dataset_name="Aquifer",
             misc={"is_generated_locally": True},
         )
-        if layer_id and push_to_geoserver:
+        synced = bool(
+            push_to_geoserver
+            and not (
+                isinstance(geoserver_response, dict)
+                and geoserver_response.get("skipped")
+            )
+        )
+        if layer_id and synced:
             update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
-            layer_stac_generated = generate_STAC_layerwise.generate_vector_stac(
-                state=state,
-                district=district,
-                block=block,
-                layer_name="aquifer_vector",
-            )
-            update_layer_sync_status(
-                layer_id=layer_id,
-                is_stac_specs_generated=layer_stac_generated,
-            )
 
     return True
 
 
 def _generate_aquifer_vector_local_task(
-    state,
-    district,
-    block,
+    state=None,
+    district=None,
+    block=None,
     gee_account_id=None,
+    asset_suffix=None,
+    roi=None,
 ):
     _ = gee_account_id
     return run_aquifer_vector_local(
@@ -412,16 +478,20 @@ def _generate_aquifer_vector_local_task(
         block=block,
         push_to_geoserver=True,
         sync_layer_metadata=True,
+        asset_suffix=asset_suffix,
+        roi=roi,
     )
 
 
 @app.task(bind=True)
 def generate_aquifer_vector(
     self,
-    state,
-    district,
-    block,
+    state=None,
+    district=None,
+    block=None,
     gee_account_id=None,
+    asset_suffix=None,
+    roi=None,
 ):
     _ = self
     return _generate_aquifer_vector_local_task(
@@ -429,4 +499,6 @@ def generate_aquifer_vector(
         district=district,
         block=block,
         gee_account_id=gee_account_id,
+        asset_suffix=asset_suffix,
+        roi=roi,
     )

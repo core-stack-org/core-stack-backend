@@ -27,6 +27,7 @@ import pandas as pd
 import cucim.skimage.transform as cimg
 
 from . import GenericDownloader, ee, Logger
+from .. import rainfall_archive
 
 class DownloaderBase(GenericDownloader):
     def __init__(self):
@@ -277,6 +278,8 @@ class Download_to_database(DownloaderBase):
                 pbar.update(K)
 
         zarr.consolidate_metadata(self.zarr_path)
+        # Every day is written: mark the archive so later runs can reuse it.
+        rainfall_archive.mark_complete(self.zarr_path)
         self.logger.info("Ingestion complete.")
 
 
@@ -310,14 +313,49 @@ def build_reference_index_map(source_shape, original_size, src_transform, src_cr
     return mapped_indices
 
 
+def select_days(ds, dates, zarr_path):
+    """ds with only `dates` (all of its days when dates is None)."""
+    if dates is None:
+        return ds
+    wanted = pd.DatetimeIndex(dates)
+    missing = wanted.difference(pd.DatetimeIndex(ds.time.values))
+    if len(missing):
+        raise ValueError(
+            f"Rainfall archive {zarr_path} does not have "
+            f"{', '.join(str(day.date()) for day in missing)}"
+        )
+    return ds.sel(time=wanted)
+
+
+def shared_lut(loader, other):
+    """other's pixel map (GPU_LUT) when other maps an archive of the same grid onto the same
+    reference grid as loader, else None (loader then builds its own)."""
+    if (
+        other is None
+        or other.tif_handler is not loader.tif_handler
+        or other.source_shape != loader.source_shape
+        or other.src_crs != loader.src_crs
+        or not np.array_equal(other.ds.x.values, loader.ds.x.values)
+        or not np.array_equal(other.ds.y.values, loader.ds.y.values)
+    ):
+        return None
+    return other.GPU_LUT
+
+
 class Load_from_database(DownloaderBase):
 
-    def __init__(self):
+    def __init__(self, zarr_path=None, dates=None, lut_from=None):
+        """The archive of cfg.RAINFALL_FOLDER (or zarr_path) on the reference grid, day by day;
+        only `dates` when given. lut_from: another loader whose pixel map can be reused when its
+        archive has the same grid."""
         super().__init__()
+        if zarr_path is not None:
+            self.zarr_path = str(zarr_path)
         self.tif_handler = self.tif_loader
         self.ds = self.load_geozarr()
         if self.ds is None:
             raise FileNotFoundError(f"Rainfall archive not found at {self.zarr_path}")
+        self.ds = select_days(self.ds, dates, self.zarr_path)
 
         self.src_transform = transform_from_center_coords(
             self.ds.x.values,
@@ -326,13 +364,15 @@ class Load_from_database(DownloaderBase):
         self.src_crs = self.ds.rio.crs or "EPSG:4326"
         self.source_shape = (self.ds.sizes["y"], self.ds.sizes["x"])
         self.original_size = self.source_shape[0] * self.source_shape[1]
-        self.GPU_LUT = cp.asarray(build_reference_index_map(
-            self.source_shape,
-            self.original_size,
-            self.src_transform,
-            self.src_crs,
-            self.tif_handler,
-        ))
+        self.GPU_LUT = shared_lut(self, lut_from)
+        if self.GPU_LUT is None:
+            self.GPU_LUT = cp.asarray(build_reference_index_map(
+                self.source_shape,
+                self.original_size,
+                self.src_transform,
+                self.src_crs,
+                self.tif_handler,
+            ))
 
         self.STATIC_METADATA = {
             "bounds": self.tif_handler.bounds,
@@ -370,12 +410,18 @@ class Load_from_database(DownloaderBase):
 
 
 class LoadTile_from_database(DownloaderBase):
-    def __init__(self, tif_handler):
+    def __init__(self, tif_handler, zarr_path=None, dates=None, lut_from=None):
+        """The archive of cfg.RAINFALL_FOLDER (or zarr_path) on the grid of tif_handler (a tile),
+        day by day; only `dates` when given. lut_from: a loader of the same tile whose pixel map
+        can be reused when its archive has the same grid."""
         super().__init__()
+        if zarr_path is not None:
+            self.zarr_path = str(zarr_path)
         self.tif_handler = tif_handler
         self.ds = self.load_geozarr()
         if self.ds is None:
             raise FileNotFoundError(f"Rainfall archive not found at {self.zarr_path}")
+        self.ds = select_days(self.ds, dates, self.zarr_path)
 
         self.src_transform = transform_from_center_coords(
             self.ds.x.values,
@@ -384,13 +430,15 @@ class LoadTile_from_database(DownloaderBase):
         self.src_crs = self.ds.rio.crs or "EPSG:4326"
         self.source_shape = (self.ds.sizes["y"], self.ds.sizes["x"])
         self.original_size = self.source_shape[0] * self.source_shape[1]
-        self.GPU_LUT = cp.asarray(build_reference_index_map(
-            self.source_shape,
-            self.original_size,
-            self.src_transform,
-            self.src_crs,
-            self.tif_handler,
-        ))
+        self.GPU_LUT = shared_lut(self, lut_from)
+        if self.GPU_LUT is None:
+            self.GPU_LUT = cp.asarray(build_reference_index_map(
+                self.source_shape,
+                self.original_size,
+                self.src_transform,
+                self.src_crs,
+                self.tif_handler,
+            ))
 
     def main(self):
         self.logger.info("Starting tiled rainfall load from GeoZarr")

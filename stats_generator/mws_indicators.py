@@ -4,6 +4,7 @@ import pandas as pd
 import pymannkendall as mk
 import numpy as np
 import ast
+from computing.config_loader import resolve_stats_excel_base_dir
 from nrm_app.settings import EXCEL_PATH
 from .utils import fetch_drought_layer_years, get_url
 from rest_framework.response import Response
@@ -228,8 +229,7 @@ def generate_mws_data_for_kyl_filters(
     state_folder = state.replace(" ", "_").upper()
     district_folder = district.replace(" ", "_").upper()
     file_xl_path = os.path.join(
-        EXCEL_PATH,
-        "data/stats_excel_files",
+        str(resolve_stats_excel_base_dir(EXCEL_PATH)),
         state_folder,
         district_folder,
         f"{district}_{block}",
@@ -1217,9 +1217,14 @@ def generate_mws_data_for_kyl_filters(
                 ## if count is 0 then Areas with no mining else Areas with mining
                 mining = 0
                 try:
-                    mining_count = sheets["mining"][
-                        sheets["mining"]["UID"] == specific_mws_id
-                    ].shape[0]
+                    mining_df = sheets["mining"]
+                    mining_rows = mining_df[mining_df["UID"] == specific_mws_id]
+                    non_uid_cols = [c for c in mining_rows.columns if c != "UID"]
+                    if non_uid_cols:
+                        mining_rows = mining_rows.dropna(
+                            subset=non_uid_cols, how="all"
+                        )
+                    mining_count = mining_rows.shape[0]
                     if mining_count == 0:
                         mining = 0
                     else:
@@ -1693,17 +1698,20 @@ def generate_mws_data_for_kyl_filters(
                     shg_penetration = -9999
 
                 ############## Forest Fire Count ################   
-                fire_count_per_year = -9999
+                fire_count_per_year = 0
                 try:
                     df_forest_fire_data = sheets["forest_fire"][
                         sheets["forest_fire"]["UID"] == specific_mws_id
                     ]
-                    fire_count_per_year = df_forest_fire_data[
-                        "fire_count_per_year"
-                    ].iloc[0]
+                    if not df_forest_fire_data.empty:
+                        raw_fire = df_forest_fire_data["fire_count_per_year"].iloc[0]
+                        if pd.isna(raw_fire) or raw_fire in (-9999, -9999.0):
+                            fire_count_per_year = 0
+                        else:
+                            fire_count_per_year = raw_fire
                 except Exception as e:
                     print(f"error while getting fire frp mean: {e}")
-                    fire_count_per_year = -9999
+                    fire_count_per_year = 0
 
                 def get_percentile_for_value(row, value, nutrient, unit="kg_per_ha"):
                     percentiles = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95]
@@ -1927,8 +1935,7 @@ def get_mws_KYL_filter_data(state, district, block, file_type):
     state_folder = state.replace(" ", "_").upper()
     district_folder = district.replace(" ", "_").upper()
     file_xl_path = os.path.join(
-        EXCEL_PATH,
-        "data/stats_excel_files",
+        str(resolve_stats_excel_base_dir(EXCEL_PATH)),
         state_folder,
         district_folder,
         f"{district}_{block}",

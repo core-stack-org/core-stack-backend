@@ -70,19 +70,19 @@ COMPOSE_PROFILES=heavy
 
 Leave everything else as it is for now.
 
-**4. Optional: download the admin boundaries yourself**
+**4. Optional: download admin boundaries and `tehsil_mws` yourself**
 
-The first start downloads the admin-boundary archive from Google Drive and
-extracts it to `data/base_layers/admin-boundary/` (`input/` and `output/`,
-about 8 GB). To use a browser download instead, which is often
-faster, download it from
-[here](https://drive.google.com/file/d/1VqIhB6HrKFDkDnlk1vedcEHhh5fk4f1d/view)
-and save it as `data/dataset.7z` in the repository. The unpacked dataset is
-also browsable in
-[this folder](https://drive.google.com/drive/folders/1t5Ibvt5Vc0GGcKljOolkPJN2yWrpA21_);
-copy its `input/` and `output/` into `data/base_layers/admin-boundary/` if you
-fetch it that way. Data left at the old `data/admin-boundary/` location is
-moved there automatically.
+The first start downloads the zipped admin-boundary archive from Google Drive
+and extracts it to `data/base_layers/admin-boundary/` (`input/` and `output/`),
+and downloads `tehsil_mws` into `data/base_layers/tehsil_mws/`. To use a
+browser download instead, which is often faster, download the zipped admin
+boundaries from
+[here](https://drive.google.com/file/d/1nwImymR86Zl7gFauD_EtqTiD9txSQxLo/view?usp=drive_link)
+and save it as `data/admin-boundary.zip` in the repository, and download
+`tehsil_mws` from
+[this folder](https://drive.google.com/drive/folders/1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I?usp=drive_link)
+into `data/base_layers/tehsil_mws/`. Data left at the old
+`data/admin-boundary/` location is moved automatically.
 
 **5. Build and start**
 
@@ -103,8 +103,8 @@ from the repository root.
 docker compose --env-file nrm_app/.env ps -a
 ```
 
-- `app-init`, `database-init`, `geoserver-init`, `data-download`,
-  `gee-config` and `tehsil-watershed-setup` show `Exited (0)`.
+- `app-init`, `database-init`, `geoserver-init`, `data-download` and
+  `gee-config` show `Exited (0)`.
 - `backend`, `postgres`, `redis` and `geoserver` show `Up (healthy)`.
 - The `celery-*` workers show `Up`. `celery-heavy` is there only with
   `COMPOSE_PROFILES=heavy`.
@@ -161,9 +161,9 @@ it at the same path, for example as shown below.
 | India boundary (8 MB) | [Download](https://drive.google.com/drive/folders/1DSjWNYBubQtcgQ1HdqDWgFI_crtJqK-E) | `PanIndia_Boundaries/india_state_outer_no_islands.geojson` |
 | Aquifer (102 MB) | [Download](https://drive.google.com/drive/folders/1DSjWNYBubQtcgQ1HdqDWgFI_crtJqK-E) | `aquifer/aquifer.geojson` |
 | Microwatersheds (5.4 GB) | [Download](https://drive.google.com/drive/folders/1MpWl10qo8-x_GsTnD7Z1S0XLHwUQC37b) | `static_layers/mws/Microwatershed_v2_with_details.geojson` |
-| Admin boundary (8 GB) | [Download](https://drive.google.com/drive/folders/1t5Ibvt5Vc0GGcKljOolkPJN2yWrpA21_) | `admin-boundary/input/`, `admin-boundary/output/` |
+| Admin boundary (zipped) | [Download](https://drive.google.com/file/d/1nwImymR86Zl7gFauD_EtqTiD9txSQxLo/view?usp=drive_link) | `admin-boundary/input/`, `admin-boundary/output/` |
 | SOI tehsils only (316 MB, already in Admin boundary) | [Download](https://drive.google.com/drive/folders/1MpWl10qo8-x_GsTnD7Z1S0XLHwUQC37b) | `admin-boundary/input/soi_tehsil.geojson` |
-| Tehsil mws | [Download](https://drive.google.com/drive/folders/1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I) | `tehsil_mws/<state>/<district>/<block>/filtered_mws_<district>_<block>_uid.geojson` |
+| Tehsil mws | [Download](https://drive.google.com/drive/folders/1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I?usp=drive_link) | `tehsil_mws/<state>/<district>/<block>/filtered_mws_<district>_<block>_uid.geojson` |
 | Runoff (164 GB) | [Download](https://drive.google.com/file/d/1kUM0wUcpbx8XdM-ZbZOTQW770EGYAD22/view) | `hydrology/runoff/` |
 | ET (114 GB) | [Download](https://drive.google.com/file/d/1kUM0wUcpbx8XdM-ZbZOTQW770EGYAD22/view) | `hydrology/et/` |
 | Pan-India annual hydrology (20 GB) | [Download](https://drive.google.com/file/d/1kUM0wUcpbx8XdM-ZbZOTQW770EGYAD22/view) | `hydrology/annual/` |
@@ -299,7 +299,7 @@ All in `nrm_app/.env`. After a change, run
 | `CELERY_NRM_CONCURRENCY` | `3` | Layer jobs that run in parallel. |
 | `SKIP_ADMIN_BOUNDARY_DOWNLOAD` | `0` | `1` skips the admin-boundary download. |
 | `SKIP_BASE_LAYER_DOWNLOAD` | `1` | `0` downloads base layers from S3 (needs S3 credentials). |
-| `SKIP_TEHSIL_WATERSHEDS` | `0` | `1` skips fetching tehsil watersheds from GeoServer. |
+| `SKIP_TEHSIL_MWS_DOWNLOAD` | `0` | `1` skips downloading `tehsil_mws` from Google Drive. |
 | `CELERY_TASK_ALWAYS_EAGER` | `False` | Keep `False`. `True` runs every task inside the web server and bypasses the workers. |
 
 ## Test the APIs
@@ -390,7 +390,7 @@ copy.
 | `backend` never starts | An init job failed. `ps -a` shows which; read its log. |
 | Build fails at `apt-get` or `pip` | No internet from the build. See [Behind a proxy](#behind-a-proxy). |
 | `Missing Pan-India hydrology annual base layer(s)` | Tehsil hydrology needs the pan-India annual layer for those years. Add it from [Data](#data-for-local-compute) or generate it. |
-| `JSONDecodeError` on a tehsil request | `data/base_layers/tehsil_watersheds/<state>/<district>/<tehsil>.gpkg` is missing. |
+| `JSONDecodeError` or missing MWS on a tehsil request | `data/base_layers/tehsil_mws/<state>/<district>/<block>/filtered_mws_<district>_<block>_uid.geojson` is missing. |
 | The four long-job endpoints return `503` | `COMPOSE_PROFILES=heavy` is not set. See [GPU and long jobs](#gpu-and-long-jobs). |
 | `Earth Engine client library not initialized` in logs | Earth Engine is not set up. Harmless for local compute. |
 | `401` from `geoserver.core-stack.org` in logs | The STAC catalog step uses the public CoRE Stack GeoServer. The layer itself is saved and published locally. |

@@ -13,6 +13,12 @@ class ProjectModelTest(TestCase):
         self.organization = Organization.objects.create(
             name="Test Organization", description="Test Description"
         )
+        self.user = User.objects.create_user(
+            username="testuser",
+            email="test@example.com",
+            password="password123",
+            organization=self.organization,
+        )
 
     def test_project_creation(self):
         project = Project.objects.create(
@@ -20,6 +26,8 @@ class ProjectModelTest(TestCase):
             organization=self.organization,
             description="Test Project Description",
             geojson_path="/path/to/geojson",
+            created_by=self.user,
+            updated_by=self.user,
         )
         self.assertEqual(project.name, "Test Project")
         self.assertEqual(project.organization, self.organization)
@@ -32,6 +40,8 @@ class ProjectModelTest(TestCase):
             organization=self.organization,
             app_type=AppType.PLANTATION,
             enabled=True,
+            created_by=self.user,
+            updated_by=self.user,
         )
 
         self.assertEqual(project.app_type, AppType.PLANTATION)
@@ -69,6 +79,8 @@ class ProjectAPITest(APITestCase):
             description="Test description",
             app_type=AppType.WATERSHED,
             enabled=True,
+            created_by=self.admin_user,
+            updated_by=self.admin_user,
         )
 
         # URLs
@@ -97,13 +109,19 @@ class ProjectAPITest(APITestCase):
             "name": "New Test Project",
             "description": "New test description",
             "geojson_path": "/path/to/geojson",
+            "organization": str(self.organization.pk),
+            "app_type": AppType.WATERSHED,
+            # Ignored: the server sets created_by to the request user (admin_user)
+            "created_by": self.regular_user.pk,
         }
 
-        response = self.client.post(self.projects_url, data)
+        response = self.client.post(self.projects_url, data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["name"], "New Test Project")
         self.assertEqual(response.data["geojson_path"], "/path/to/geojson")
+        self.assertEqual(response.data["created_by"], self.admin_user.pk)
+        self.assertEqual(response.data["updated_by"], self.admin_user.pk)
 
     def test_retrieve_project_with_apps(self):
         self.client.force_authenticate(user=self.admin_user)

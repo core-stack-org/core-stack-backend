@@ -21,15 +21,31 @@ PUBLIC_API_TAGS = [
         "name": "Dataset APIs v2",
         "description": (
             "Same resources under `/api/v2/`, wrapped as "
-            "`{status, error_message, data}`. Filter tehsil sheets with "
-            "`data=` and active locations with `state`, `district`, or `tehsil`."
+            "`{status, error_message, request, data}` (where `request` echoes "
+            "the sanitized query parameters). Filter or aggregate tehsil sheets "
+            "with `data=`, `summary=tehsil`, `fields=`, `years=`, `mws_id=`, "
+            "`limit=`/`offset=`, and `compact=true`; discover Pan-India tehsils, "
+            "coverage, and state-wide rollups with `list_tehsils`, "
+            "`get_dataset_coverage`, and `get_state_summary`; discover river "
+            "basins, sub-basins, and their overlapping tehsils/MWSes with "
+            "`list_basins` and `describe_basin`; geocode single or batched "
+            "(POST, up to 500 locations) Indian place names to SOI, Census 2011, "
+            "and LGD codes + interior lat/lon via `geocode`; resolve single or batched "
+            "(POST, up to 500 points) lat/lon coordinates per entity via "
+            "`get_admin_details_by_latlon`, `get_mwsid_by_latlon`, "
+            "`get_villageid_by_latlon`, and `get_waterbodies_by_latlon`; "
+            "filter app-enabled "
+            "locations with `state`, `district`, or `tehsil`. Prefer regular "
+            "tabular/summary routes over `get_*_geometries` and "
+            "`get_generated_layer_urls` unless polygons or raw GIS layers are "
+            "strictly required."
         ),
     },
     {
         "name": "Waterbody APIs v1",
         "description": (
-            "Remotely sensed surface waterbodies for a tehsil, or one record "
-            "by UID. Raw JSON."
+            "Remotely sensed surface waterbodies for a tehsil (optionally "
+            "filtered by waterbody UID(s))."
         ),
     },
     {

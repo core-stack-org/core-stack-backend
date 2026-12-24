@@ -2478,3 +2478,206 @@ All names are case-insensitive. Collections are only available after `generate_s
   - Use `upload_to_s3: true` to persist the output to S3 after generation.
   - Use `overwrite: true` to re-generate and replace an existing STAC item without touching the cached metadata CSVs.
   - Use `overwrite_metadata: true` to force a fresh download of the shared layer-description and vector-column-description CSVs from GitHub. This is independent of `overwrite` — you can refresh metadata without re-generating the STAC item, or combine both flags.
+
+---
+
+## Geocoding Endpoints (Public API v2)
+
+Offline Pan-India administrative geocoder powered by [`core-geocoder`](https://github.com/core-stack-org/core-geocoder) (read-only SQLite FTS5 gazetteer) with live `is_active` enrichment from CoRE Stack's Postgres `StateSOI` / `DistrictSOI` / `TehsilSOI` tables.
+
+**Dataset Provenance:**
+- **State / District / Tehsil:** Survey of India (~2020 vintage: 39 state entries, 743 districts, 4,661 tehsils).
+- **Villages (Census):** Census of India 2011 (~670k coded villages, ~608k polygon interior points).
+- **Gram Panchayats & Village LGD:** Local Government Directory (LGD) snapshot `01Apr2026` (~255k Gram Panchayats, ~700k LGD village codes, ~55k dual Census/LGD spelling variants).
+
+### Geocode Single Location
+
+- **URL**: `/api/v2/geocode/`
+- **Method**: `GET`
+- **Authentication**: Required (`X-API-Key: <your-api-key>`)
+- **Description**: Resolves an Indian location (structured administrative tuple or free-text search string) into canonical CoRE Stack SOI, Census 2011, and LGD codes, a guaranteed-interior WGS84 `representative_point` `(latitude, longitude)`, and `is_active` indicating whether CoRE Stack tehsil datasets are activated.
+
+- **Query Parameters** (at least one location parameter is required):
+  - `state` (string, optional): State or UT name or abbreviation (e.g. `"Rajasthan"`, `"UP"`).
+  - `district` (string, optional): District name (SOI ~2020; historical renames and many post-2020 LGD district aliases supported).
+  - `block_or_tehsil` (string, optional): Tehsil, taluka, block, or mandal name (aliases: `tehsil`, `block`).
+  - `panchayat` (string, optional): Gram Panchayat name (alias: `gram_panchayat`).
+  - `village` (string, optional): Village name (supports both Census 2011 and LGD spellings, e.g. `"Baroondni"` or `"Barundni"`).
+  - `query` (string, optional): Free-text fallback for single-input search bars (e.g. `"Barundni, Mandalgarh, Bhilwara, Rajasthan"`, `"Mandalgarh, Bhilwara"`, or `"Bhilwara"`).
+  - `limit` (integer, optional, default: `5`, range: `1–50`): Maximum number of ranked candidates to return.
+
+- **Example Requests**:
+  ```bash
+  # Structured lookup (recommended for API / MCP / LLM callers)
+  curl -H "X-API-Key: <your-api-key>" \
+    "https://geoserver.core-stack.org/api/v2/geocode/?state=Rajasthan&district=Bhilwara&block_or_tehsil=Mandalgarh&village=Barundni"
+
+  # Free-text lookup (recommended for frontend map search bars)
+  curl -H "X-API-Key: <your-api-key>" \
+    "https://geoserver.core-stack.org/api/v2/geocode/?query=Rampur,%20Prayagraj,%20UP&limit=5"
+  ```
+
+- **Success Response** (`200 OK`):
+  ```json
+  {
+    "status": "success",
+    "error_message": null,
+    "request": {
+      "state": "Rajasthan",
+      "district": "Bhilwara",
+      "block_or_tehsil": "Mandalgarh",
+      "village": "Barundni"
+    },
+    "data": {
+      "status": "exact",
+      "requested_level": "village",
+      "matched_level": "village",
+      "input": {
+        "state": "Rajasthan",
+        "district": "Bhilwara",
+        "block_or_tehsil": "Mandalgarh",
+        "panchayat": null,
+        "village": "Barundni",
+        "query": null
+      },
+      "warnings": [],
+      "candidates": [
+        {
+          "score": 1.0,
+          "match_type": "exact",
+          "level": "village",
+          "feature_type": "village",
+          "codes": {
+            "state_soi_id": 15,
+            "district_soi_id": 323,
+            "tehsil_soi_id": 3067,
+            "state_lgd_code": 8,
+            "district_lgd_code": 92,
+            "subdistrict_lgd_code": 637,
+            "panchayat_lgd_code": 35826,
+            "village_lgd_code": 96173,
+            "state_census_2011_code": "8",
+            "district_census_2011_code": "122",
+            "subdistrict_census_2011_code": "637",
+            "village_census_2011_code": "96173"
+          },
+          "names": {
+            "state": "Rajasthan",
+            "district": "Bhilwara",
+            "tehsil": "Mandalgarh",
+            "panchayat": "Barundni",
+            "village": "Barundni"
+          },
+          "representative_point": {
+            "latitude": 25.160392,
+            "longitude": 74.94348,
+            "source": "village_polygon"
+          },
+          "field_scores": {
+            "village": 1.0,
+            "block_or_tehsil": 1.0,
+            "district": 1.0,
+            "state": 1.0
+          },
+          "is_active": true
+        }
+      ],
+      "dataset_provenance": {
+        "admin_hierarchy": "Survey of India (~2020, 743 districts / 4,661 tehsils)",
+        "villages_census": "Census of India 2011",
+        "panchayats_and_village_lgd": "LGD GP Mapping (01Apr2026)",
+        "gazetteer_version": "2026.12",
+        "built_at": "2026-12-23T14:16:30Z"
+      }
+    }
+  }
+  ```
+
+### Batch Geocode Locations (Up to 500 per Request)
+
+- **URL**: `/api/v2/geocode/`
+- **Method**: `POST`
+- **Authentication**: Required (`X-API-Key: <your-api-key>`)
+- **Description**: Resolves up to **500** Indian locations in a single request with per-item error isolation and bulk Postgres `is_active` enrichment.
+- **Request Body**:
+  ```json
+  {
+    "limit": 5,
+    "locations": [
+      {
+        "id": "row-1",
+        "state": "Rajasthan",
+        "district": "Bhilwara",
+        "block_or_tehsil": "Mandalgarh",
+        "village": "Barundni"
+      },
+      {
+        "id": "row-2",
+        "query": "Rampur, Prayagraj, UP"
+      },
+      {
+        "id": "row-3",
+        "state": "Andhra Pradesh",
+        "district": "Anantapur",
+        "block_or_tehsil": "Dharmavaram",
+        "village": "Chigicherla"
+      }
+    ]
+  }
+  ```
+- **Body Fields**:
+  - `locations` (array, required, `1–500` items; alias `items`): Ordered list of location objects. Each item accepts optional `id`, `state`, `district`, `block_or_tehsil` (or `tehsil`/`block`), `panchayat` (or `gram_panchayat`), `village`, `query`, and per-item `limit`.
+  - `limit` (integer, optional, default: `5`, range: `1–50`): Default maximum candidates per item.
+- **Success Response** (`200 OK`):
+  ```json
+  {
+    "status": "success",
+    "error_message": null,
+    "request": {
+      "location_count": 3
+    },
+    "data": {
+      "total": 3,
+      "resolved": 2,
+      "ambiguous": 1,
+      "partial": 0,
+      "not_found": 0,
+      "errors": 0,
+      "results": [
+        {
+          "id": "row-1",
+          "status": "exact",
+          "requested_level": "village",
+          "matched_level": "village",
+          "input": { "...": "..." },
+          "warnings": [],
+          "candidates": [ { "...": "...", "is_active": true } ]
+        }
+      ],
+      "dataset_provenance": {
+        "admin_hierarchy": "Survey of India (~2020, 743 districts / 4,661 tehsils)",
+        "villages_census": "Census of India 2011",
+        "panchayats_and_village_lgd": "LGD GP Mapping (01Apr2026)",
+        "gazetteer_version": "2026.12",
+        "built_at": "2026-12-23T14:16:30Z"
+      }
+    }
+  }
+  ```
+
+### Resolution Status Semantics & Usage Notes
+
+- **`data.status` values**:
+  - `exact`: Unambiguous exact match across the requested granularity.
+  - `confident`: Unique high-confidence fuzzy or alias match with clear margin over #2.
+  - `ambiguous`: Multiple plausible candidates or close scores — never silently guesses; inspect `candidates` and disambiguate or present choices to the user.
+  - `partial_match`: Finest requested level (e.g. village) was not found; returns the finest matched parent (panchayat/tehsil/district/state) along with explanatory `warnings`.
+  - `not_found`: No match above threshold at any level.
+- **Coordinate precision**: `representative_point.latitude` and `longitude` preserve 6 decimal places (bypassing the global 2-decimal `RoundedJSONRenderer`) and can be passed directly to `/api/v2/get_mwsid_by_latlon/` or `/api/v2/get_waterbodies_by_latlon/`.
+- **Frontend map search & zoom-in**: Call `GET /api/v2/geocode/?query=<user_input>&limit=5`, render ranked `candidates` with their `is_active` badge, and zoom to `[representative_point.latitude, representative_point.longitude]` using `candidate.level` (suggested zoom: `state: 7`, `district: 9`, `tehsil: 11`, `panchayat: 13`, `village: 14`).
+- **Newly created (post-2020) districts**: If a post-2020 district is not matched directly, `warnings` includes `district_unresolved` and the search widens within the matched state. For MCP/LLM callers, map newly formed districts to their ~2020 parent district when possible.
+- **Error Responses**:
+  - `400 Bad Request`: Missing all location parameters, invalid `limit`, empty `locations`, or `> 500` items in a batch.
+  - `401 Unauthorized`: Missing or invalid `X-API-Key`.
+  - `503 Service Unavailable` (`code: "GEOCODER_UNAVAILABLE"`): `core-geocoder` package or `gazetteer.sqlite` is not present at `CORE_GEOCODER_DB_PATH` (default `/var/tmp/core-stack-data/base_layers/geocoder/gazetteer.sqlite`). Run `core-geocoder download --output <path>` to install the gazetteer.
+  - `500 Internal Server Error`: Unexpected server error.

@@ -22,7 +22,7 @@ runtime_dirs=(
     "$BACKEND_DIR/bot_interface/whatsapp_media"
     "$DATA_DIR/activated_locations"
     "$DATA_DIR/excel_files"
-    "$DATA_DIR/base_layers/tehsil_watersheds"
+    "$DATA_DIR/base_layers/tehsil_mws"
 )
 mkdir -p "${runtime_dirs[@]}"
 if [ "$(id -u)" = "0" ]; then

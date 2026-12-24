@@ -1,8 +1,5 @@
 import ee
 import datetime
-import json
-import re
-import time
 
 from gee_computing.models import GEEAccount
 from nrm_app.celery import app
@@ -11,13 +8,15 @@ from computing.misc.hls_interpolated_ndvi import get_padded_ndvi_ts_image
 from computing.utils import (
     get_layer_object,
     save_layer_info_to_db,
-    sync_layer_to_geoserver,
     update_layer_sync_status,
     sync_fc_to_geoserver,
     create_chunk,
     merge_chunks,
 )
-from utilities.constants import GEE_PATHS, PAN_INDIA_RIVER_BASIN_LULC_V3_BASE_PATH
+from utilities.constants import (
+    GEE_PATHS,
+    PAN_INDIA_LULC_V4_DATASET,
+)
 from utilities.gee_utils import (
     ee_initialize,
     valid_gee_text,
@@ -25,7 +24,6 @@ from utilities.gee_utils import (
     export_vector_asset_to_gee,
     check_task_status,
     is_gee_asset_exists,
-    merge_fc_into_existing_fc,
     make_asset_public,
     create_gee_dir,
     build_gee_helper_paths,
@@ -153,6 +151,7 @@ def ndvi_timeseries(
         cls_description = f"{description}_{cls}"
         if is_gee_asset_exists(cls_asset_id):
             make_asset_public(cls_asset_id)
+
             layer_id = save_layer_info_to_db(
                 state,
                 district,
@@ -164,6 +163,8 @@ def ndvi_timeseries(
                     "start_date": str(start_date.date()),
                     "end_date": last_date,
                 },
+                algorithm="LULC_v4",
+                algorithm_version="1.1",
             )
 
             fc = ee.FeatureCollection(cls_asset_id)
@@ -383,23 +384,11 @@ def _generate_ndvi(
 ):
     task_id = None
     if not is_gee_asset_exists(ndvi_asset_id):
-
-        # lulc = ee.Image(
-        #     get_gee_dir_path(
-        #         asset_folder_list, asset_path=GEE_PATHS[app_type]["GEE_ASSET_PATH"]
-        #     )
-        #     + asset_suffix
-        #     + "_"
-        #     + str(f_start_date.year)
-        #     + "-07-01_"
-        #     + str(f_start_date.year + 1)
-        #     + "-06-30_LULCmap_10m"
-        # )
         lulc = ee.Image(
-            f"{PAN_INDIA_RIVER_BASIN_LULC_V3_BASE_PATH}_{f_start_date.year}_{str(f_start_date.year + 1)}"
+            f"{PAN_INDIA_LULC_V4_DATASET}{f_start_date.year}_{str(f_start_date.year + 1)}"
         ).clip(roi.geometry())
         crop_mask = lulc.remap([8, 9, 10, 11], [1, 1, 1, 1], 0)
-        tree_mask = lulc.eq(6)
+        tree_mask = lulc.eq(6).Or(lulc.eq(13))
         shrub_mask = lulc.eq(12)
 
         # NDVI ImageCollection (14-day)
