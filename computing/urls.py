@@ -398,4 +398,9 @@ urlpatterns = [
         api.fortnightly_water,
         name="generate_fortnightly_water",
     ),
+    path(
+        "fortnightly_water_vector/",
+        api.fortnightly_water_vector,
+        name="fortnightly_water_vector",
+    ),
 ]

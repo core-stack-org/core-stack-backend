@@ -309,6 +309,7 @@ from .farm_boundaries.farm_boundary import (
 from .forest_fire.forest_fire_local_compute import generate_forest_fire_local
 from .fortnightly_water.water import LAYERS as FORTNIGHTLY_WATER_LAYERS
 from .fortnightly_water.water import generate_fortnightly_water
+from .fortnightly_water.water_vector_local import vectorise_fortnightly_water
 
 
 @api_security_check(allowed_methods="POST")
@@ -3998,21 +3999,31 @@ def fortnightly_water(request):
         location = {
             field: request.data.get(field) for field in ("state", "district", "block")
         }
-        missing_fields = [field for field, value in location.items() if not value]
-        if missing_fields:
-            return Response(
-                {"Exception": f"Missing required fields: {', '.join(missing_fields)}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        roi = request.data.get("roi")
+        roi_path = request.data.get("roi_path")
+        bbox = request.data.get("bbox")
+        boundary = request.data.get("boundary")
+        asset_suffix = request.data.get("asset_suffix")
 
-        compute = _normalize_layer_order_compute(request.data.get("compute") or "gee")
-        if compute != "gee":
+        is_tehsil = all(location.values())
+        has_custom_roi = any(x is not None for x in (roi, roi_path, bbox, boundary))
+        if not is_tehsil and not has_custom_roi:
+            missing_fields = [
+                field for field, value in location.items() if not value
+            ]
             return Response(
                 {
-                    "Exception": "Fortnightly Water only supports compute=gee"
+                    "Exception": (
+                        f"Missing required fields: {', '.join(missing_fields)} "
+                        "(or provide roi/roi_path/bbox/boundary)."
+                    )
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        compute = _normalize_layer_order_compute(
+            request.data.get("compute") or "local"
+        )
 
         start_year = request.data.get("start_year")
         end_year = request.data.get("end_year")
@@ -4046,9 +4057,20 @@ def fortnightly_water(request):
 
         generate_fortnightly_water.apply_async(
             kwargs={
-                "state": location["state"].strip().lower(),
-                "district": location["district"].strip().lower(),
-                "block": location["block"].strip().lower(),
+                "state": location["state"].strip().lower()
+                if location["state"]
+                else None,
+                "district": location["district"].strip().lower()
+                if location["district"]
+                else None,
+                "block": location["block"].strip().lower()
+                if location["block"]
+                else None,
+                "roi": roi,
+                "roi_path": roi_path,
+                "bbox": bbox,
+                "boundary": boundary,
+                "asset_suffix": asset_suffix,
                 "start_year": start_year,
                 "end_year": end_year,
                 "start_date": start_date,
@@ -4057,7 +4079,7 @@ def fortnightly_water(request):
                 "weeks_only": parse_bool(request.data.get("weeks_only", False)),
                 "built_up_rule": parse_bool(request.data.get("built_up_rule", False)),
                 "use_lulc_water_mask": parse_bool(
-                    request.data.get("use_lulc_water_mask", True)
+                    request.data.get("use_lulc_water_mask", False)
                 ),
                 "overwrite": parse_bool(request.data.get("overwrite", False)),
                 "gee_account_id": request.data.get("gee_account_id"),
@@ -4065,13 +4087,95 @@ def fortnightly_water(request):
             queue="nrm",
         )
         return Response(
-            {"Success": "Fortnightly Water gee task initiated"},
+            {"Success": f"Fortnightly Water {compute} task initiated"},
             status=status.HTTP_200_OK,
         )
     except ValueError as e:
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in fortnightly_water api")
+        return Response(
+            {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+
+@api_view(["POST"])
+@schema(None)
+@sync_layer_generation_if_enabled
+def fortnightly_water_vector(request):
+    logger.info("Inside fortnightly_water_vector API.")
+    try:
+        location = {
+            field: request.data.get(field) for field in ("state", "district", "block")
+        }
+        swb_vector_path = request.data.get("swb_vector_path")
+        is_tehsil = all(location.values())
+        if not is_tehsil and not swb_vector_path:
+            missing_fields = [
+                field for field, value in location.items() if not value
+            ]
+            return Response(
+                {
+                    "Exception": (
+                        f"Missing required fields: {', '.join(missing_fields)} "
+                        "(or provide swb_vector_path)."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        compute = _normalize_layer_order_compute(
+            request.data.get("compute") or "local"
+        )
+
+        layer = (request.data.get("layer") or "none").strip().lower()
+        if layer not in FORTNIGHTLY_WATER_LAYERS:
+            return Response(
+                {
+                    "Exception": (
+                        f"Invalid layer {layer!r}; choose from {FORTNIGHTLY_WATER_LAYERS}."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        vectorise_fortnightly_water.apply_async(
+            kwargs={
+                "state": location["state"].strip().lower()
+                if location["state"]
+                else None,
+                "district": location["district"].strip().lower()
+                if location["district"]
+                else None,
+                "block": location["block"].strip().lower()
+                if location["block"]
+                else None,
+                "start_year": request.data.get("start_year"),
+                "end_year": request.data.get("end_year"),
+                "start_date": request.data.get("start_date")
+                or request.data.get("start"),
+                "end_date": request.data.get("end_date") or request.data.get("end"),
+                "layer": layer,
+                "weeks_only": parse_bool(request.data.get("weeks_only", False)),
+                "use_lulc_water_mask": parse_bool(
+                    request.data.get("use_lulc_water_mask", False)
+                ),
+                "swb_vector_path": swb_vector_path,
+                "raster_paths": request.data.get("raster_paths"),
+                "asset_suffix": request.data.get("asset_suffix"),
+                "output_dir": request.data.get("output_dir"),
+                "overwrite": parse_bool(request.data.get("overwrite", False)),
+            },
+            queue="nrm",
+        )
+        return Response(
+            {"Success": f"Fortnightly Water Vector {compute} task initiated"},
+            status=status.HTTP_200_OK,
+        )
+    except ValueError as e:
+        return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        logger.exception("Exception in fortnightly_water_vector api")
         return Response(
             {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )

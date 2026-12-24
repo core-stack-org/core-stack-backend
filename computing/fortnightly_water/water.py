@@ -36,26 +36,25 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import ee
-from computing.models import Dataset, LayerType
-from computing.utils import save_layer_info_to_db, update_layer_sync_status
-from gee_computing.models import GEEAccount
+from computing.config_loader import DATA_DIR, _derived_output_dir
+from computing.local_compute_helper import (
+    build_output_raster_path,
+    load_precomputed_roi,
+)
 from nrm_app.celery import app
 from utilities.constants import (
-    AEZ,
     GEE_PATHS,
     LulcClass,
     PAN_INDIA_LULC_V4_DATASET,
-    SUB_BASIN_DATASET
 )
 from utilities.gee_utils import (
     check_task_status,
+    delete_gcs_raster,
+    download_raster_from_gcs,
     ee_initialize,
-    export_raster_asset_to_gee,
-    gcs_file_exists,
+    gcs_raster_exists,
     get_gee_dir_path,
     is_gee_asset_exists,
-    make_asset_public,
-    sync_raster_gcs_to_geoserver,
     sync_raster_to_gcs,
     valid_gee_text,
 )
@@ -64,6 +63,11 @@ DATASET_NAME = "Fortnightly Water"
 GEOSERVER_WORKSPACE = "fortnightly_water"
 GEOSERVER_STYLE = "fortnightly_water_style"
 SCALE = 10
+
+try:
+    LOCAL_FORTNIGHTLY_WATER_OUTPUT = _derived_output_dir("generate_fortnightly_water")
+except KeyError:
+    LOCAL_FORTNIGHTLY_WATER_OUTPUT = DATA_DIR / "fortnightly_water"
 
 MODEL = Path(__file__).resolve().parent / "model.json"
 LEN = 14  # days in a slot
@@ -84,13 +88,23 @@ BAD_SCL = [
 ]  # Sentinel-2 scene classes masked out: saturated, shadow, cloud, cirrus, snow
 OPTICAL = ["B3", "B4", "B8", "B8A", "B11"]
 
+LULC_START_YEAR = 2017
+LULC_MASK_YEARS_COUNT = 3
+LULC_WATER_CLASSES = (
+    int(LulcClass.KHARIF_WATER),
+    int(LulcClass.KHARIF_RABI_WATER),
+    int(LulcClass.KHARIF_RABI_ZAID_WATER),
+)
+NEIGHBOURHOOD_BUFFER_M = 30  # covers the 20 m (5x5) kernel in with_means with grid-shift margin
+REGION_SIMPLIFY_DEG = 0.00005  # ~5 m; simplifies the local tehsil union sent to GEE
+
 # the optional "where" layer
 DW = "GOOGLE/DYNAMICWORLD/V1"
-INDIASAT = "projects/corestack-datasets/assets/datasets/LULC_v3_river_basin/pan_india_lulc_v3_{}_{}"
-INDIASAT_WATER = (2, 3, 4)
+INDIASAT = f"{PAN_INDIA_LULC_V4_DATASET}{{}}_{{}}"
+INDIASAT_WATER = LULC_WATER_CLASSES
 INDIASAT_YEARS = range(
-    2017, 2025
-)  # IndiaSAT v3 maps on Earth Engine, 2017-18 to 2024-25
+    LULC_START_YEAR, 2026
+)  # Pan-India LULC v4 maps on Earth Engine, 2017-18 to 2025-26
 LOOKBACK_YEARS = 4
 HAND_MAX = 20  # metres above the nearest stream
 LAYERS = ("none", "dw", "indiasat", "both")
@@ -100,15 +114,6 @@ WORLDCOVER = (
 )
 GAUL = "FAO/GAUL/2015/level2"  # district boundaries
 SMALL_KM2 = 25  # below this the GeoTIFF downloads straight away
-
-LULC_START_YEAR = 2017
-LULC_MASK_YEARS_COUNT = 3
-LULC_WATER_CLASSES = (
-    int(LulcClass.KHARIF_WATER),
-    int(LulcClass.KHARIF_RABI_WATER),
-    int(LulcClass.KHARIF_RABI_ZAID_WATER),
-)
-NEIGHBOURHOOD_BUFFER_M = 30  # covers the 20 m (5x5) kernel in with_means with grid-shift margin
 
 
 # ----------------------------- setup -----------------------------
@@ -437,8 +442,8 @@ def lulc_water_mask(
 
 
 def where_layer(ee, start, end, layer="both", region=None):
-    """Where water may be: Dynamic World water in any scene and/or IndiaSAT water, over the range and the
-    4 years before it, and no more than 20 m above the nearest stream."""
+    """Where water may be: Dynamic World water in any scene and/or Pan-India LULC v4 water, over the range
+    and the 4 years before it, and no more than 20 m above the nearest stream."""
     start, end = _d(start), _d(end)
     first = date(
         start.year - LOOKBACK_YEARS,
@@ -458,10 +463,15 @@ def where_layer(ee, start, end, layer="both", region=None):
             .max()
         )
     if layer in ("indiasat", "both"):
+        candidate_years = range(
+            LULC_START_YEAR, max(INDIASAT_YEARS.stop, end.year + 1)
+        )
         years = [
             y
-            for y in INDIASAT_YEARS
-            if date(y, 7, 1) <= end and date(y + 1, 7, 1) > first
+            for y in candidate_years
+            if date(y, 7, 1) <= end
+            and date(y + 1, 7, 1) > first
+            and is_gee_asset_exists(INDIASAT.format(y, y + 1))
         ]
         parts += [
             ee.Image(INDIASAT.format(y, y + 1))
@@ -472,6 +482,8 @@ def where_layer(ee, start, end, layer="both", region=None):
             .rename("where")
             for y in years
         ]
+    if not parts:
+        parts.append(ee.Image.constant(0).toByte().rename("where"))
     mask = ee.ImageCollection(parts).max()
     return mask.And(
         ee.Image("MERIT/Hydro/v1_0_1").select("hnd").unmask(0).lte(HAND_MAX)
@@ -684,61 +696,91 @@ def _resolve_time_window(
     return windows[0][1], windows[-1][2], windows[0][0], windows[-1][0]
 
 
-def _ensure_dataset(dataset_name=DATASET_NAME, workspace=GEOSERVER_WORKSPACE):
+def stamp_band_descriptions(raster_path, band_names):
+    """Persist fortnight band names into a downloaded GeoTIFF's band descriptions."""
+    if not band_names:
+        return
+    import rasterio
+
+    with rasterio.open(raster_path, "r+") as dst:
+        for idx, name in enumerate(band_names[: dst.count], start=1):
+            dst.set_band_description(idx, str(name))
+
+
+def _resolve_tehsil_gee_region(state, district, block, asset_suffix, app_type="MWS"):
+    """Build tehsil `ee.Geometry` from local precomputed tehsil MWS boundary, falling back to GEE asset."""
     try:
-        Dataset.objects.get_or_create(
-            name=dataset_name,
-            defaults={
-                "layer_type": LayerType.RASTER,
-                "workspace": workspace,
-                "style_name": GEOSERVER_STYLE,
-                "is_active": True,
-            },
+        import shapely
+
+        roi_gdf = load_precomputed_roi(state=state, district=district, block=block)
+        roi_gdf = roi_gdf.set_crs(4326) if roi_gdf.crs is None else roi_gdf.to_crs(4326)
+        shape = shapely.force_2d(roi_gdf.union_all()).buffer(0)
+        # ~5 m tolerance keeps the export request small without moving the 10 m grid edge.
+        shape = shape.simplify(REGION_SIMPLIFY_DEG, preserve_topology=True)
+        if not shape.is_empty and shape.geom_type in ("Polygon", "MultiPolygon"):
+            return ee.Geometry(shape.__geo_interface__)
+    except Exception as exc:
+        print(
+            f"Local tehsil ROI unavailable for {state}/{district}/{block} ({exc}); "
+            "falling back to GEE MWS FeatureCollection."
         )
-    except Exception:
-        pass
 
-
-def fortnightly_water_for_AEZ(
-    aez_no,
-    start_year=None,
-    end_year=None,
-    start_date=None,
-    end_date=None,
-    layer="none",
-    weeks_only=False,
-    built_up_rule=False,
-    use_lulc_water_mask=False,
-    lulc_mask_years=None,
-    gee_account_id=7,
-    overwrite=False,
-    wait_for_export=True,
-):
-    """Run the fortnightly water GEE export for an Agro-Ecological Zone (GEE asset only)."""
-    ee_initialize(gee_account_id)
-
-    # aez_fc = ee.FeatureCollection(AEZ).filter(ee.Filter.eq("ae_regcode", aez_no))
-    aez_fc = ee.FeatureCollection(SUB_BASIN_DATASET).filter(ee.Filter.eq("sbcode", aez_no))
-    return generate_fortnightly_water(
-        roi=aez_fc,
-        asset_suffix=f"AEZ_{aez_no}",
-        asset_folder_list=["fortnightly_water"],
-        start_year=start_year,
-        end_year=end_year,
-        start_date=start_date,
-        end_date=end_date,
-        layer=layer,
-        weeks_only=weeks_only,
-        built_up_rule=built_up_rule,
-        use_lulc_water_mask=use_lulc_water_mask,
-        lulc_mask_years=lulc_mask_years,
-        app_type="fortnightly_water",
-        gee_account_id=gee_account_id,
-        sync_to_db=False,
-        sync_to_geoserver=False,
-        overwrite=overwrite,
-        wait_for_export=wait_for_export,
+    asset_path = GEE_PATHS.get(app_type, GEE_PATHS["MWS"])["GEE_ASSET_PATH"]
+    roi_fc = ee.FeatureCollection(
+        get_gee_dir_path([state, district, block], asset_path=asset_path)
+        + f"filtered_mws_{asset_suffix}_uid"
     )
+    return roi_fc.geometry()
+
+
+def _resolve_custom_gee_region(
+    roi=None,
+    roi_path=None,
+    bbox=None,
+    boundary_path=None,
+    district_name=None,
+    state_name=None,
+):
+    """Resolve a non-tehsil ROI (GEE asset/FC/Geometry, local vector file, bbox, or district) to `ee.Geometry`."""
+    custom_roi = roi if roi is not None else roi_path
+    if custom_roi is not None:
+        if isinstance(custom_roi, (str, Path)):
+            roi_str = str(custom_roi)
+            if os.path.exists(roi_str):
+                return _boundary_geometry(ee, roi_str)
+            return ee.FeatureCollection(roi_str).geometry()
+        if isinstance(custom_roi, ee.FeatureCollection):
+            return custom_roi.geometry()
+        if hasattr(custom_roi, "__geo_interface__"):
+            return ee.Geometry(custom_roi.__geo_interface__)
+        if isinstance(custom_roi, dict):
+            return ee.Geometry(custom_roi)
+        return custom_roi
+    if bbox is not None:
+        return ee.Geometry.Rectangle(list(bbox))
+    if boundary_path is not None:
+        return _boundary_geometry(ee, boundary_path)
+    if district_name is not None:
+        return _district_geometry(ee, district_name, state_name)
+    raise ValueError(
+        "Provide (state, district, block) or one of roi, roi_path, bbox, boundary, or district."
+    )
+
+
+def _raise_for_failed_exports(task_ids):
+    """`check_task_status` treats FAILED/CANCELLED as done; surface those before downloading."""
+    try:
+        statuses = ee.data.getTaskStatus(list(task_ids))
+    except Exception as exc:
+        print(f"Could not fetch GEE task statuses ({exc}); continuing to download.")
+        return
+    failed = [
+        f"{s.get('id')}: {s.get('state')} {s.get('error_message', '')}".strip()
+        for s in statuses
+        if s.get("state") in ("FAILED", "CANCELLED")
+    ]
+    if failed:
+        raise RuntimeError("Fortnightly water GCS export failed: " + "; ".join(failed))
 
 
 @app.task(bind=True)
@@ -752,7 +794,7 @@ def generate_fortnightly_water(
     bbox=None,
     boundary=None,
     asset_suffix=None,
-    asset_folder_list=None,
+    output_dir=None,
     start_year=None,
     end_year=None,
     start_date=None,
@@ -763,18 +805,49 @@ def generate_fortnightly_water(
     model=MODEL,
     weeks_only=False,
     built_up_rule=False,
-    use_lulc_water_mask=True,
+    use_lulc_water_mask=False,
     lulc_mask_years=None,
     app_type="MWS",
     gee_account_id=None,
-    sync_to_db=True,
-    sync_to_geoserver=True,
     overwrite=False,
     wait_for_export=True,
+    **kwargs,
 ):
-    """Generate yearly fortnightly water rasters (26 continuous 14-day bands/year from 2017-07-01) on GEE."""
+    """Step 1: Generate yearly fortnightly water rasters on GEE, export to GCS, and download `.tif`s locally.
+
+    Does not check or depend on SWB waterbody polygons. Returns the list of local `.tif` paths
+    (or `(gcs_export_tasks, local_tif_paths)` when `wait_for_export=False`).
+    Run `vectorise_fortnightly_water` (water_vector_local.py) afterwards to aggregate onto SWB polygons.
+    """
     if layer not in LAYERS:
         raise ValueError(f"Invalid layer {layer!r}; choose from {LAYERS}.")
+
+    is_tehsil_run = bool(state and district and block)
+    has_custom_roi = any(
+        x is not None for x in (roi, roi_path, bbox, boundary, district)
+    )
+    if not is_tehsil_run and not has_custom_roi:
+        raise ValueError(
+            "Provide (state, district, block) or one of roi, roi_path, bbox, boundary, or district."
+        )
+
+    if is_tehsil_run:
+        state = str(state).strip().lower()
+        district = str(district).strip().lower()
+        block = str(block).strip().lower()
+        asset_suffix = f"{valid_gee_text(district)}_{valid_gee_text(block)}"
+    else:
+        state = str(state).strip().lower() if state else None
+        district_raw = str(district).strip() if district else None
+        fallback_name = asset_suffix or district_raw
+        if not fallback_name:
+            path_hint = roi if isinstance(roi, (str, Path)) else (roi_path or boundary)
+            fallback_name = (
+                Path(str(path_hint)).stem
+                if isinstance(path_hint, (str, Path))
+                else "custom"
+            )
+        asset_suffix = valid_gee_text(str(fallback_name).strip().lower())
 
     yearly_windows = _resolve_yearly_windows(
         start_date=start_date or start,
@@ -784,272 +857,153 @@ def generate_fortnightly_water(
     )
     resolved_end_year = yearly_windows[-1][0]
 
-    ee_initialize(gee_account_id)
-
-    if state and district and block:
-        asset_suffix = (
-            f"{valid_gee_text(district.lower())}_{valid_gee_text(block.lower())}"
-        )
-        asset_folder_list = [state, district, block]
-        roi_fc = ee.FeatureCollection(
-            get_gee_dir_path(
-                asset_folder_list,
-                asset_path=GEE_PATHS[app_type]["GEE_ASSET_PATH"],
-            )
-            + f"filtered_mws_{asset_suffix}_uid"
-        )
-        region_geom = roi_fc.geometry()
-    else:
-        custom_roi = roi if roi is not None else roi_path
-        if custom_roi is not None:
-            if isinstance(custom_roi, str):
-                region_geom = ee.FeatureCollection(custom_roi).geometry()
-            elif isinstance(custom_roi, ee.FeatureCollection):
-                region_geom = custom_roi.geometry()
-            else:
-                region_geom = custom_roi
-        elif bbox is not None:
-            region_geom = ee.Geometry.Rectangle(list(bbox))
-        elif boundary is not None:
-            region_geom = _boundary_geometry(ee, boundary)
-        elif district is not None:
-            region_geom = _district_geometry(ee, district, state)
-        else:
-            raise ValueError(
-                "Provide (state, district, block) or one of roi, roi_path, bbox, boundary, or district."
-            )
-
-        asset_suffix = valid_gee_text(str(asset_suffix or district or "custom").lower())
-        asset_folder_list = asset_folder_list or ["fortnightly_water"]
-
-    if app_type in GEE_PATHS:
-        asset_path = GEE_PATHS[app_type]["GEE_ASSET_PATH"]
-    else:
-        gee_obj = GEEAccount.objects.get(pk=gee_account_id)
-        asset_path = f"projects/{gee_obj.name}/assets/"
-
-    base_dir_path = get_gee_dir_path(asset_folder_list, asset_path=asset_path)
+    raster_base_dir = (
+        Path(output_dir) if output_dir is not None else LOCAL_FORTNIGHTLY_WATER_OUTPUT
+    )
     prefix = "fortnightly_water_weeks" if weeks_only else "fortnightly_water"
     mask_tag = "_lulc_mask" if use_lulc_water_mask else ""
     layer_tag = f"_{layer}" if layer != "none" else ""
 
     year_specs = []
-    any_missing = False
     for yr, ws_str, we_str, stop_str in yearly_windows:
-        description = f"{prefix}_{asset_suffix}{mask_tag}{layer_tag}_{yr}_{yr + 1}"
-        asset_id = base_dir_path + description
+        raster_layer_name = f"{prefix}_{asset_suffix}{mask_tag}{layer_tag}_{yr}_{yr + 1}"
+        if output_dir is not None:
+            out_dir = Path(output_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            local_tif_path = out_dir / f"{raster_layer_name}.tif"
+        else:
+            local_tif_path = build_output_raster_path(
+                layer_name=raster_layer_name,
+                output_base_dir=raster_base_dir,
+                state=state if is_tehsil_run else None,
+                district=district if is_tehsil_run else None,
+                block=block if is_tehsil_run else None,
+                custom_subdir=asset_suffix,
+            )
+        if overwrite and local_tif_path.exists():
+            local_tif_path.unlink(missing_ok=True)
         band_names = (
             ["water_weeks", "observed_weeks"]
             if weeks_only
             else [label(s, e) for s, e, _ in slots(ws_str, we_str)]
         )
-        asset_exists = is_gee_asset_exists(asset_id)
-        if asset_exists and overwrite:
-            ee.data.deleteAsset(asset_id)
-            time.sleep(2)
-            asset_exists = False
-        if not asset_exists:
-            any_missing = True
         year_specs.append(
             {
                 "year": yr,
                 "start_date": ws_str,
                 "end_date": we_str,
                 "stop_date": stop_str,
-                "description": description,
-                "layer_name": description,
-                "asset_id": asset_id,
+                "layer_name": raster_layer_name,
+                "local_tif_path": local_tif_path,
                 "band_names": band_names,
-                "exists": asset_exists,
+                "local_exists": local_tif_path.exists(),
+                "gcs_exists": False,
             }
         )
 
-    mask_img = None
-    mask_years_used = []
-    if any_missing and use_lulc_water_mask:
-        mask_img, mask_years_used = lulc_water_mask(
-            ee,
-            region=region_geom,
-            end_year=resolved_end_year,
-            years=lulc_mask_years,
-        )
+    missing_local_specs = [spec for spec in year_specs if not spec["local_exists"]]
 
-    loaded_model = (
-        (model if isinstance(model, dict) else load_model(model or MODEL))
-        if any_missing
-        else None
-    )
+    if missing_local_specs:
+        ee_initialize(gee_account_id)
 
-    export_tasks = []
-    for spec in year_specs:
-        if spec["exists"]:
-            continue
-        yr = spec["year"]
-        ws_str = spec["start_date"]
-        we_str = spec["end_date"]
-        description = spec["description"]
-        asset_id = spec["asset_id"]
-        band_names = spec["band_names"]
+        # GCS reads/deletes use the default bucket credentials, like the other GCS helpers.
+        for spec in missing_local_specs:
+            if overwrite:
+                delete_gcs_raster(spec["layer_name"])
+                spec["gcs_exists"] = False
+            else:
+                spec["gcs_exists"] = gcs_raster_exists(spec["layer_name"])
 
-        print(
-            f"Fortnightly Water yearly export ({yr}_{yr + 1}, {ws_str}..{we_str}): {asset_id=}"
-        )
-        img = water(
-            ee,
-            region_geom,
-            ws_str,
-            we_str,
-            layer=layer,
-            model=loaded_model,
-            built_up_rule=built_up_rule,
-            water_mask=mask_img,
-        )
-        if weeks_only:
-            img = weeks_of_water(img)
-        img = img.set(
-            {
-                "year": yr,
-                "start_date": ws_str,
-                "end_date": we_str,
-                "stop_date": spec["stop_date"],
-                "layer": layer,
-                "weeks_only": int(bool(weeks_only)),
-                "built_up_rule": int(bool(built_up_rule)),
-                "use_lulc_water_mask": int(bool(use_lulc_water_mask)),
-                "lulc_mask_years": ",".join(
-                    f"{y}_{y + 1}" for y in mask_years_used
-                ),
-                "band_names": ",".join(band_names),
-            }
-        )
+        specs_needing_gee_export = [
+            spec for spec in missing_local_specs if not spec["gcs_exists"]
+        ]
+        gcs_export_tasks = []
 
-        task_id = export_raster_asset_to_gee(
-            image=img,
-            description=description,
-            asset_id=asset_id,
-            scale=SCALE,
-            region=region_geom,
-            crs="EPSG:4326",
-        )
-        if task_id:
-            export_tasks.append(task_id)
+        if specs_needing_gee_export:
+            if is_tehsil_run and all(
+                x is None for x in (roi, roi_path, bbox, boundary)
+            ):
+                region_geom = _resolve_tehsil_gee_region(
+                    state=state,
+                    district=district,
+                    block=block,
+                    asset_suffix=asset_suffix,
+                    app_type=app_type,
+                )
+            else:
+                region_geom = _resolve_custom_gee_region(
+                    roi=roi,
+                    roi_path=roi_path,
+                    bbox=bbox,
+                    boundary_path=boundary,
+                    district_name=district,
+                    state_name=state,
+                )
 
-    if not wait_for_export and not sync_to_geoserver and not sync_to_db:
-        return export_tasks, [spec["asset_id"] for spec in year_specs]
-
-    if export_tasks:
-        check_task_status(export_tasks)
-        print(f"Fortnightly Water exported {len(export_tasks)} yearly raster(s) to GEE.")
-
-    return _save_to_db_and_sync_to_geoserver(
-        year_specs=year_specs,
-        region_geom=region_geom,
-        layer=layer,
-        weeks_only=weeks_only,
-        built_up_rule=built_up_rule,
-        use_lulc_water_mask=use_lulc_water_mask,
-        lulc_mask_years=mask_years_used,
-        state=state,
-        district=district,
-        block=block,
-        sync_to_db=sync_to_db,
-        sync_to_geoserver=sync_to_geoserver,
-        overwrite=overwrite,
-    )
-
-
-def _save_to_db_and_sync_to_geoserver(
-    year_specs,
-    region_geom=None,
-    layer="none",
-    weeks_only=False,
-    built_up_rule=False,
-    use_lulc_water_mask=True,
-    lulc_mask_years=None,
-    state=None,
-    district=None,
-    block=None,
-    sync_to_db=True,
-    sync_to_geoserver=True,
-    overwrite=False,
-):
-    """Persist yearly layer metadata in DB, batch-export GeoTIFFs to GCS, and publish to GeoServer."""
-    ready_specs = [
-        spec for spec in year_specs if is_gee_asset_exists(spec["asset_id"])
-    ]
-    if len(ready_specs) != len(year_specs):
-        return False
-
-    if sync_to_db and state and district and block:
-        _ensure_dataset()
-
-    gcs_tasks = []
-    for spec in ready_specs:
-        asset_id = spec["asset_id"]
-        layer_name = spec["layer_name"]
-        yr = spec["year"]
-        make_asset_public(asset_id)
-
-        layer_id = None
-        if sync_to_db and state and district and block:
-            layer_id = save_layer_info_to_db(
-                state=state,
-                district=district,
-                block=block,
-                layer_name=layer_name,
-                asset_id=asset_id,
-                dataset_name=DATASET_NAME,
-                algorithm="sentinel1_sentinel2_linear_svc",
-                algorithm_version="1.0",
-                misc={
-                    "year": yr,
-                    "start_year": yr,
-                    "end_year": yr,
-                    "start_date": spec["start_date"],
-                    "end_date": spec["end_date"],
-                    "layer": layer,
-                    "weeks_only": bool(weeks_only),
-                    "built_up_rule": bool(built_up_rule),
-                    "use_lulc_water_mask": bool(use_lulc_water_mask),
-                    "lulc_mask_years": [
-                        f"{y}_{y + 1}" for y in (lulc_mask_years or [])
-                    ],
-                    "bands": spec["band_names"],
-                },
-                is_override=bool(overwrite),
+            mask_img = None
+            if use_lulc_water_mask:
+                mask_img, _ = lulc_water_mask(
+                    ee,
+                    region=region_geom,
+                    end_year=resolved_end_year,
+                    years=lulc_mask_years,
+                )
+            loaded_model = (
+                model if isinstance(model, dict) else load_model(model or MODEL)
             )
-        spec["layer_id"] = layer_id
 
-        if sync_to_geoserver and (overwrite or not gcs_file_exists(layer_name)):
-            gcs_task_id = sync_raster_to_gcs(
-                ee.Image(asset_id), SCALE, layer_name, region=region_geom
+            for spec in specs_needing_gee_export:
+                yr = spec["year"]
+                ws_str = spec["start_date"]
+                we_str = spec["end_date"]
+                raster_layer_name = spec["layer_name"]
+
+                print(
+                    f"Fortnightly Water yearly GCS export ({yr}_{yr + 1}, {ws_str}..{we_str}): "
+                    f"layer_name={raster_layer_name}"
+                )
+                img = water(
+                    ee,
+                    region_geom,
+                    ws_str,
+                    we_str,
+                    layer=layer,
+                    model=loaded_model,
+                    built_up_rule=built_up_rule,
+                    water_mask=mask_img,
+                )
+                if weeks_only:
+                    img = weeks_of_water(img)
+
+                task_id = sync_raster_to_gcs(
+                    img,
+                    SCALE,
+                    raster_layer_name,
+                    region=region_geom,
+                )
+                if task_id:
+                    gcs_export_tasks.append(task_id)
+
+            if not wait_for_export:
+                return gcs_export_tasks, [
+                    str(spec["local_tif_path"]) for spec in year_specs
+                ]
+
+            if gcs_export_tasks:
+                check_task_status(gcs_export_tasks)
+                _raise_for_failed_exports(gcs_export_tasks)
+                print(
+                    f"Fortnightly Water exported {len(gcs_export_tasks)} yearly raster(s) to GCS."
+                )
+
+        for spec in missing_local_specs:
+            download_raster_from_gcs(
+                layer_name=spec["layer_name"],
+                destination_file_name=str(spec["local_tif_path"]),
             )
-            if gcs_task_id:
-                gcs_tasks.append(gcs_task_id)
+            stamp_band_descriptions(spec["local_tif_path"], spec["band_names"])
+            spec["local_exists"] = True
 
-    if not sync_to_geoserver:
-        return [spec["asset_id"] for spec in ready_specs]
-
-    if gcs_tasks:
-        check_task_status(gcs_tasks)
-
-    all_synced = True
-    for spec in ready_specs:
-        layer_name = spec["layer_name"]
-        layer_id = spec.get("layer_id")
-        res = sync_raster_gcs_to_geoserver(
-            GEOSERVER_WORKSPACE,
-            layer_name,
-            layer_name,
-            style_name=GEOSERVER_STYLE,
-        )
-        print(f"Fortnightly Water GeoServer sync response ({layer_name}): {res}")
-
-        is_skipped = isinstance(res, dict) and res.get("skipped")
-        if res and not is_skipped:
-            if layer_id:
-                update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
-        elif not is_skipped:
-            all_synced = False
-
-    return all_synced
+    local_paths = [str(spec["local_tif_path"]) for spec in year_specs]
+    print(f"Fortnightly Water local raster(s) ready: {local_paths}")
+    return local_paths

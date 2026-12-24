@@ -997,3 +997,114 @@ def get_distance_between_two_lan_long(lon1, lat1, lon2, lat2):
     c = 2 * np.arcsin(np.sqrt(a))
     r = 6371
     return c * r * 1000
+
+
+def _get_gcs_bucket(gee_account_id=None):
+    if gee_account_id is not None and str(gee_account_id).strip() != "":
+        return gcs_config(gee_account_id)
+    return gcs_config()
+
+
+def _list_gcs_raster_blobs(bucket, layer_name, prefix="nrm_raster"):
+    import re
+
+    clean_prefix = prefix.strip("/")
+    base_prefix = f"{clean_prefix}/{layer_name}" if clean_prefix else layer_name
+    exact_blob = bucket.blob(f"{base_prefix}.tif")
+    if exact_blob.exists():
+        return [exact_blob]
+
+    shard_pattern = re.compile(
+        rf"^{re.escape(base_prefix)}[-_]?\d{{10}}-\d{{10}}\.tif$"
+    )
+    shards = [
+        blob
+        for blob in bucket.list_blobs(prefix=base_prefix)
+        if shard_pattern.match(blob.name)
+    ]
+    return sorted(shards, key=lambda b: b.name)
+
+
+def gcs_raster_exists(layer_name, prefix="nrm_raster", gee_account_id=None):
+    """Return True if a single or sharded GeoTIFF export exists on GCS."""
+    bucket = _get_gcs_bucket(gee_account_id)
+    return bool(_list_gcs_raster_blobs(bucket, layer_name, prefix=prefix))
+
+
+def delete_gcs_raster(layer_name, prefix="nrm_raster", gee_account_id=None):
+    """Delete any existing single or sharded GeoTIFF blobs for `layer_name` on GCS."""
+    bucket = _get_gcs_bucket(gee_account_id)
+    blobs = _list_gcs_raster_blobs(bucket, layer_name, prefix=prefix)
+    for blob in blobs:
+        blob.delete()
+    return len(blobs)
+
+
+def download_raster_from_gcs(
+    layer_name,
+    destination_file_name,
+    prefix="nrm_raster",
+    gee_account_id=None,
+):
+    """Download a GeoTIFF exported to GCS (auto-merging GEE tile shards if split)."""
+    bucket = _get_gcs_bucket(gee_account_id)
+    blobs = _list_gcs_raster_blobs(bucket, layer_name, prefix=prefix)
+    if not blobs:
+        clean_prefix = prefix.strip("/")
+        expected = (
+            f"{clean_prefix}/{layer_name}.tif" if clean_prefix else f"{layer_name}.tif"
+        )
+        raise FileNotFoundError(
+            f"GeoTIFF '{expected}' not found in GCS bucket '{GCS_BUCKET_NAME}'."
+        )
+
+    dest_path = os.path.abspath(str(destination_file_name))
+    dest_dir = os.path.dirname(dest_path)
+    if dest_dir:
+        os.makedirs(dest_dir, exist_ok=True)
+    part_path = f"{dest_path}.part"
+
+    if len(blobs) == 1:
+        blobs[0].download_to_filename(part_path)
+        os.replace(part_path, dest_path)
+        print(f"Downloaded {blobs[0].name} to {dest_path}")
+        return dest_path
+
+    import rasterio
+    from rasterio.merge import merge as rio_merge
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        shard_paths = []
+        for idx, blob in enumerate(blobs):
+            shard_path = os.path.join(tmp_dir, f"shard_{idx:04d}.tif")
+            blob.download_to_filename(shard_path)
+            shard_paths.append(shard_path)
+
+        datasets = [rasterio.open(p) for p in shard_paths]
+        try:
+            mosaic, out_transform = rio_merge(datasets)
+            out_meta = datasets[0].meta.copy()
+            out_meta.update(
+                {
+                    "driver": "GTiff",
+                    "height": mosaic.shape[1],
+                    "width": mosaic.shape[2],
+                    "transform": out_transform,
+                    "compress": "lzw",
+                    "tiled": True,
+                }
+            )
+            band_descriptions = list(datasets[0].descriptions)
+        finally:
+            for ds in datasets:
+                ds.close()
+
+        with rasterio.open(part_path, "w", **out_meta) as dst:
+            dst.write(mosaic)
+            for band_idx, desc in enumerate(band_descriptions, start=1):
+                if desc:
+                    dst.set_band_description(band_idx, desc)
+
+    os.replace(part_path, dest_path)
+    print(f"Downloaded and merged {len(blobs)} GCS shards for {layer_name} to {dest_path}")
+    return dest_path

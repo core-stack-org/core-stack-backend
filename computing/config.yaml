@@ -936,3 +936,11 @@ derived_layers:
       layer_type: vector
 
     - name: generate_fortnightly_water
+      aliases:
+          - fortnightly water
+          - fortnightly_water
+      filename: "fortnightly_water_{district}_{block}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/fortnightly_water/{filename}"
+      geoserver_workspace: fortnightly_water
+      geoserver_layer: "fortnightly_water_{district}_{block}"
+      layer_type: vector
