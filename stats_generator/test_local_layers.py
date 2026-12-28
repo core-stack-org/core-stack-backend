@@ -203,6 +203,8 @@ class LocalExcelGenerationTests(SimpleTestCase):
          "start_year": None, "end_year": None},
         {"layer_name": "{district}_{block}_mining", "workspace": "mining",
          "start_year": None, "end_year": None},
+        {"layer_name": "{district}_{block}_dem_vector", "workspace": "dem",
+         "start_year": None, "end_year": None},
     ]
 
     def setUp(self):
@@ -248,17 +250,26 @@ class LocalExcelGenerationTests(SimpleTestCase):
             "mining|{district}_{block}_mining",
             {"mining": ["UID", "division", "proposal"]},
         )
+        local_layers.sheet_templates.learn(
+            "dem|{district}_{block}_dem_vector",
+            {"dem": ["UID", "min_elevation_in_m", "max_elevation_in_m"]},
+        )
         results, sheets = self._run("out.xlsx")
 
         self.assertEqual(
             [(r["workspace"], r["origin"]) for r in results],
-            [("mws", "local"), ("mining", "missing")],
+            [("mws", "local"), ("mining", "missing"), ("dem", "missing")],
         )
         self.assertEqual(sheets["mws"]["UID"].tolist(), ["1_1", "1_2"])
+        # Sparse/entity sheets must stay 0 rows (never pre-fill MWS UIDs).
         mining = sheets["mining"]
         self.assertEqual(list(mining.columns), ["UID", "division", "proposal"])
-        self.assertEqual(mining["UID"].tolist(), ["1_1", "1_2"])
-        self.assertTrue(mining[["division", "proposal"]].isna().all().all())
+        self.assertTrue(mining.empty)
+        # 1-row-per-MWS attribute sheets still pre-fill UIDs with NaN attributes.
+        dem = sheets["dem"]
+        self.assertEqual(list(dem.columns), ["UID", "min_elevation_in_m", "max_elevation_in_m"])
+        self.assertEqual(dem["UID"].tolist(), ["1_1", "1_2"])
+        self.assertTrue(dem[["min_elevation_in_m", "max_elevation_in_m"]].isna().all().all())
 
     def test_learns_headers_of_written_sheets(self):
         self._run("out.xlsx")
@@ -714,4 +725,84 @@ class SheetDependencyAndSelectiveUpdateTests(SimpleTestCase):
         )
         self.assertAlmostEqual(
             sheets["forest_fringes"].loc[0, "area_under_tree_cover"], 60.0
+        )
+
+    def test_selective_update_clears_stale_prefilled_sparse_sheets(self):
+        from stats_generator.management.commands.generate_local_stats_excel import (
+            _generate_one,
+        )
+
+        sparse_layers = [
+            {
+                "layer_name": "{district}_{block}_factory_csr",
+                "workspace": "factory_csr",
+                "start_year": None,
+                "end_year": None,
+            },
+            {
+                "layer_name": "{district}_{block}_lcw_conflict",
+                "workspace": "lcw",
+                "start_year": None,
+                "end_year": None,
+            },
+        ]
+        # Empty 0-feature local file for factory_csr; missing local file for lcw.
+        _write_gpkg(
+            self.data_dir
+            / "layers/bihar/banka/banka/factory_csr/banka_banka_factory_csr.gpkg",
+            gpd.GeoDataFrame(
+                {"uid": pd.Series(dtype="str"), "geometry": gpd.GeoSeries([], crs="EPSG:4326")},
+                crs="EPSG:4326",
+            ),
+        )
+        local_layers.sheet_templates.learn(
+            "lcw|{district}_{block}_lcw_conflict",
+            {"lcw_conflict": ["UID", "title_of_conflict", "link_to_conflict"]},
+        )
+
+        excel_path = local_layers.stats_excel_path("bihar", "banka", "banka")
+        excel_path.parent.mkdir(parents=True, exist_ok=True)
+        with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
+            pd.DataFrame({"UID": ["1_1"], "sentinel": ["keep_me"]}).to_excel(
+                writer, sheet_name="mws", index=False
+            )
+            # Pre-populate both sparse sheets with bogus placeholder rows
+            pd.DataFrame(
+                {
+                    "UID": ["1_1", "1_2"],
+                    "Company_Name": [None, None],
+                    "ADDRESS": [None, None],
+                    "LOCATION T": [None, None],
+                }
+            ).to_excel(writer, sheet_name="factory_csr", index=False)
+            pd.DataFrame(
+                {
+                    "UID": ["1_1", "1_2"],
+                    "title_of_conflict": [None, None],
+                    "link_to_conflict": [None, None],
+                }
+            ).to_excel(writer, sheet_name="lcw_conflict", index=False)
+
+        _, _, rows, _, err, _ = _generate_one(
+            ("bihar", "banka", "banka"),
+            is_active=False,
+            geoserver_fallback=False,
+            skip_existing=False,
+            layers=sparse_layers,
+            workspaces=["factory_csr", "lcw"],
+        )
+        self.assertEqual(err, "")
+        self.assertEqual([r["workspace"] for r in rows], ["factory_csr", "lcw"])
+
+        sheets = pd.read_excel(excel_path, sheet_name=None)
+        self.assertEqual(sheets["mws"].loc[0, "sentinel"], "keep_me")
+        self.assertTrue(sheets["factory_csr"].empty)
+        self.assertEqual(
+            list(sheets["factory_csr"].columns),
+            ["UID", "Company_Name", "ADDRESS", "LOCATION T"],
+        )
+        self.assertTrue(sheets["lcw_conflict"].empty)
+        self.assertEqual(
+            list(sheets["lcw_conflict"].columns),
+            ["UID", "title_of_conflict", "link_to_conflict"],
         )

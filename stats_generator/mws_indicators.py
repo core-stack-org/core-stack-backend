@@ -223,6 +223,35 @@ def create_geojson_for_all_mws(existing_geojson_path, df, new_geojson_path):
         json.dump(new_feature_collection, f)
 
 
+def _has_sparse_sheet_entries(
+    sheet_df, mws_id, *, allow_blank_attributes=False, all_mws_uids=None
+):
+    """Return True iff a sparse/entity sheet has at least one real row for mws_id.
+
+    Drops rows where every non-UID column is null so legacy placeholder sheets
+    pre-filled with every MWS UID cannot trigger false positives. For ``river``,
+    where real unnamed river features have empty ``river_name``, blank rows are
+    only rejected when the entire sheet has all-null attributes and covers every
+    MWS UID in the tehsil (the signature of a pre-filled blank sheet).
+    """
+    if isinstance(sheet_df, int) or sheet_df is None or sheet_df.empty:
+        return False
+    if "UID" not in sheet_df.columns:
+        return False
+    non_uid_cols = [c for c in sheet_df.columns if c != "UID"]
+    if allow_blank_attributes and non_uid_cols:
+        if sheet_df[non_uid_cols].isna().all().all():
+            if not all_mws_uids or set(sheet_df["UID"].dropna()) >= all_mws_uids:
+                return False
+        return not sheet_df[sheet_df["UID"] == mws_id].empty
+    rows = sheet_df[sheet_df["UID"] == mws_id]
+    if rows.empty:
+        return False
+    if non_uid_cols:
+        rows = rows.dropna(subset=non_uid_cols, how="all")
+    return not rows.empty
+
+
 def generate_mws_data_for_kyl_filters(
     state, district, block, file_type, regenerate=None
 ):
@@ -306,6 +335,7 @@ def generate_mws_data_for_kyl_filters(
 
             results = []
             df_hydrological_annual = sheets["hydrological_annual"]
+            all_mws_uids = set(df_hydrological_annual["UID"].dropna().unique())
             drought_years = fetch_drought_layer_years()
 
             for specific_mws_id in df_hydrological_annual["UID"].unique():
@@ -1201,15 +1231,15 @@ def generate_mws_data_for_kyl_filters(
 
                 ################## LCW Conflict  ######################
                 ## if count is 0 then Areas with no conflicts else Areas with conflicts
-                lcw_conflict = -9999
+                lcw_conflict = 0
                 try:
-                    lcw_conflict_count = sheets["lcw_conflict"][
-                        sheets["lcw_conflict"]["UID"] == specific_mws_id
-                    ].shape[0]
-                    if lcw_conflict_count == 0:
-                        lcw_conflict = 0
-                    else:
-                        lcw_conflict = 1
+                    lcw_conflict = (
+                        1
+                        if _has_sparse_sheet_entries(
+                            sheets["lcw_conflict"], specific_mws_id
+                        )
+                        else 0
+                    )
                 except Exception as e:
                     lcw_conflict = 0
 
@@ -1217,18 +1247,13 @@ def generate_mws_data_for_kyl_filters(
                 ## if count is 0 then Areas with no mining else Areas with mining
                 mining = 0
                 try:
-                    mining_df = sheets["mining"]
-                    mining_rows = mining_df[mining_df["UID"] == specific_mws_id]
-                    non_uid_cols = [c for c in mining_rows.columns if c != "UID"]
-                    if non_uid_cols:
-                        mining_rows = mining_rows.dropna(
-                            subset=non_uid_cols, how="all"
+                    mining = (
+                        1
+                        if _has_sparse_sheet_entries(
+                            sheets["mining"], specific_mws_id
                         )
-                    mining_count = mining_rows.shape[0]
-                    if mining_count == 0:
-                        mining = 0
-                    else:
-                        mining = 1
+                        else 0
+                    )
                 except Exception as e:
                     mining = 0
 
@@ -1236,13 +1261,13 @@ def generate_mws_data_for_kyl_filters(
                 ## if count is 0 then Areas with no green credit else Areas with green credit
                 green_credit = 0
                 try:
-                    green_credit_count = sheets["green_credit"][
-                        sheets["green_credit"]["UID"] == specific_mws_id
-                    ].shape[0]
-                    if green_credit_count == 0:
-                        green_credit = 0
-                    else:
-                        green_credit = 1
+                    green_credit = (
+                        1
+                        if _has_sparse_sheet_entries(
+                            sheets["green_credit"], specific_mws_id
+                        )
+                        else 0
+                    )
                 except Exception as e:
                     green_credit = 0
 
@@ -1250,13 +1275,13 @@ def generate_mws_data_for_kyl_filters(
                 ## if count is 0 then Areas with no factory else Areas with factory
                 factory_csr = 0
                 try:
-                    factory_csr_count = sheets["factory_csr"][
-                        sheets["factory_csr"]["UID"] == specific_mws_id
-                    ].shape[0]
-                    if factory_csr_count == 0:
-                        factory_csr = 0
-                    else:
-                        factory_csr = 1
+                    factory_csr = (
+                        1
+                        if _has_sparse_sheet_entries(
+                            sheets["factory_csr"], specific_mws_id
+                        )
+                        else 0
+                    )
                 except Exception as e:
                     factory_csr = 0
 
@@ -1265,8 +1290,15 @@ def generate_mws_data_for_kyl_filters(
                 try:
                     swb_df = sheets["mws_intersect_swb"]
 
-                    if swb_df is not -1 and not swb_df.empty:
+                    if not isinstance(swb_df, int) and swb_df is not None and not swb_df.empty:
                         mws_swb_data = swb_df[swb_df["UID"] == specific_mws_id]
+                        non_uid_cols = [
+                            c for c in mws_swb_data.columns if c != "UID"
+                        ]
+                        if non_uid_cols:
+                            mws_swb_data = mws_swb_data.dropna(
+                                subset=non_uid_cols, how="all"
+                            )
 
                         mws_intersect_swb = mws_swb_data.apply(
                             lambda row: {
@@ -1341,37 +1373,24 @@ def generate_mws_data_for_kyl_filters(
                 ############ Canal ########################
                 canal_available = False
                 try:
-                    canal_df = sheets["canal"]
-                    if canal_df is not -1 and not canal_df.empty:
-                        mws_canal_data = canal_df[canal_df["UID"] == specific_mws_id]
-                        if not mws_canal_data.empty:
-                            canal_available = True
-                        else:
-                            canal_available = False
-
-                    else:
-                        canal_available = False
-
+                    canal_available = _has_sparse_sheet_entries(
+                        sheets["canal"], specific_mws_id
+                    )
                 except Exception as e:
                     print(f"Error in getting canal data: {e}")
                     canal_available = False
 
-                ############ Canal ########################
+                ############ River ########################
                 river_available = False
                 try:
-                    river_df = sheets["river"]
-                    if river_df is not -1 and not river_df.empty:
-                        mws_river_data = river_df[river_df["UID"] == specific_mws_id]
-                        if not mws_river_data.empty:
-                            river_available = True
-                        else:
-                            river_available = False
-
-                    else:
-                        river_available = False
-
+                    river_available = _has_sparse_sheet_entries(
+                        sheets["river"],
+                        specific_mws_id,
+                        allow_blank_attributes=True,
+                        all_mws_uids=all_mws_uids,
+                    )
                 except Exception as e:
-                    print(f"Error in getting canal data: {e}")
+                    print(f"Error in getting river data: {e}")
                     river_available = False
 
                 ############ lulc vector ########################
