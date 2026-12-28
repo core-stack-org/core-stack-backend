@@ -18,6 +18,7 @@ Pure local compute (zero `ee` or GEE imports):
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
@@ -77,6 +78,8 @@ from computing.ndvi_timeseries.common import (
 )
 from computing.utils import save_layer_info_to_db, update_layer_sync_status
 from nrm_app.celery import app
+
+logger = logging.getLogger(__name__)
 
 _DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})$")
 _SHARD_COORD_RE = re.compile(
@@ -717,6 +720,109 @@ def compute_yearly_mws_ndvi(
     return canonical_dates, means
 
 
+def _default_local_end_year(
+    start_year: int,
+    lulc_dir: Union[str, Path] = LULC_BASE_DIR,
+    lulc_version: str = LULC_VERSION,
+) -> int:
+    """Discover the latest available local LULC hydrological start year (>= start_year)."""
+    root = Path(lulc_dir)
+    years: List[int] = []
+    if root.is_dir():
+        pat = re.compile(
+            rf"^lulc_{re.escape(lulc_version)}_(\d{{4}})_(\d{{4}})\.tif$",
+            re.IGNORECASE,
+        )
+        for p in root.iterdir():
+            m = pat.match(p.name)
+            if m and int(m.group(2)) == int(m.group(1)) + 1:
+                years.append(int(m.group(1)))
+    return max([y for y in years if y >= int(start_year)], default=int(start_year))
+
+
+def check_local_ndvi_inputs(
+    *,
+    start_year: int,
+    end_year: Optional[int] = None,
+    state: Optional[str] = None,
+    district: Optional[str] = None,
+    block: Optional[str] = None,
+    roi_path: Optional[Union[str, Path]] = None,
+    asset_suffix: Optional[str] = None,
+    aez_nos: Optional[Sequence[int]] = None,
+    raster_dir: Optional[Union[str, Path]] = None,
+    raster_paths=None,
+    aez_vector_path: Union[str, Path] = AEZ_VECTOR_PATH,
+    lulc_dir: Union[str, Path] = LULC_BASE_DIR,
+    lulc_version: str = LULC_VERSION,
+    lulc_paths=None,
+    precomputed_roi_dir: Union[str, Path] = DEFAULT_TEHSIL_WATERSHED_DIR,
+) -> dict:
+    """
+    Fast preflight check for `compute='local'` API calls: validates year range,
+    resolves the tehsil/custom ROI, detects overlapping AEZs, and verifies that
+    both local LULC v4 rasters and local AEZ NDVI GeoTIFF(s)/shards exist before
+    queueing a Celery task.
+    """
+    sy, ey = validate_year_range(start_year, end_year)
+    eff_raster_dir = NDVI_AEZ_RASTER_DIR if raster_dir is None else raster_dir
+    if state and district and block:
+        state, district, block = (
+            str(state).strip().lower(),
+            str(district).strip().lower(),
+            str(block).strip().lower(),
+        )
+
+    suffix, watersheds_gdf = get_roi(
+        asset_suffix,
+        block,
+        district,
+        str(roi_path) if roi_path is not None else None,
+        state,
+        precomputed_roi_dir=precomputed_roi_dir,
+    )
+    suffix = slugify_gee_text(str(suffix).strip().lower())
+    watersheds_gdf = (
+        watersheds_gdf.set_crs(RASTER_CRS)
+        if watersheds_gdf.crs is None
+        else watersheds_gdf.to_crs(RASTER_CRS)
+    )
+
+    if aez_nos is not None:
+        overlapping_aezs = [int(a) for a in aez_nos]
+    elif raster_paths is not None:
+        overlapping_aezs = []
+    else:
+        overlapping_aezs = resolve_overlapping_aez_codes(
+            watersheds_gdf, aez_vector_path=aez_vector_path
+        )
+
+    _resolve_lulc_by_year(
+        sy,
+        ey,
+        lulc_dir=lulc_dir,
+        lulc_version=lulc_version,
+        lulc_paths=lulc_paths,
+        state=state,
+        district=district,
+        block=block,
+    )
+    for year in range(sy, ey + 1):
+        _resolve_aez_rasters_for_year(
+            year,
+            overlapping_aezs,
+            raster_dir=eff_raster_dir,
+            raster_paths=raster_paths,
+        )
+
+    return {
+        "asset_suffix": suffix,
+        "aez_nos": overlapping_aezs,
+        "start_year": sy,
+        "end_year": ey,
+    }
+
+
 def generate_tehsil_ndvi_vectors_local(
     *,
     start_year: int,
@@ -727,7 +833,7 @@ def generate_tehsil_ndvi_vectors_local(
     roi_path: Optional[Union[str, Path]] = None,
     asset_suffix: Optional[str] = None,
     aez_nos: Optional[Sequence[int]] = None,
-    raster_dir: Union[str, Path] = NDVI_AEZ_RASTER_DIR,
+    raster_dir: Optional[Union[str, Path]] = None,
     raster_paths=None,
     aez_vector_path: Union[str, Path] = AEZ_VECTOR_PATH,
     lulc_dir: Union[str, Path] = LULC_BASE_DIR,
@@ -746,6 +852,8 @@ def generate_tehsil_ndvi_vectors_local(
     locally from the exported AEZ NDVI raster(s) and local 10 m LULC v4 rasters.
     """
     sy, ey = validate_year_range(start_year, end_year)
+    if raster_dir is None:
+        raster_dir = NDVI_AEZ_RASTER_DIR
     if state and district and block:
         state, district, block = (
             str(state).strip().lower(),
@@ -904,6 +1012,20 @@ def generate_tehsil_ndvi_vectors_local(
                     file_type="gpkg",
                     layer_id=layer_id,
                 )
+                if (
+                    isinstance(geoserver_res, dict)
+                    and geoserver_res.get("status_code") == 202
+                ):
+                    logger.info(
+                        "GeoServer upload queued for layer %s (skipped=%s)",
+                        layer_name,
+                        bool(geoserver_res.get("skipped")),
+                    )
+                else:
+                    raise RuntimeError(
+                        f"GeoServer queueing failed for {GEOSERVER_WORKSPACE}:{layer_name}: "
+                        f"{geoserver_res}"
+                    )
             else:
                 geoserver_res = push_local_vector_to_geoserver(
                     path=gpkg_stem,
@@ -911,12 +1033,19 @@ def generate_tehsil_ndvi_vectors_local(
                     workspace=GEOSERVER_WORKSPACE,
                     file_type="gpkg",
                 )
-                if (
-                    isinstance(geoserver_res, dict)
-                    and geoserver_res.get("status_code") in (200, 201)
-                    and layer_id
-                ):
-                    update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
+                if not isinstance(geoserver_res, dict) or geoserver_res.get(
+                    "status_code"
+                ) not in (200, 201):
+                    raise RuntimeError(
+                        f"GeoServer upload failed for {GEOSERVER_WORKSPACE}:{layer_name}: "
+                        f"{geoserver_res}"
+                    )
+                if not geoserver_res.get("skipped") and layer_id:
+                    update_layer_sync_status(
+                        layer_id=layer_id,
+                        sync_to_geoserver=True,
+                        is_stac_specs_generated=False,
+                    )
 
         layers_out[veg] = {
             "layer_name": layer_name,
@@ -940,7 +1069,42 @@ def generate_tehsil_ndvi_vectors_local(
 
 
 @app.task(bind=True)
-def generate_tehsil_ndvi_vectors_local_task(self, **kwargs):
-    """Celery task wrapper for Step 2 (`generate_tehsil_ndvi_vectors_local`)."""
-    _ = self
-    return generate_tehsil_ndvi_vectors_local(**kwargs)
+def generate_tehsil_ndvi_vectors_local_task(
+    self,
+    state: Optional[str] = None,
+    district: Optional[str] = None,
+    block: Optional[str] = None,
+    start_year: Optional[int] = 2017,
+    end_year: Optional[int] = None,
+    gee_account_id: Optional[int] = None,
+    overwrite: bool = False,
+    roi: Optional[Union[str, Path]] = None,
+    roi_path: Optional[Union[str, Path]] = None,
+    asset_suffix: Optional[str] = None,
+    aez_nos: Optional[Sequence[int]] = None,
+    raster_dir: Optional[Union[str, Path]] = None,
+    **kwargs,
+):
+    """
+    Celery task wrapper for Step 2 (`generate_tehsil_ndvi_vectors_local`).
+
+    Accepts the standard positional/keyword `(state, district, block,
+    start_year, end_year, gee_account_id, overwrite)` signature expected by
+    `computing/api.py`, `layer_generation_in_order.py`, and
+    `bulk_layer_generation.py`.
+    """
+    _ = (self, gee_account_id, overwrite)
+    sy = 2017 if start_year is None else int(start_year)
+    ey = _default_local_end_year(sy) if end_year is None else int(end_year)
+    return generate_tehsil_ndvi_vectors_local(
+        state=state,
+        district=district,
+        block=block,
+        start_year=sy,
+        end_year=ey,
+        roi_path=roi_path if roi_path is not None else roi,
+        asset_suffix=asset_suffix,
+        aez_nos=aez_nos,
+        raster_dir=raster_dir,
+        **kwargs,
+    )

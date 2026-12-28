@@ -131,7 +131,7 @@ res_gee = generate_aez_ndvi_rasters_on_gee(
 ```
 
 ### Part 2 (Local Only, Triggered Separately): Generate Tehsil MWS Vector Layers
-Download the Drive folder(s) into `NDVI_AEZ_RASTER_DIR` (no need to merge Drive GeoTIFF shards first), then run:
+Download the Drive folder(s) into `NDVI_AEZ_RASTER_DIR` (no need to merge Drive GeoTIFF shards first), then run either via Python or the REST API (`/api/v1/generate_ndvi_timeseries/`):
 
 ```python
 from computing.ndvi_timeseries.local import generate_tehsil_ndvi_vectors_local
@@ -146,4 +146,19 @@ res_local = generate_tehsil_ndvi_vectors_local(
     push_to_geoserver=True,
     async_geoserver=True,      # queues via Celery `geoserver` queue; False pushes inline
 )
+```
+
+Or via `POST /api/v1/generate_ndvi_timeseries/` (supports both `"compute": "local"` and `"compute": "gee"`):
+
+```json
+{
+    "state": "rajasthan",
+    "district": "bikaner",
+    "block": "kolayat",
+    "start_year": 2017,
+    "end_year": 2025,
+    "compute": "local",
+    "sync_to_geoserver": true,
+    "regenerate_all": false
+}
 ```

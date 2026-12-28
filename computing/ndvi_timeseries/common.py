@@ -8,6 +8,7 @@ workers can import `common` and `local` without Earth Engine credentials.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import warnings
 from pathlib import Path
@@ -18,6 +19,8 @@ import geopandas as gpd
 from computing.config_loader import (
     AEZ_VECTOR_PATH,
     DATA_DIR,
+    NDVI_BASE_LAYER_DIR,
+    NDVI_TIMESERIES_OUTPUT_DIR,
     PRECOMPUTED_TEHSIL_WATERSHED_DIR,
 )
 from computing.local_compute_helper import (
@@ -75,10 +78,32 @@ VEG_CLASS_CODES: Dict[str, Tuple[int, ...]] = {
     ),
 }
 
-# Local directory layout under DATA_DIR
-NDVI_BASE_DIR ="/storage/hdd20tb-01/ndvi"#: Path = DATA_DIR / "base_layers" / "on_demand" / "ndvi_timeseries"
-NDVI_AEZ_RASTER_DIR: Path = NDVI_BASE_DIR + "/aez_rasters"
-NDVI_VECTOR_OUTPUT_DIR: Path = DATA_DIR / "ndvi_timeseries_local"
+# Local directory layout under DATA_DIR (with env var and workstation HDD fallback)
+_HDD_NDVI_BASE_DIR = Path("/storage/hdd20tb-01/ndvi")
+
+
+def _resolve_default_ndvi_base_dir() -> Path:
+    env_base = os.environ.get("NDVI_BASE_DIR", "").strip()
+    if env_base:
+        return Path(env_base).expanduser()
+    cfg_aez_dir = NDVI_BASE_LAYER_DIR / "aez_rasters"
+    if cfg_aez_dir.exists():
+        return NDVI_BASE_LAYER_DIR
+    if (_HDD_NDVI_BASE_DIR / "aez_rasters").exists():
+        return _HDD_NDVI_BASE_DIR
+    return NDVI_BASE_LAYER_DIR
+
+
+def _resolve_default_ndvi_aez_raster_dir() -> Path:
+    env_aez = os.environ.get("NDVI_AEZ_RASTER_DIR", "").strip()
+    if env_aez:
+        return Path(env_aez).expanduser()
+    return _resolve_default_ndvi_base_dir() / "aez_rasters"
+
+
+NDVI_BASE_DIR: Path = _resolve_default_ndvi_base_dir()
+NDVI_AEZ_RASTER_DIR: Path = _resolve_default_ndvi_aez_raster_dir()
+NDVI_VECTOR_OUTPUT_DIR: Path = NDVI_TIMESERIES_OUTPUT_DIR
 DEFAULT_GEE_DRIVE_PROJECT = "corestack-datasets"
 DEFAULT_DRIVE_FOLDER_PREFIX = "ndvi_timeseries_AEZ"
 DEFAULT_TEHSIL_WATERSHED_DIR: Path = PRECOMPUTED_TEHSIL_WATERSHED_DIR

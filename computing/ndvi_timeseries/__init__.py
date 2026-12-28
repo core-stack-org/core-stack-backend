@@ -16,6 +16,7 @@ __all__ = [
     "initialize_gee_and_drive",
     "export_aez_raster_to_drive",
     "generate_aez_ndvi_rasters_on_gee",
+    "check_local_ndvi_inputs",
     "generate_tehsil_ndvi_vectors_local",
     "generate_tehsil_ndvi_vectors_local_task",
 ]
@@ -35,6 +36,7 @@ def __getattr__(name: str):
 
         return getattr(gee, name)
     if name in {
+        "check_local_ndvi_inputs",
         "generate_tehsil_ndvi_vectors_local",
         "generate_tehsil_ndvi_vectors_local_task",
     }:

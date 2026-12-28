@@ -493,3 +493,9 @@ HIGH_WIND_RT_RE_RASTER_DIR: Path = _base_layer_path(
     fallback="{DATA_DIR}/base_layers/Hazard/highwind_cog.tif",
 )
 LOCAL_HIGH_WIND_RT_RE_OUTPUT = _derived_output_dir("high wind resistance resilience")
+
+NDVI_BASE_LAYER_DIR: Path = _base_layer_path(
+    "generate_ndvi_timeseries",
+    fallback="{DATA_DIR}/base_layers/on_demand/ndvi_timeseries",
+)
+NDVI_TIMESERIES_OUTPUT_DIR: Path = _derived_output_dir("generate_ndvi_timeseries")

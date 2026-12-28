@@ -66,6 +66,9 @@ from computing.misc.mining_data import generate_mining_data
 from computing.plantation.site_suitability import site_suitability
 from computing.mws.mws_connectivity import generate_mws_connectivity_data
 from computing.misc.ndvi_time_series import ndvi_timeseries
+from computing.ndvi_timeseries.local import (
+    generate_tehsil_ndvi_vectors_local_task,
+)
 from computing.zoi_layers.zoi import generate_zoi
 from computing.zoi_layers.zoi_local import generate_zoi as generate_zoi_local
 from computing.mws.mws_centroid import generate_mws_centroid_data
@@ -405,10 +408,10 @@ LOCAL_TASK_REGISTRY = {
     "generate_rainfall_rt_re": rainfall_rt_re_vector_local,
     "high_wind_rt_re": high_wind_rt_re_vector_local,
     "generate_high_wind_rt_re": high_wind_rt_re_vector_local,
+    "ndvi_timeseries": generate_tehsil_ndvi_vectors_local_task,
+    "generate_ndvi_timeseries": generate_tehsil_ndvi_vectors_local_task,
     # GEE-backed tasks that can be triggered from the local map
     # (nodes need "pass_gee_account_id": true).
-    "ndvi_timeseries": ndvi_timeseries,
-    "generate_ndvi_timeseries": ndvi_timeseries,
     "generate_clart_layer": generate_clart_layer,
     "generate_clart": generate_clart_layer,
 }
