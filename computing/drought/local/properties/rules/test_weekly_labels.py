@@ -9,8 +9,9 @@ Start from: S.class_matrix() -> (windows, pixels) classes 0-3.
 import numpy as np
 import pytest
 from hypothesis import given, strategies as st
+from hypothesis.extra.numpy import array_shapes, arrays
 
-from computing.drought.local import rules
+from computing.drought.local import classify, rules
 from computing.drought.local.properties.rules import oracle, strategies as S
 from computing.drought.local.properties.scaffold import to_write
 
@@ -76,13 +77,28 @@ def test_WK10_the_season_is_22_windows_and_25_weeks_from_19_to_43():
     the window of week 19 alone (rules.weekly_labels depends on config.WINDOW_WEEKS = 4; classify.SEASON_WEEKS = 19..43)."""
 
 
-@to_write
-@given(labels=st.lists(st.sampled_from([0, 1, 2, 3, 255]), min_size=1, max_size=25))
-def test_SN1_the_weeks_of_each_class_add_up_to_the_weeks_that_have_a_class(labels):
+LABELS = st.sampled_from([0, 1, 2, 3, 255])
+
+
+@given(labels=arrays(np.uint8, array_shapes(min_dims=2, max_dims=3, min_side=1, max_side=5), elements=LABELS))
+def test_SN1_counts_add_up_to_the_labelled_weeks(labels):
     """SN1. rules.season_counts(labels): the four counts add up to the number of labels that are 0-3 (255, no data, is counted nowhere); each
-    count equals the number of labels of that class; dtype uint8."""
+    count equals the number of labels of that class; dtype uint8. The labels are (weeks, pixels) or (weeks, rows, columns): the counts are
+    per pixel, over the weeks."""
+    counts = rules.season_counts(labels)
+    assert len(counts) == 4
+    for c, count in enumerate(counts):
+        assert count.dtype == np.uint8 and count.shape == labels.shape[1:]
+        for pixel in np.ndindex(*labels.shape[1:]):
+            assert count[pixel] == sum(1 for week in labels[(slice(None),) + pixel] if week == c)
+    for pixel in np.ndindex(*labels.shape[1:]):
+        labelled = sum(1 for week in labels[(slice(None),) + pixel] if week <= 3)
+        assert sum(int(count[pixel]) for count in counts) == labelled
 
 
-@to_write
-def test_SN2_the_weeks_of_each_class_follow_the_order_none_mild_moderate_severe():
+def test_SN2_order_is_none_mild_moderate_severe():
     """SN2. season_counts returns [none, mild, moderate, severe] in that order (classify names them weeks_none ... weeks_severe)."""
+    # pixel 0 has 1 none, 2 mild, 3 moderate, 1 severe; pixel 1 has 1 none, 0 mild, 1 moderate, 3 severe and 2 weeks without a label
+    labels = np.array([[0, 3], [1, 3], [1, 255], [2, 3], [2, 2], [2, 255], [3, 0]], dtype=np.uint8)    # (weeks, pixels)
+    assert [count.tolist() for count in rules.season_counts(labels)] == [[1, 1], [2, 0], [3, 1], [1, 3]]
+    assert classify.SUMMARY_NAMES[:4] == ["weeks_none", "weeks_mild", "weeks_moderate", "weeks_severe"]
