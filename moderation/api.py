@@ -12,23 +12,9 @@ from .utils.utils import MODEL_FIELD_EXTRACTORS
 from .views import (
     FETCH_FIELD_MAP,
     SubmissionsOfPlan,
-    sync_odk_data,
-    resync_settlement,
-    resync_well,
-    resync_waterbody,
-    resync_gw,
-    resync_agri,
-    resync_livelihood,
-    resync_cropping,
-    resync_agri_maintenance,
-    resync_gw_maintenance,
-    resync_swb_maintenance,
-    resync_swb_rs_maintenance,
-    get_edited_updated_all_submissions,
     DemandValidator,
 )
 from .utils.form_mapping import model_map
-from .utils.get_submissions import ODKSubmissionsChecker
 
 
 @api_view(["GET"])
@@ -151,56 +137,6 @@ def trigger_odk_sync(request):
     else:
         result = sync_odk_to_csdb()
         return Response({"status": "completed", "result": str(result)})
-
-
-@api_view(["GET"])
-@schema(None)
-def sync_updated_submissions(request):
-    (
-        settlement_submissions,
-        well_submissions,
-        waterbody_submissions,
-        groundwater_submissions,
-        agri_submissions,
-        livelihood_submissions,
-        cropping_submissions,
-        agri_maintenance_submissions,
-        gw_maintenance_submissions,
-        swb_maintenance_submissions,
-        swb_rs_maintenance_submissions,
-    ) = sync_odk_data(get_edited_updated_all_submissions)
-    checker = ODKSubmissionsChecker()
-    res = checker.process("updated")
-    for form_name, status in res.items():
-        if status.get("is_updated"):
-            if form_name == "Settlement Form":
-                resync_settlement(settlement_submissions)
-            elif form_name == "Well Form":
-                resync_well(well_submissions)
-            elif form_name == "water body form":
-                resync_waterbody(waterbody_submissions)
-            elif form_name == "new recharge structure form":
-                resync_gw(groundwater_submissions)
-            elif form_name == "new irrigation form":
-                resync_agri(agri_submissions)
-            elif form_name == "livelihood form":
-                resync_livelihood(livelihood_submissions)
-            elif form_name == "cropping pattern form":
-                resync_cropping(cropping_submissions)
-            elif form_name == "propose maintenance on existing irrigation form":
-                resync_agri_maintenance(agri_maintenance_submissions)
-            elif form_name == "propose maintenance on water structure form":
-                resync_gw_maintenance(gw_maintenance_submissions)
-            elif form_name == "propose maintenance on existing water recharge form":
-                resync_swb_maintenance(swb_maintenance_submissions)
-            elif (
-                form_name
-                == "propose maintenance of remotely sensed water structure form"
-            ):
-                resync_swb_rs_maintenance(swb_rs_maintenance_submissions)
-            else:
-                print("passed wrong form name")
-    return JsonResponse({"status": "Sync complete", "result": res})
 
 
 @api_view(["GET"])
