@@ -1,6 +1,7 @@
 import logging
 import shutil
 import subprocess
+import zipfile
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urlparse
@@ -23,6 +24,9 @@ from computing.config_loader import (
 )
 from computing.config_loader import (
     GDRIVE_MICROWATERSHED_FILE_ID as _GDRIVE_MICROWATERSHED_FILE_ID,
+)
+from computing.config_loader import (
+    GDRIVE_TEHSIL_MWS_FOLDER_ID as _GDRIVE_TEHSIL_MWS_FOLDER_ID,
 )
 from computing.config_loader import (
     LULC_BASE_DIR as LULC_DIR,
@@ -333,12 +337,24 @@ def ensure_soi_tehsil():
     logger.info("SOI tehsil layer saved to %s", SOI_TEHSIL_PATH)
 
 
+def _extract_archive(archive_path: Path, extract_root: Path) -> None:
+    """Extract a .zip (preferred) or .7z archive into extract_root."""
+    extract_root.mkdir(parents=True, exist_ok=True)
+    if zipfile.is_zipfile(archive_path):
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            zf.extractall(extract_root)
+        return
+    subprocess.run(
+        ["7z", "x", "-y", str(archive_path), f"-o{extract_root}"], check=True
+    )
+
+
 def ensure_admin_boundary_data():
     """
-    Downloads and extracts the full admin-boundary archive (~8 GB) from Google Drive.
+    Downloads and extracts the full admin-boundary zip archive from Google Drive.
     Skipped if the state-wise district files are already present (soi_tehsil.geojson
     alone, e.g. from ensure_soi_tehsil(), does not count).
-    Requires `gdown` and `7z` to be available on PATH.
+    Requires `gdown` on PATH (and `7z` only for legacy `.7z` archives).
     """
     _migrate_legacy_admin_boundary()
     if any(ADMIN_BOUNDARY_INPUT_DIR.glob("*/*.geojson")):
@@ -346,13 +362,20 @@ def ensure_admin_boundary_data():
         return
 
     # Same archive location as installation/install.sh and docker/download-data.sh,
-    # so a browser download saved as data/dataset.7z is reused.
-    archive_path = DATA_DIR / "dataset.7z"
-    if archive_path.exists():
+    # so a browser download saved as data/admin-boundary.zip (or legacy data/dataset.7z)
+    # is reused.
+    zip_archive_path = DATA_DIR / "admin-boundary.zip"
+    legacy_archive_path = DATA_DIR / "dataset.7z"
+    if zip_archive_path.exists():
+        archive_path = zip_archive_path
         logger.info("Using existing archive %s", archive_path)
+    elif legacy_archive_path.exists():
+        archive_path = legacy_archive_path
+        logger.info("Using existing legacy archive %s", archive_path)
     else:
+        archive_path = zip_archive_path
         part_path = archive_path.with_name(archive_path.name + ".part")
-        logger.info("Downloading admin boundary data (~8 GB) from Google Drive...")
+        logger.info("Downloading admin boundary zip archive from Google Drive...")
         try:
             subprocess.run(
                 ["gdown", _GDRIVE_ADMIN_BOUNDARY_FILE_ID, "-O", str(part_path)],
@@ -367,9 +390,7 @@ def ensure_admin_boundary_data():
     shutil.rmtree(extract_root, ignore_errors=True)
     logger.info("Extracting admin boundary data...")
     try:
-        subprocess.run(
-            ["7z", "x", "-y", str(archive_path), f"-o{extract_root}"], check=True
-        )
+        _extract_archive(archive_path, extract_root)
         dataset_root = _find_admin_boundary_root(extract_root)
         if dataset_root is None:
             logger.error(
@@ -378,7 +399,7 @@ def ensure_admin_boundary_data():
             )
             return
         _merge_move(dataset_root, ADMIN_BOUNDARY_DIR)
-    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+    except (subprocess.CalledProcessError, FileNotFoundError, zipfile.BadZipFile) as e:
         logger.error(
             "Failed to extract %s (%s). Delete it and rerun to download it again.",
             archive_path,
@@ -404,14 +425,19 @@ def _find_admin_boundary_root(extract_root: Path) -> Path | None:
     """Return the extracted folder that holds input/ and output/.
 
     Handles the layouts the shell installers accept: ``admin-boundary/`` at the
-    archive root, ``input/``/``output/`` at the root, or one wrapper folder.
+    archive root, ``input/``/``output/`` at the root, or one wrapper folder
+    (ignoring ``__MACOSX`` metadata directories).
     """
     def has_dataset(path: Path) -> bool:
         return (path / "input").is_dir() or (path / "output").is_dir()
 
     candidates = [extract_root / "admin-boundary", extract_root]
-    candidates += sorted(p for p in extract_root.iterdir() if p.is_dir())
+    candidates += sorted(
+        p for p in extract_root.iterdir() if p.is_dir() and p.name != "__MACOSX"
+    )
     for candidate in candidates:
+        if not candidate.is_dir() or candidate.name == "__MACOSX":
+            continue
         # An archive of the admin-boundary folder can itself contain admin-boundary/.
         nested = candidate / "admin-boundary"
         if has_dataset(nested):
@@ -605,6 +631,65 @@ def ensure_tehsil_watersheds(force=False):
         )
 
 
+def ensure_tehsil_mws(force=False):
+    """
+    Downloads precomputed tehsil MWS boundaries from the configured Google Drive
+    folder into ``DATA_DIR/base_layers/tehsil_mws/`` if not already present.
+    Extracts any downloaded ``.zip``/``.7z`` archives in place and flattens a
+    nested ``tehsil_mws/`` directory if present.
+    """
+    TEHSIL_WATERSHEDS_DIR.mkdir(parents=True, exist_ok=True)
+    has_files = any(TEHSIL_WATERSHEDS_DIR.rglob("*.geojson")) or any(
+        TEHSIL_WATERSHEDS_DIR.rglob("*.gpkg")
+    )
+    if has_files and not force:
+        logger.info("Tehsil MWS data already present at %s, skipping.", TEHSIL_WATERSHEDS_DIR)
+        return
+
+    if not _GDRIVE_TEHSIL_MWS_FOLDER_ID:
+        logger.warning(
+            "Tehsil MWS data not found at %s and no Google Drive folder ID is configured.",
+            TEHSIL_WATERSHEDS_DIR,
+        )
+        return
+
+    folder_url = f"https://drive.google.com/drive/folders/{_GDRIVE_TEHSIL_MWS_FOLDER_ID}"
+    logger.info("Downloading tehsil_mws from Google Drive into %s ...", TEHSIL_WATERSHEDS_DIR)
+    subprocess.run(
+        [
+            "gdown",
+            "--folder",
+            folder_url,
+            "-O",
+            str(TEHSIL_WATERSHEDS_DIR),
+            "--remaining-ok",
+        ],
+        check=True,
+    )
+
+    nested = TEHSIL_WATERSHEDS_DIR / "tehsil_mws"
+    if nested.is_dir():
+        _merge_move(nested, TEHSIL_WATERSHEDS_DIR)
+        shutil.rmtree(nested, ignore_errors=True)
+
+    for archive in sorted(
+        list(TEHSIL_WATERSHEDS_DIR.glob("*.zip"))
+        + list(TEHSIL_WATERSHEDS_DIR.glob("*.7z"))
+    ):
+        logger.info("Extracting %s ...", archive.name)
+        _extract_archive(archive, TEHSIL_WATERSHEDS_DIR)
+        archive.unlink()
+        if nested.is_dir():
+            _merge_move(nested, TEHSIL_WATERSHEDS_DIR)
+            shutil.rmtree(nested, ignore_errors=True)
+
+    macosx = TEHSIL_WATERSHEDS_DIR / "__MACOSX"
+    if macosx.is_dir():
+        shutil.rmtree(macosx, ignore_errors=True)
+
+    logger.info("Tehsil MWS data ready at %s", TEHSIL_WATERSHEDS_DIR)
+
+
 def ensure_village_boundaries_dir():
     """
     Ensures the village boundaries directory exists.
@@ -618,6 +703,7 @@ _BASE_LAYER_ENSURERS = {
     "admin_boundary": ensure_admin_boundary_data,
     "lulc_rasters": ensure_lulc_rasters,
     "microwatershed": ensure_microwatershed,
+    "tehsil_mws": ensure_tehsil_mws,
     "tehsil_watersheds": ensure_tehsil_watersheds,
     "village_boundaries": ensure_village_boundaries_dir,
 }
@@ -634,8 +720,8 @@ def setup_base_layers(*layers, force=False):
 
     for layer in selected_layers:
         if layer in _BASE_LAYER_ENSURERS:
-            if layer == "tehsil_watersheds":
-                ensure_tehsil_watersheds(force=force)
+            if layer in ("tehsil_watersheds", "tehsil_mws"):
+                _BASE_LAYER_ENSURERS[layer](force=force)
             else:
                 _BASE_LAYER_ENSURERS[layer]()
             continue

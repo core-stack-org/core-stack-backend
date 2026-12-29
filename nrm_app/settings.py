@@ -17,6 +17,7 @@ from pathlib import Path
 
 import environ
 from corsheaders.defaults import default_headers
+from django.core.exceptions import ImproperlyConfigured
 
 env = environ.Env()
 ENV_FILE = Path(__file__).resolve().parent / ".env"
@@ -319,6 +320,15 @@ CELERY_TASK_EAGER_PROPAGATES = env.bool(
 )
 CELERY_TIMEZONE = "Asia/Kolkata"
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# Redis puts a delivered task back in its queue when it is not acknowledged within the
+# visibility timeout (1 hour by default). The solo-pool heavy worker acknowledges a task only
+# after it ends, so every task longer than the timeout (a runoff year takes ~7 hours) ran
+# again straight after finishing. Any worker restores any task, so every worker needs the
+# same value; it must exceed the longest task. A task of a worker that crashed is retried
+# after this long.
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "visibility_timeout": env.int("CELERY_VISIBILITY_TIMEOUT_SECONDS", default=48 * 3600),
+}
 # Long-running tasks (runoff_gpu, et_download, Pan-India hydrology) are queued
 # on the "heavy" queue, served by a single serialized worker that only runs on
 # deployments started with compose.sh --gpu.
@@ -403,6 +413,11 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        "users": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
         "stats_generator": {
             "handlers": ["console"],
             "level": "INFO",
@@ -414,6 +429,25 @@ LOGGING = {
 # MARK: Report requirements
 OVERPASS_URL = env("OVERPASS_URL")
 BASE_API_URL = env("BASE_API_URL")
+# Ask CoRE Stack API, the source of the tehsil report (see API.md)
+ASK_CORESTACK_API_URL = env(
+    "ASK_CORESTACK_API_URL", default="http://localhost:8000"
+).rstrip("/")
+ASK_CORESTACK_API_KEY = env("ASK_CORESTACK_API_KEY", default="")
+ASK_CORESTACK_USER_ID = env("ASK_CORESTACK_USER_ID", default="tehsil-report")
+
+# Services that may verify user tokens at /api/v1/auth/verify/, as
+# "name=key,name=key" (e.g. "seft=<key>"). Empty: the endpoint refuses everyone.
+try:
+    PLATFORM_KEYS = {
+        name.strip(): key.strip()
+        for name, key in env.dict("PLATFORM_KEYS", default={}).items()
+    }
+except ValueError:
+    # "from None" keeps the keys out of the traceback
+    raise ImproperlyConfigured(
+        "PLATFORM_KEYS must be name=key,name=key (e.g. seft=<key>)"
+    ) from None
 
 # MARK: Email Settings
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
@@ -462,7 +496,8 @@ LOCAL_COMPUTE_API_URL = env("LOCAL_COMPUTE_API_URL")
 # Signed download serving for locally generated (unsynced) layers
 LOCAL_LAYER_DOWNLOAD_BASE_URL = env("LOCAL_LAYER_DOWNLOAD_BASE_URL", default="").rstrip("/")
 LOCAL_LAYER_SIGNING_SECRET = env("LOCAL_LAYER_SIGNING_SECRET", default="")
-LOCAL_LAYER_URL_TTL_SECONDS = env.int("LOCAL_LAYER_URL_TTL_SECONDS", default=21600)
+LOCAL_LAYER_URL_TTL_SECONDS = env.int("LOCAL_LAYER_URL_TTL_SECONDS", default=0)
+LOCAL_LAYER_TLS_VERIFY = env("LOCAL_LAYER_TLS_VERIFY", default="true")
 LOCAL_LAYER_SENDFILE_HEADER = env("LOCAL_LAYER_SENDFILE_HEADER", default="").strip()
 LOCAL_LAYER_ACCEL_PREFIX = env("LOCAL_LAYER_ACCEL_PREFIX", default="/internal_layers").rstrip("/")
 

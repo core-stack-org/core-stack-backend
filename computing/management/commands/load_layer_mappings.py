@@ -5,17 +5,11 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from computing.config_loader import STAC_DATA_DIR
 from computing.models import LayerMapping
 
 
-DEFAULT_CSV = (
-    Path(settings.BASE_DIR)
-    / "data"
-    / "STAC_specs"
-    / "input"
-    / "metadata"
-    / "layer_mapping.csv"
-)
+DEFAULT_CSV = STAC_DATA_DIR / "input" / "metadata" / "layer_mapping.csv"
 
 _REQUIRED_FIELDS = ("layer_name", "layer_type", "db_dataset_name")
 _KNOWN_LAYER_TYPES = {"raster", "vector", "point", "custom"}

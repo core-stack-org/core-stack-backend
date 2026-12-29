@@ -40,8 +40,9 @@ class ZoiPipelineTests(SimpleTestCase):
         "computing.zoi_layers.zoi2.get_gee_dir_path",
         return_value="projects/example/state/district/block/",
     )
+    @patch("computing.zoi_layers.zoi2.ee")
     def test_rerun_deletes_final_zoi_cropping_intensity_asset(
-        self, get_dir, delete_asset, sync_asset, generate_ci
+        self, ee, get_dir, delete_asset, sync_asset, generate_ci
     ):
         generate_zoi_ci(
             state="Rajasthan",

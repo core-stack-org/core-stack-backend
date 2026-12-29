@@ -1,5 +1,6 @@
 import requests
 from typing import Optional
+from computing.config_loader import resolve_stats_excel_base_dir
 from nrm_app.settings import GEOSERVER_URL, EXCEL_PATH
 from utilities.gee_utils import valid_gee_text
 import xml.etree.ElementTree as ET
@@ -501,7 +502,7 @@ def check_missing_excel_files(self):
     """
     logger.info("inside check missing excel for active locations")
 
-    base_path = os.path.join(EXCEL_PATH, "data/stats_excel_files")
+    base_path = str(resolve_stats_excel_base_dir(EXCEL_PATH))
     missing_location = []
 
     active_tehsils = TehsilSOI.objects.filter(active_status=True).select_related(

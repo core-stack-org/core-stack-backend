@@ -3182,28 +3182,3 @@ def get_agroforestry_transition_data(state, district, block):
             "double": {"nodes": [], "links": []},
             "triple": {"nodes": [], "links": []},
         }
-
-
-def get_tehsil_pattern_summary(mws_intensity_map):
-    """
-    mws_intensity_map: The dict returned by your first function {uid: count}
-    block_patterns: The JSON/Dict containing the pattern definitions
-    """
-    # 1. Calculate Legend Basis (Min/Max)
-    block_patterns = load_block_patterns()
-    counts = mws_intensity_map.values()
-    actual_max = max(counts) if counts else 0
-
-    # 2. Get the list of ALL possible patterns from your JSON
-    # This ensures the HTML knows what to look for
-    all_pattern_names = []
-    for category in block_patterns.values():
-        for p in category:
-            all_pattern_names.append(p.get("Name"))
-
-    # 3. Filter for 'Active' patterns
-    # (If any MWS has an intensity > 0, we consider the Tehsil to have active patterns)
-    # Alternatively, you can return all_pattern_names to show a full checklist
-    active_patterns = all_pattern_names if actual_max > 0 else []
-
-    return active_patterns

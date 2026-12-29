@@ -44,7 +44,7 @@ This is the practical pattern for moving from discovery to analysis.
 | `GET /api/v1/get_mws_kyl_indicators/` | KYL indicator subset for one MWS | [get_mws_json_by_kyl_indicator()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L238-L296) |
 | `GET /api/v1/get_generated_layer_urls/` | generated vector or raster layer URLs | [get_generated_layer_urls()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L299-L329) |
 | `GET /api/v1/get_mws_report/` | report URL for one MWS | [get_mws_report_urls()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L343-L399) |
-| `GET /api/v1/get_active_locations/` | activated location inventory | [generate_active_locations()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L404-L423) |
+| `GET /api/v1/get_active_locations/` | app-enabled / KYL location inventory (not a full dataset coverage list; Pan-India tehsils also have generated data) | [generate_active_locations()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L404-L423) |
 | `GET /api/v1/get_mws_geometries/` | MWS geometries via GeoServer | [get_mws_geometries()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L428-L455) |
 | `GET /api/v1/get_village_geometries/` | village geometries via GeoServer | [get_village_geometries()](https://github.com/core-stack-org/core-stack-backend/blob/main/public_api/api.py#L460-L487) |
 
@@ -83,7 +83,11 @@ That lets you copy the exact district and block names before you try the computa
 
 </details>
 
-- `GET /api/v1/get_active_locations/` if you want only places currently active in the public surface
+- `GET /api/v1/get_active_locations/` if you want only locations enabled in the CoRE Stack app / KYL interface (not a dataset coverage list; Pan-India tehsils beyond this list also have generated data)
+
+### Prefer tabular APIs over geometries and layers
+
+For analytical workflows — especially LLM/MCP agents — use the regular tabular and summary APIs (`list_tehsils`, `get_state_summary`, `get_dataset_coverage`, `get_tehsil_data`, `get_mws_data`, `get_mws_kyl_indicators`, `get_waterbodies_data_by_admin`) rather than calling `get_*_geometries` or downloading raw GIS layers via `get_generated_layer_urls`. The regular APIs already include village names, tehsil names, pre-computed indicators, and relational links between MWSes, villages (`mws_intersect_villages`, `village_gp`), and waterbodies (`mws_intersect_swb`); fetch geometries or layers only when map rendering or custom GIS operations are strictly necessary.
 
 ### Inventory the published layers
 

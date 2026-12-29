@@ -1,3 +1,4 @@
+import os
 import re
 import pandas as pd
 import numpy as np
@@ -5,11 +6,12 @@ import pymannkendall as mk
 
 from datetime import datetime
 from collections import defaultdict
+from computing.config_loader import STATS_EXCEL_DIR
 from utilities.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-BASE_DIR = "data/stats_excel_files/"
+BASE_DIR = str(STATS_EXCEL_DIR) + os.sep
 
 
 # ? Helpers

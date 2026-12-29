@@ -90,6 +90,16 @@ base_layers:
           source: ""
           type: file
 
+        # Slope gradient (m/m, the tangent of the slope angle) at 30 m, made from
+        # SRTM 1 arc-second; the slope input of the local runoff (SCS-CN slope
+        # adjustment). NaN where SRTM has no value.
+        - name: runoff slope
+          aliases:
+              - slope gradient
+          local_path: "{DATA_DIR}/base_layers/slope/slope_india_30m_merged.tif"
+          source: ""
+          type: file
+
         - name: ceew climate data
           local_path: "{DATA_DIR}/base_layers/ceew_climate_data/ceew_climate_data.tif"
           source: ""
@@ -108,10 +118,33 @@ base_layers:
         - name: admin boundaries
           local_path: "{DATA_DIR}/base_layers/admin-boundary/input/soi_tehsil.geojson"
           source: ""
-          # Ships inside the full admin-boundary archive (gdrive_id, 7z), extracted to
+          # Ships inside the full admin-boundary zip archive (gdrive_id), extracted to
           # {DATA_DIR}/base_layers/admin-boundary. ensure_soi_tehsil() fetches just this
           # file from GeoServer when it is missing.
-          gdrive_id: 1VqIhB6HrKFDkDnlk1vedcEHhh5fk4f1d
+          gdrive_id: 1nwImymR86Zl7gFauD_EtqTiD9txSQxLo
+          type: file
+
+        - name: tehsil_mws
+          local_path: "{DATA_DIR}/base_layers/tehsil_mws/"
+          source: ""
+          gdrive_folder_id: 1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I
+          type: directory
+
+        - name: basin index
+          aliases:
+              - basins
+              - pan india basins
+          local_path: "{DATA_DIR}/base_layers/basins/pan_india_basins.gpkg"
+          source: ""
+          type: file
+
+        - name: geocoder gazetteer
+          aliases:
+              - geocoder
+              - gazetteer
+          local_path: "{DATA_DIR}/base_layers/geocoder/gazetteer.sqlite"
+          source: ""
+          gdrive_id: 1x9Q3ru-hq572ANKdohkmlQ4rPS-_Pr51
           type: file
 
         - name: MWS Boundaries
@@ -857,11 +890,7 @@ derived_layers:
 
     - name: clip_drought_spei
 
-    - name: forest resistance and resilience to drought
-
     - name: extreme rainfall
-
-    - name: forest resistance and resilience to extreme rainfall
 
     - name: drought sensitivity
 

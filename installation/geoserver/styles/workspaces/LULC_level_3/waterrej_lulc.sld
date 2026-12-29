@@ -21,6 +21,7 @@ http://schemas.opengis.net/sld/1.0.0/StyledLayerDescriptor.xsd" version="1.0.0">
               	<ColorMapEntry color="#FF9371" quantity="10.0" label="Double Cropping" opacity="0.7" />
               	<ColorMapEntry color="#b3561d" quantity="11.0" label="Triple Cropping" opacity="0.7" />
               	<ColorMapEntry color="#eaa4f0" quantity="12.0" label="Shrubs and Scrubs" opacity="0.0" />
+              	<ColorMapEntry color="#38761d" quantity="13.0" label="Trees / Forests" opacity="0.0" />
             </ColorMap>
             
           </RasterSymbolizer>

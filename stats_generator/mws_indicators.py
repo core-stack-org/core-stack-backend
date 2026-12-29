@@ -4,6 +4,7 @@ import pandas as pd
 import pymannkendall as mk
 import numpy as np
 import ast
+from computing.config_loader import resolve_stats_excel_base_dir
 from nrm_app.settings import EXCEL_PATH
 from .utils import fetch_drought_layer_years, get_url
 from rest_framework.response import Response
@@ -228,8 +229,7 @@ def generate_mws_data_for_kyl_filters(
     state_folder = state.replace(" ", "_").upper()
     district_folder = district.replace(" ", "_").upper()
     file_xl_path = os.path.join(
-        EXCEL_PATH,
-        "data/stats_excel_files",
+        str(resolve_stats_excel_base_dir(EXCEL_PATH)),
         state_folder,
         district_folder,
         f"{district}_{block}",
@@ -1935,8 +1935,7 @@ def get_mws_KYL_filter_data(state, district, block, file_type):
     state_folder = state.replace(" ", "_").upper()
     district_folder = district.replace(" ", "_").upper()
     file_xl_path = os.path.join(
-        EXCEL_PATH,
-        "data/stats_excel_files",
+        str(resolve_stats_excel_base_dir(EXCEL_PATH)),
         state_folder,
         district_folder,
         f"{district}_{block}",

@@ -46,6 +46,14 @@ class Command(BaseCommand):
             help="Download the microwatershed layer if it is missing.",
         )
         parser.add_argument(
+            "--ensure-tehsil-mws",
+            action="store_true",
+            help=(
+                "Download precomputed tehsil MWS boundaries from Google Drive into "
+                "base_layers/tehsil_mws if missing."
+            ),
+        )
+        parser.add_argument(
             "--ensure-tehsil-watersheds",
             action="store_true",
             help=(
@@ -84,8 +92,12 @@ class Command(BaseCommand):
             self._print_available_layers()
             return
 
-        if options["force"] and not options["ensure_tehsil_watersheds"]:
-            raise CommandError("--force requires --ensure-tehsil-watersheds.")
+        if options["force"] and not (
+            options["ensure_tehsil_watersheds"] or options["ensure_tehsil_mws"]
+        ):
+            raise CommandError(
+                "--force requires --ensure-tehsil-mws or --ensure-tehsil-watersheds."
+            )
 
         layers = self._selected_layers(options)
         self.stdout.write(f"Setting up local compute layers: {', '.join(layers)}")
@@ -104,6 +116,7 @@ class Command(BaseCommand):
             "ensure_admin_boundary": "admin_boundary",
             "ensure_lulc_rasters": "lulc_rasters",
             "ensure_microwatershed": "microwatershed",
+            "ensure_tehsil_mws": "tehsil_mws",
             "ensure_tehsil_watersheds": "tehsil_watersheds",
             "ensure_village_boundaries": "village_boundaries",
         }

@@ -3,6 +3,7 @@ import json
 import inspect
 import logging
 import os
+import re
 from pathlib import Path
 
 import requests
@@ -210,9 +211,13 @@ from .mws.generate_hydrology_local import (
     generate_hydrology_base_layer as generate_hydrology_base_layer_task,
     generate_hydrology as generate_hydrology_local_task,
     missing_hydrology_base_layers,
+    base_layer_already_done,
+    tehsil_layer_already_done,
 )
 from .mws.et_download import et_download as et_download_task
 from .mws.runoff_gpu import generate_runoff_gpu as generate_runoff_gpu_task
+from .mws.runoff_gpu import runoff_already_done
+from .mws import hydrology_records
 from .mws.mws import mws_layer
 from .mws.mws_centroid import generate_mws_centroid_data
 from .mws.mws_centroid_local_compute import (
@@ -307,6 +312,18 @@ from .farm_boundaries.farm_boundary import (
     update_existing_parquet,
 )
 from .forest_fire.forest_fire_local_compute import generate_forest_fire_local
+from .hazards.drought_sensitivity.drought_rt_re_vector_local import (
+    drought_rt_re_vector_local,
+)
+from .hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local import (
+    forest_fire_rt_re_vector_local,
+)
+from .hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (
+    rainfall_rt_re_vector_local,
+)
+from .hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (
+    high_wind_rt_re_vector_local,
+)
 from .fortnightly_water.water import LAYERS as FORTNIGHTLY_WATER_LAYERS
 from .fortnightly_water.water import generate_fortnightly_water
 from .fortnightly_water.water_vector_local import vectorise_fortnightly_water
@@ -534,6 +551,26 @@ def delete_layer(request):
         return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+# Lowercased SOI names, e.g. "k.v.v.b. puram", "atmakur(m)", "lahul & spiti",
+# or already formatted ("west_champaran"). Starting with a letter or digit
+# means a name can never be "." or "..".
+LOCATION_NAME = re.compile(r"[a-z0-9][a-z0-9 ._&()-]*")
+
+
+def _location_path_error(**names):
+    """Location names become folder and file names, so only allow name characters."""
+    for field, value in names.items():
+        if not LOCATION_NAME.fullmatch(value):
+            return Response(
+                {
+                    "error": f"{field} may only contain letters, digits, spaces"
+                    " and . _ & ( ) -"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+    return None
+
+
 @api_view(["POST"])
 @schema(None)
 def upload_kml(request):
@@ -543,6 +580,8 @@ def upload_kml(request):
         state = req_body.get("state").lower()
         district = req_body.get("district").lower()
         block = req_body.get("block").lower()
+        if error := _location_path_error(state=state, district=district, block=block):
+            return error
         kml_file = request.FILES["file"]
 
         fs = FileSystemStorage(KML_PATH)
@@ -660,6 +699,20 @@ def _generate_tehsil_hydrology(request, is_annual):
                 "Local hydrology clipping must start from start_year=2017 because "
                 "the fortnightly cadence and cumulative G are anchored at 2017-07-01"
             )
+        overwrite = parse_bool(request.data.get("overwrite", False))
+        # A tehsil layer already cut from the current base layers is not queued again
+        # unless overwrite is asked.
+        if not overwrite:
+            done = tehsil_layer_already_done(
+                state=state, district=district, block=block, start_year=start_year,
+                end_year=end_year, is_annual=is_annual,
+            )
+            if done:
+                hydrology_records.log_already_done(
+                    what="hydrology_tehsil", key=done["layer_name"], record_path=done["record"],
+                    created=done["created"], source="api",
+                )
+                return Response(done, status=status.HTTP_200_OK)
         _ensure_local_hydrology_base_layers(start_year, end_year, is_annual)
         task = generate_hydrology_local_task.apply_async(
             kwargs={
@@ -670,7 +723,7 @@ def _generate_tehsil_hydrology(request, is_annual):
                 "end_year": end_year,
                 "is_annual": is_annual,
                 "pan_india": False,
-                "overwrite": parse_bool(request.data.get("overwrite", False)),
+                "overwrite": overwrite,
             },
             queue="nrm",
         )
@@ -707,10 +760,12 @@ def _ensure_local_hydrology_base_layers(start_year, end_year, is_annual):
         if is_annual
         else "/api/v1/pan-india/hydrology_fortnightly/"
     )
-    missing_summary = ", ".join(layer["year_key"] for layer in missing_layers)
+    missing_summary = ", ".join(
+        f"{layer['year_key']} ({layer.get('reason', 'missing')})" for layer in missing_layers
+    )
     raise ValueError(
-        f"Missing Pan-India hydrology {period} base layer(s) for requested "
-        f"year(s): {missing_summary}. Generate the missing base layer(s) first "
+        f"Missing or out-of-date Pan-India hydrology {period} base layer(s) for "
+        f"requested year(s): {missing_summary}. Generate them first "
         f"using {endpoint}; Celery task was not queued."
     )
 
@@ -745,12 +800,26 @@ def _generate_pan_india_hydrology_base_layer(request, is_annual):
             "Hydrology base-layer generation supports one hydrological year "
             "at a time; use end_year=start_year+1"
         )
+    overwrite = parse_bool(request.data.get("overwrite", False))
+    # A base layer already built from the current runoff is not queued again unless
+    # overwrite is asked.
+    if not overwrite:
+        done = base_layer_already_done(
+            start_year=start_year, end_year=end_year, is_annual=is_annual
+        )
+        if done:
+            hydrology_records.log_already_done(
+                what=f"hydrology_base_layer_{'annual' if is_annual else 'fortnightly'}",
+                key=done["year_key"], record_path=done["record"],
+                created=done["created"], source="api",
+            )
+            return Response(done, status=status.HTTP_200_OK)
     task = generate_hydrology_base_layer_task.apply_async(
         kwargs={
             "start_year": start_year,
             "end_year": end_year,
             "is_annual": is_annual,
-            "overwrite": parse_bool(request.data.get("overwrite", False)),
+            "overwrite": overwrite,
         },
         queue=_heavy_queue(),
     )
@@ -835,17 +904,29 @@ def generate_runoff_gpu(request):
 
         tehsil = request.data.get("tehsil") or request.data.get("block")
         pan_india = _get_pan_india_flag(request)
+        overwrite = parse_bool(request.data.get("overwrite", False))
+        request_kwargs = {
+            "state": request.data.get("state"),
+            "district": request.data.get("district"),
+            "tehsil": tehsil,
+            "pan_india": pan_india,
+            "start_date": request.data.get("start_date"),
+            "end_date": request.data.get("end_date"),
+            "start_year": request.data.get("start_year"),
+            "end_year": request.data.get("end_year"),
+        }
+        # Runoff already made by the current method from the current inputs is not queued
+        # again unless overwrite is asked.
+        if not overwrite:
+            done = runoff_already_done(**request_kwargs)
+            if done:
+                hydrology_records.log_already_done(
+                    what="runoff_gpu", key=done["annual_key"], record_path=done["record"],
+                    created=done["created"], source="api",
+                )
+                return Response(done, status=status.HTTP_200_OK)
         task = generate_runoff_gpu_task.apply_async(
-            kwargs={
-                "state": request.data.get("state"),
-                "district": request.data.get("district"),
-                "tehsil": tehsil,
-                "pan_india": pan_india,
-                "start_date": request.data.get("start_date"),
-                "end_date": request.data.get("end_date"),
-                "start_year": request.data.get("start_year"),
-                "end_year": request.data.get("end_year"),
-            },
+            kwargs={**request_kwargs, "overwrite": overwrite},
             queue=_heavy_queue(),
         )
         return Response(
@@ -2258,6 +2339,9 @@ def fes_clart_upload_layer(request):
         gee_account_id = request.data.get("gee_account_id").lower()
         uploaded_file = request.FILES.get("clart_file")
 
+        if error := _location_path_error(state=state, district=district, block=block):
+            return error
+
         if not uploaded_file:
             return Response(
                 {"error": "No file provided"}, status=status.HTTP_400_BAD_REQUEST
@@ -3137,12 +3221,7 @@ def generate_stac_collection(request):
 # STAC catalog read helpers
 # ---------------------------------------------------------------------------
 
-_STAC_ROOT = os.path.join(
-    BASE_DIR,
-    "data",
-    "STAC_specs",
-    "CorestackCatalogs_merged_collection",
-)
+_STAC_ROOT = STACConfig().stac_files_dir
 _TEHSIL = "tehsil_wise"
 
 
@@ -3408,6 +3487,16 @@ def sync_local_layers_to_geoserver(request):
     from computing.pending_geoserver_sync import queue_unsynced_layers
 
     d = request.data
+    swap_stac = (
+        parse_bool(d.get("swap_stac_to_geoserver"))
+        if "swap_stac_to_geoserver" in d and d.get("swap_stac_to_geoserver") is not None
+        else None
+    )
+    upload_stac_to_s3 = (
+        parse_bool(d.get("upload_stac_to_s3"))
+        if "upload_stac_to_s3" in d and d.get("upload_stac_to_s3") is not None
+        else None
+    )
     try:
         summary = queue_unsynced_layers(
             d.get("state"),
@@ -3420,6 +3509,8 @@ def sync_local_layers_to_geoserver(request):
             force=parse_bool(d.get("force", False)),
             sync_boundaries=not parse_bool(d.get("skip_boundaries", False)),
             skip_stac=parse_bool(d.get("skip_stac", True)),
+            swap_stac_to_geoserver=swap_stac,
+            upload_stac_to_s3=upload_stac_to_s3,
         )
     except ValueError as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -3988,6 +4079,93 @@ def generate_forest_fringe(request):
         return Response(
             {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
+
+
+def _enqueue_hazard_rt_re_task(request, task, api_name):
+    """
+    Validate tehsil arguments and enqueue a local hazard Rt/Re class-area task.
+    Accepts optional ``start_year`` and ``end_year`` overrides in request body.
+    """
+    logger.info("Inside %s API.", api_name)
+    try:
+        location = {
+            field: request.data.get(field) for field in ("state", "district", "block")
+        }
+        missing_fields = [field for field, value in location.items() if not value]
+        if missing_fields:
+            return Response(
+                {"Exception": f"Missing required fields: {', '.join(missing_fields)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        kwargs = {
+            field: str(value).strip().lower() for field, value in location.items()
+        }
+        for year_field in ("start_year", "end_year"):
+            if request.data.get(year_field) is not None:
+                # Reject non-integer years with a 400 instead of a 500.
+                try:
+                    kwargs[year_field] = int(request.data.get(year_field))
+                except (TypeError, ValueError):
+                    return Response(
+                        {"Exception": f"{year_field} must be an integer year"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+        task.apply_async(kwargs=kwargs, queue="nrm")
+        return Response(
+            {"Success": f"Successfully initiated {api_name} task"},
+            status=status.HTTP_200_OK,
+        )
+    except Exception as e:
+        logger.exception("Exception in %s api", api_name)
+        return Response(
+            {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_drought_rt_re(request):
+    """Trigger local per-MWS drought resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, drought_rt_re_vector_local, "generate_drought_rt_re"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_forest_fire_rt_re(request):
+    """Trigger local per-MWS forest fire resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, forest_fire_rt_re_vector_local, "generate_forest_fire_rt_re"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_rainfall_rt_re(request):
+    """Trigger local per-MWS extreme rainfall resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, rainfall_rt_re_vector_local, "generate_rainfall_rt_re"
+    )
+
+
+@api_view(["POST"])
+@schema(None)
+@require_local_tehsil_boundaries(default_compute="local")
+@sync_layer_generation_if_enabled
+def generate_high_wind_rt_re(request):
+    """Trigger local per-MWS high wind resistance/resilience time-series generation."""
+    return _enqueue_hazard_rt_re_task(
+        request, high_wind_rt_re_vector_local, "generate_high_wind_rt_re"
+    )
 
 
 @api_view(["POST"])

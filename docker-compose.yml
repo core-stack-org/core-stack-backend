@@ -35,6 +35,7 @@ x-backend-environment: &backend-environment
   APP_ENV_FILE: /app/nrm_app/.env
   DATA_DIR: /var/tmp/core-stack-data
   EXCEL_DIR: /var/tmp/core-stack-data/excel_files
+  CORE_GEOCODER_DB_PATH: ${CORE_GEOCODER_DB_PATH:-/var/tmp/core-stack-data/base_layers/geocoder/gazetteer.sqlite}
 
   DB_NAME: ${DB_NAME:-corestack_db}
   DB_USER: ${DB_USER:-corestack_admin}
@@ -67,7 +68,7 @@ x-backend-environment: &backend-environment
 
   SKIP_ADMIN_BOUNDARY_DOWNLOAD: ${SKIP_ADMIN_BOUNDARY_DOWNLOAD:-0}
   SKIP_BASE_LAYER_DOWNLOAD: ${SKIP_BASE_LAYER_DOWNLOAD:-1}
-  SKIP_TEHSIL_WATERSHEDS: ${SKIP_TEHSIL_WATERSHEDS:-0}
+  SKIP_TEHSIL_MWS_DOWNLOAD: ${SKIP_TEHSIL_MWS_DOWNLOAD:-0}
   SKIP_GEE_CONFIG: ${SKIP_GEE_CONFIG:-0}
   SKIP_GEOSERVER_INIT: ${SKIP_GEOSERVER_INIT:-0}
   SKIP_SEED_DATA: ${SKIP_SEED_DATA:-0}
@@ -242,19 +243,6 @@ services:
     command: ["bash", "/opt/corestack-scripts/as-owner.sh", "bash", "/opt/corestack-scripts/gee-config.sh"]
     restart: "no"
 
-  tehsil-watershed-setup:
-    <<: *backend-service
-    depends_on:
-      database-init:
-        condition: service_completed_successfully
-      geoserver-init:
-        condition: service_completed_successfully
-    environment:
-      <<: *backend-environment
-      DOWNLOAD_TEHSIL_WATERSHEDS_ONLY: "1"
-    command: ["bash", "/opt/corestack-scripts/as-owner.sh", "bash", "/opt/corestack-scripts/download-data.sh"]
-    restart: "no"
-
   backend:
     <<: *backend-service
     restart: unless-stopped
@@ -270,8 +258,6 @@ services:
       gee-config:
         condition: service_completed_successfully
       geoserver-init:
-        condition: service_completed_successfully
-      tehsil-watershed-setup:
         condition: service_completed_successfully
       redis:
         condition: service_healthy

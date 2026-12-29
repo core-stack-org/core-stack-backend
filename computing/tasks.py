@@ -14,6 +14,19 @@ from computing.lulc.v4.temporal_correction.tasks import (  # noqa: F401  (regist
     lulc_temporal_correction_incremental,
     lulc_temporal_correction_six_year,
 )
+# Register local per-MWS hazard resistance/resilience time-series tasks on worker startup.
+from computing.hazards.drought_sensitivity.drought_rt_re_vector_local import (  # noqa: F401
+    drought_rt_re_vector_local,
+)
+from computing.hazards.forestfire_sensitivity.forest_fire_rt_re_vector_local import (  # noqa: F401
+    forest_fire_rt_re_vector_local,
+)
+from computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (  # noqa: F401
+    rainfall_rt_re_vector_local,
+)
+from computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (  # noqa: F401
+    high_wind_rt_re_vector_local,
+)
 from computing.zoi_layers.zoi_local import sync_zoi_ndvi_gee
 
 
@@ -265,8 +278,69 @@ def bulk_generate_layer(
         )
 
 
+@app.task(name="computing.tasks.swap_tehsil_stac_to_geoserver")
+def swap_tehsil_stac_to_geoserver_task(
+    state,
+    district,
+    block,
+    upload_to_s3=None,
+    keep_local_alternate=True,
+):
+    """Swap local-serving STAC data URLs to GeoServer WCS/WFS URLs for a tehsil.
+
+    Queued on ``GEOSERVER_QUEUE`` after ``publish_local_layer`` /
+    ``publish_gee_layer`` tasks for an activated tehsil so the swap runs once
+    layers are published, with zero GeoServer requests.
+    """
+    import os
+    from django.conf import settings
+
+    from computing.STAC_specs.stac_collection import (
+        STACCollectionGenerator,
+        STACConfig,
+        sanitize_text,
+    )
+
+    if upload_to_s3 is None:
+        upload_to_s3 = bool(getattr(settings, "STAC_UPLOAD_TO_S3", False))
+
+    pan_india_cfg = STACConfig.for_local_pan_india()
+    state_s, district_s, block_s = (
+        sanitize_text(x.lower()) for x in (state, district, block)
+    )
+    pan_india_block_dir = os.path.join(
+        pan_india_cfg.stac_files_dir,
+        pan_india_cfg.tehsil_dirname,
+        state_s,
+        district_s,
+        block_s,
+    )
+    cfg = pan_india_cfg if os.path.isdir(pan_india_block_dir) else STACConfig()
+    generator = STACCollectionGenerator(config=cfg)
+    result = generator.swap_tehsil_urls_to_geoserver(
+        state,
+        district,
+        block,
+        upload_to_s3=bool(upload_to_s3),
+        keep_local_alternate=bool(keep_local_alternate),
+        dry_run=False,
+    )
+    logger.info(
+        "STAC URL swap for %s/%s/%s: swapped=%d already_geoserver=%d skipped=%d s3_synced=%s",
+        state,
+        district,
+        block,
+        len(result["swapped"]),
+        result["already_geoserver"],
+        len(result["skipped"]),
+        result["s3_synced"],
+    )
+    return result
+
+
 __all__ = ["bulk_generate_layer",
            "sync_unsynced_local_layers",
+           "swap_tehsil_stac_to_geoserver_task",
            "generate_stac_collection_task",
            "et_download",
            "generate_hydrology",

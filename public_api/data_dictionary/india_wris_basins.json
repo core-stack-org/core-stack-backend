@@ -1,0 +1,537 @@
+{
+  "source": "India-WRIS / Central Water Commission (CWC) River Basin & Sub-Basin Codification",
+  "basins": {
+    "01": {
+      "name": "Indus (Up to border)",
+      "aliases": ["Indus", "Indus Basin", "Indus River Basin", "Area of Inland Drainage in Rajasthan"],
+      "sub_basins": {
+        "BAM": {
+          "name": "Barmer",
+          "aliases": ["Barmer Inland Drainage"]
+        },
+        "BEA": {
+          "name": "Beas",
+          "aliases": ["Bias"]
+        },
+        "CHA": {
+          "name": "Chautang and others",
+          "aliases": ["Chautang"]
+        },
+        "CHE": {
+          "name": "Chenab",
+          "aliases": ["Chandrabhaga"]
+        },
+        "CHR": {
+          "name": "Churu",
+          "aliases": ["Churu Inland Drainage"]
+        },
+        "GHO": {
+          "name": "Ghaghar and others",
+          "aliases": ["Ghaghar", "Ghaggar", "Ghagghar", "Ghaggar and others"]
+        },
+        "GIL": {
+          "name": "Gilgit",
+          "aliases": []
+        },
+        "INL": {
+          "name": "Indus Lower",
+          "aliases": []
+        },
+        "INU": {
+          "name": "Indus Upper",
+          "aliases": []
+        },
+        "JHE": {
+          "name": "Jhelum",
+          "aliases": ["Jehlum"]
+        },
+        "RAV": {
+          "name": "Ravi",
+          "aliases": []
+        },
+        "SHY": {
+          "name": "Shyok",
+          "aliases": []
+        },
+        "SUL": {
+          "name": "Sutlej Lower",
+          "aliases": ["Satluj Lower", "Lower Sutlej", "Lower Satluj"]
+        },
+        "SUU": {
+          "name": "Sutlej Upper",
+          "aliases": ["Satluj Upper", "Upper Sutlej", "Upper Satluj"]
+        }
+      }
+    },
+    "2A": {
+      "name": "Ganga",
+      "aliases": ["Ganges", "Ganga Basin", "Ganges Basin"],
+      "sub_basins": {
+        "ARA": {
+          "name": "Above Ramganga Confluence",
+          "aliases": ["Upper Ganga", "Ganga Above Ramganga Confluence"]
+        },
+        "BAN": {
+          "name": "Banas",
+          "aliases": ["Banas Rajasthan"]
+        },
+        "BHG": {
+          "name": "Bhagirathi and others",
+          "aliases": ["Bhagirathi", "Hooghly", "Hugli", "Lower Ganga"]
+        },
+        "CHL": {
+          "name": "Chambal Lower",
+          "aliases": ["Lower Chambal"]
+        },
+        "CHU": {
+          "name": "Chambal Upper",
+          "aliases": ["Upper Chambal"]
+        },
+        "DAM": {
+          "name": "Damodar",
+          "aliases": []
+        },
+        "GAN": {
+          "name": "Gandak and others",
+          "aliases": ["Gandak", "Burhi Gandak"]
+        },
+        "GHA": {
+          "name": "Ghaghara",
+          "aliases": ["Ghaghra", "Gogra", "Saryu", "Sarayu", "Sharda"]
+        },
+        "GHG": {
+          "name": "Ghaghara Confluence to Gomti Confluence",
+          "aliases": ["Ghaghra to Gomti", "Ghaghara to Gomti"]
+        },
+        "GOM": {
+          "name": "Gomti",
+          "aliases": ["Gomati"]
+        },
+        "KAS": {
+          "name": "Kali Sindh and others up to Confluence with Parbati",
+          "aliases": ["Kali Sindh", "Kalisindh", "Parbati", "Kali Sindh and others"]
+        },
+        "KOS": {
+          "name": "Kosi",
+          "aliases": ["Koshi"]
+        },
+        "RAM": {
+          "name": "Ramganga",
+          "aliases": ["Ram Ganga"]
+        },
+        "SON": {
+          "name": "Sone",
+          "aliases": ["Son"]
+        },
+        "TON": {
+          "name": "Tons",
+          "aliases": ["Tamsa"]
+        },
+        "UGO": {
+          "name": "Upstream of Gomti Confluence to Muzaffarnagar",
+          "aliases": ["Upstream of Gomti Confluence", "Ganga Middle"]
+        },
+        "YAL": {
+          "name": "Yamuna Lower",
+          "aliases": ["Lower Yamuna", "Betwa", "Ken", "Sindh"]
+        },
+        "YAM": {
+          "name": "Yamuna Middle",
+          "aliases": ["Middle Yamuna"]
+        },
+        "YAU": {
+          "name": "Yamuna Upper",
+          "aliases": ["Upper Yamuna"]
+        }
+      }
+    },
+    "2B": {
+      "name": "Brahmaputra",
+      "aliases": ["Brahmaputra Basin", "Bramhaputra"],
+      "sub_basins": {
+        "BRL": {
+          "name": "Brahmaputra Lower",
+          "aliases": ["Lower Brahmaputra", "Teesta", "Tista", "Manas"]
+        },
+        "BRU": {
+          "name": "Brahmaputra Upper",
+          "aliases": ["Upper Brahmaputra", "Subansiri", "Lohit", "Siang", "Dibang"]
+        }
+      }
+    },
+    "2C": {
+      "name": "Barak and Others",
+      "aliases": ["Barak", "Barak and Others Basin", "Meghna"],
+      "sub_basins": {
+        "BAR": {
+          "name": "Barak",
+          "aliases": ["Barak Sub-Basin"]
+        },
+        "KYN": {
+          "name": "Kynchiang and other South Flowing Rivers",
+          "aliases": ["Kynchiang", "Kynshi", "South Flowing Rivers Meghalaya"]
+        },
+        "NAO": {
+          "name": "Naochhara and others",
+          "aliases": ["Naochhara", "Gumti", "Gomti Tripura"]
+        }
+      }
+    },
+    "03": {
+      "name": "Godavari",
+      "aliases": ["Godavari Basin", "Godawari"],
+      "sub_basins": {
+        "GDL": {
+          "name": "Godavari Lower",
+          "aliases": ["Lower Godavari", "Sabari", "Sileru"]
+        },
+        "GDM": {
+          "name": "Godavari Middle",
+          "aliases": ["Middle Godavari"]
+        },
+        "GDU": {
+          "name": "Godavari Upper",
+          "aliases": ["Upper Godavari"]
+        },
+        "IND": {
+          "name": "Indravati",
+          "aliases": ["Indrawati"]
+        },
+        "MAJ": {
+          "name": "Manjra",
+          "aliases": ["Manjira", "Manjeera"]
+        },
+        "PRA": {
+          "name": "Pranhita and others",
+          "aliases": ["Pranhita", "Pranahita"]
+        },
+        "WAR": {
+          "name": "Wardha",
+          "aliases": ["Penganga", "Painganga"]
+        },
+        "WEI": {
+          "name": "Weinganga",
+          "aliases": ["Wainganga"]
+        }
+      }
+    },
+    "04": {
+      "name": "Krishna",
+      "aliases": ["Krishna Basin"],
+      "sub_basins": {
+        "BHL": {
+          "name": "Bhima Lower",
+          "aliases": ["Lower Bhima"]
+        },
+        "BHU": {
+          "name": "Bhima Upper",
+          "aliases": ["Upper Bhima"]
+        },
+        "KRL": {
+          "name": "Krishna Lower",
+          "aliases": ["Lower Krishna", "Musi", "Munneru"]
+        },
+        "KRM": {
+          "name": "Krishna Middle",
+          "aliases": ["Middle Krishna"]
+        },
+        "KRU": {
+          "name": "Krishna Upper",
+          "aliases": ["Upper Krishna", "Ghataprabha", "Malaprabha", "Koyna"]
+        },
+        "TUL": {
+          "name": "Tungabhadra Lower",
+          "aliases": ["Lower Tungabhadra", "Hagari", "Vedavathi"]
+        },
+        "TUU": {
+          "name": "Tungabhadra Upper",
+          "aliases": ["Upper Tungabhadra", "Tunga", "Bhadra"]
+        }
+      }
+    },
+    "05": {
+      "name": "Cauvery",
+      "aliases": ["Kaveri", "Cauvery Basin", "Kaveri Basin"],
+      "sub_basins": {
+        "CAL": {
+          "name": "Cauvery Lower",
+          "aliases": ["Kaveri Lower", "Lower Cauvery", "Lower Kaveri"]
+        },
+        "CAM": {
+          "name": "Cauvery Middle",
+          "aliases": ["Kaveri Middle", "Middle Cauvery", "Middle Kaveri", "Kabini", "Bhavani", "Noyyal", "Amaravathi"]
+        },
+        "CAU": {
+          "name": "Cauvery Upper",
+          "aliases": ["Kaveri Upper", "Upper Cauvery", "Upper Kaveri", "Hemavati"]
+        }
+      }
+    },
+    "06": {
+      "name": "Subarnarekha",
+      "aliases": ["Subernarekha", "Swarnarekha", "Subarnarekha Basin"],
+      "sub_basins": {
+        "SUB": {
+          "name": "Subarnarekha",
+          "aliases": ["Subernarekha", "Swarnarekha"]
+        }
+      }
+    },
+    "07": {
+      "name": "Brahmani and Baitarni",
+      "aliases": ["Brahmani and Baitarani", "Brahmani Baitarni", "Brahmani Baitarani"],
+      "sub_basins": {
+        "BAI": {
+          "name": "Baitarni",
+          "aliases": ["Baitarani"]
+        },
+        "BRA": {
+          "name": "Brahmani",
+          "aliases": ["South Koel", "Sankh"]
+        }
+      }
+    },
+    "08": {
+      "name": "Mahanadi",
+      "aliases": ["Mahanadi Basin"],
+      "sub_basins": {
+        "MAL": {
+          "name": "Mahanadi Lower",
+          "aliases": ["Lower Mahanadi", "Tel", "Ong"]
+        },
+        "MAM": {
+          "name": "Mahanadi Middle",
+          "aliases": ["Middle Mahanadi", "Hasdeo", "Ib", "Mand"]
+        },
+        "MAU": {
+          "name": "Mahanadi Upper",
+          "aliases": ["Upper Mahanadi", "Seonath", "Shivnath"]
+        }
+      }
+    },
+    "09": {
+      "name": "Pennar",
+      "aliases": ["Penna", "Penner", "Penneru", "Pennar Basin"],
+      "sub_basins": {
+        "PEL": {
+          "name": "Pennar Lower",
+          "aliases": ["Penna Lower", "Penner Lower", "Lower Pennar", "Lower Penna"]
+        },
+        "PEU": {
+          "name": "Pennar Upper",
+          "aliases": ["Penna Upper", "Penner Upper", "Upper Pennar", "Upper Penna"]
+        }
+      }
+    },
+    "10": {
+      "name": "Mahi",
+      "aliases": ["Mahi Basin"],
+      "sub_basins": {
+        "MHL": {
+          "name": "Mahi Lower",
+          "aliases": ["Lower Mahi"]
+        },
+        "MHU": {
+          "name": "Mahi Upper",
+          "aliases": ["Upper Mahi", "Som", "Anas"]
+        }
+      }
+    },
+    "11": {
+      "name": "Sabarmati",
+      "aliases": ["Sabarmati Basin"],
+      "sub_basins": {
+        "SAL": {
+          "name": "Sabarmati Lower",
+          "aliases": ["Lower Sabarmati"]
+        },
+        "SAU": {
+          "name": "Sabarmati Upper",
+          "aliases": ["Upper Sabarmati", "Hathmati", "Watrak"]
+        }
+      }
+    },
+    "12": {
+      "name": "Narmada",
+      "aliases": ["Narbada", "Narmada Basin"],
+      "sub_basins": {
+        "NAL": {
+          "name": "Narmada Lower",
+          "aliases": ["Lower Narmada", "Narbada Lower"]
+        },
+        "NAM": {
+          "name": "Narmada Middle",
+          "aliases": ["Middle Narmada", "Narbada Middle"]
+        },
+        "NAU": {
+          "name": "Narmada Upper",
+          "aliases": ["Upper Narmada", "Narbada Upper"]
+        }
+      }
+    },
+    "13": {
+      "name": "Tapi",
+      "aliases": ["Tapti", "Tapi Basin", "Tapti Basin"],
+      "sub_basins": {
+        "TAL": {
+          "name": "Tapi Lower",
+          "aliases": ["Tapti Lower", "Lower Tapi", "Lower Tapti"]
+        },
+        "TAM": {
+          "name": "Tapi Middle",
+          "aliases": ["Tapti Middle", "Middle Tapi", "Middle Tapti", "Girna"]
+        },
+        "TAU": {
+          "name": "Tapi Upper",
+          "aliases": ["Tapti Upper", "Upper Tapi", "Upper Tapti", "Purna"]
+        }
+      }
+    },
+    "14": {
+      "name": "West Flowing Rivers South of Tapi",
+      "aliases": ["WFR South of Tapi", "West Flowing Rivers from Tapi to Tadri", "West Flowing Rivers from Tadri to Kanyakumari", "Konkan and Malabar"],
+      "sub_basins": {
+        "BHT": {
+          "name": "Bhatsol and others",
+          "aliases": ["Bhatsol", "Ulhas", "Damanganga", "Daman Ganga", "Vaitarna"]
+        },
+        "NET": {
+          "name": "Netravati and others",
+          "aliases": ["Netravati", "Nethravathi", "Sharavathi", "Sharavati"]
+        },
+        "PAR": {
+          "name": "Periyar and others",
+          "aliases": ["Periyar", "Pampa", "Muvattupuzha", "Kallada"]
+        },
+        "VAR": {
+          "name": "Varrar and others",
+          "aliases": ["Varrar", "Bharathapuzha", "Ponnani", "Chaliyar"]
+        },
+        "VAS": {
+          "name": "Vasishti and others",
+          "aliases": ["Vasishti", "Savitri", "Mandovi", "Zuari", "Kali"]
+        }
+      }
+    },
+    "15": {
+      "name": "East Flowing Rivers between Mahanadi and Godavari",
+      "aliases": ["EFR between Mahanadi and Godavari", "East Flowing Rivers between Mahanadi and Pennar", "Mahanadi to Godavari"],
+      "sub_basins": {
+        "NAG": {
+          "name": "Nagavali and others",
+          "aliases": ["Nagavali", "Nagavalli", "Nagvati", "Sarada"]
+        },
+        "VAM": {
+          "name": "Vamsadhara and others",
+          "aliases": ["Vamsadhara", "Vansadhara", "Rushikulya"]
+        }
+      }
+    },
+    "16": {
+      "name": "East Flowing Rivers between Godavari and Krishna",
+      "aliases": ["EFR between Godavari and Krishna", "Godavari to Krishna"],
+      "sub_basins": {
+        "GTK": {
+          "name": "East Flowing Rivers between Godavari and Krishna",
+          "aliases": ["Godavari to Krishna", "Tammileru", "Budameru"]
+        }
+      }
+    },
+    "17": {
+      "name": "East Flowing Rivers between Krishna and Pennar",
+      "aliases": ["EFR between Krishna and Pennar", "Krishna to Pennar"],
+      "sub_basins": {
+        "KTP": {
+          "name": "East Flowing Rivers between Krishna and Pennar",
+          "aliases": ["Krishna to Pennar", "Gundlakamma", "Musi Andhra"]
+        }
+      }
+    },
+    "18": {
+      "name": "East Flowing Rivers between Pennar and Cauvery",
+      "aliases": ["EFR between Pennar and Cauvery", "Pennar to Cauvery"],
+      "sub_basins": {
+        "PAL": {
+          "name": "Palar and others",
+          "aliases": ["Palar", "Swarnamukhi", "Araniar"]
+        },
+        "PON": {
+          "name": "Ponnaiyar and others",
+          "aliases": ["Ponnaiyar", "Thenpennai", "South Pennar", "Vellar"]
+        }
+      }
+    },
+    "19": {
+      "name": "East Flowing Rivers South of Cauvery",
+      "aliases": ["EFR South of Cauvery", "East Flowing Rivers between Cauvery and Kanyakumari"],
+      "sub_basins": {
+        "PAM": {
+          "name": "Pamba and others",
+          "aliases": ["Pambar", "Pambar and others", "Vaigai"]
+        },
+        "VAI": {
+          "name": "Vaippar and others",
+          "aliases": ["Vaippar", "Tamirabarani", "Thamirabarani", "Gundar"]
+        }
+      }
+    },
+    "20": {
+      "name": "West Flowing Rivers of Kutch and Saurashtra including Luni",
+      "aliases": ["WFR of Kutch and Saurashtra", "Kutch and Saurashtra", "Saurashtra and Kutch", "Luni Basin"],
+      "sub_basins": {
+        "BHA": {
+          "name": "Bhadar and other West Flowing Rivers",
+          "aliases": ["Bhadar", "Bhadar and others"]
+        },
+        "LUL": {
+          "name": "Luni Lower",
+          "aliases": ["Lower Luni"]
+        },
+        "LUU": {
+          "name": "Luni Upper",
+          "aliases": ["Upper Luni"]
+        },
+        "RAN": {
+          "name": "Drainage of Rann",
+          "aliases": ["Rann", "Rann of Kutch", "Kutch"]
+        },
+        "SAR": {
+          "name": "Saraswati",
+          "aliases": ["Saraswati Gujarat", "Banas Gujarat", "Rupen"]
+        },
+        "SHE": {
+          "name": "Shetrunji and other East Flowing Rivers",
+          "aliases": ["Shetrunji", "Shetranjuli", "Shetranjuli and other east flowing rivers"]
+        }
+      }
+    },
+    "21": {
+      "name": "Minor Rivers Draining into Bangladesh",
+      "aliases": ["Minor Rivers Bangladesh", "Minor Rivers Draining into Bangladesh and Myanmar"],
+      "sub_basins": {
+        "KPO": {
+          "name": "Karnaphuli and others",
+          "aliases": ["Karnaphuli", "Karnafuli"]
+        },
+        "MHO": {
+          "name": "Muhury and others",
+          "aliases": ["Muhury", "Muhuri", "Feni"]
+        }
+      }
+    },
+    "22": {
+      "name": "Minor Rivers Draining into Myanmar",
+      "aliases": ["Minor Rivers Myanmar"],
+      "sub_basins": {
+        "IMP": {
+          "name": "Imphal and others",
+          "aliases": ["Imphal", "Manipur", "Chindwin"]
+        },
+        "MAN": {
+          "name": "Mangpui Lui and others",
+          "aliases": ["Mangpui Lui", "Mengpui Lui", "Kaladan", "Chhimtuipui"]
+        }
+      }
+    }
+  }
+}

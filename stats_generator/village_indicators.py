@@ -2,6 +2,7 @@ import os
 import json
 from rest_framework.response import Response
 import pandas as pd
+from computing.config_loader import resolve_stats_excel_base_dir
 from nrm_app.settings import EXCEL_PATH
 from django.http import HttpResponse
 from rest_framework import status
@@ -446,8 +447,7 @@ def get_generate_filter_data_village(state, district, block, regenerate=0):
     district_folder = district.replace(" ", "_").upper()
 
     file_xl_path = os.path.join(
-        EXCEL_PATH,
-        "data/stats_excel_files",
+        str(resolve_stats_excel_base_dir(EXCEL_PATH)),
         state_folder,
         district_folder,
         f"{district}_{block}",

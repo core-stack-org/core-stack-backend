@@ -30,15 +30,16 @@ from computing.config_loader import (
 )
 from computing.hazards.hazard_class_area_local import (
     RESISTANCE_RESILIENCE_METRICS,
-    compute_yearly_class_areas_for_watersheds,
+    compute_yearly_class_areas_for_micro_watersheds,
 )
 from computing.local_compute_helper import (
-    PRECOMPUTED_TEHSIL_WATERSHED_DIR,
+    PRECOMPUTED_TEHSIL_WATERSHED_DIR as PRECOMPUTED_TEHSIL_MICRO_WATERSHED_DIR,
     build_output_vector_path,
     get_roi,
     queue_local_vector_for_geoserver,
     write_vector_output,
 )
+from computing.models import Dataset
 from computing.utils import save_layer_info_to_db
 from utilities.gee_utils import valid_gee_text
 
@@ -100,6 +101,58 @@ HAZARD_CONFIGS = {
 }
 
 
+def _save_hazard_layer_metadata(
+    config,
+    state,
+    district,
+    block,
+    layer_name,
+    asset_id,
+    start_year,
+    end_year,
+):
+    """
+    Persist the ``Layer`` row for a locally generated tehsil hazard GPKG.
+
+    If the local ``Dataset`` table does not yet have a seed row for
+    ``config.dataset_name``, create it once (vector layer in the hazard's
+    GeoServer workspace) and retry so bulk runs do not crash on a fresh DB.
+    """
+    save_kwargs = {
+        "state": state,
+        "district": district,
+        "block": block,
+        "layer_name": layer_name,
+        "asset_id": asset_id,
+        "dataset_name": config.dataset_name,
+        "misc": {
+            "start_year": start_year,
+            "end_year": end_year,
+            "is_generated_locally": True,
+        },
+        "algorithm": config.algorithm,
+        "algorithm_version": "local-1.0",
+    }
+    try:
+        return save_layer_info_to_db(**save_kwargs)
+    except Dataset.DoesNotExist:
+        # Auto-seed the Dataset row locally when running before manual DB seeding.
+        logger.info(
+            "Dataset '%s' missing in local DB; creating vector Dataset row for workspace '%s'.",
+            config.dataset_name,
+            config.geoserver_workspace,
+        )
+        Dataset.objects.get_or_create(
+            name=config.dataset_name,
+            defaults={
+                "layer_type": "vector",
+                "workspace": config.geoserver_workspace,
+                "is_active": True,
+            },
+        )
+        return save_layer_info_to_db(**save_kwargs)
+
+
 def run_hazard_rt_re_vector_local(
     hazard,
     state=None,
@@ -110,9 +163,9 @@ def run_hazard_rt_re_vector_local(
     asset_suffix=None,
     roi=None,
     raster_path=None,
-    precomputed_roi_dir=PRECOMPUTED_TEHSIL_WATERSHED_DIR,
+    precomputed_roi_dir=PRECOMPUTED_TEHSIL_MICRO_WATERSHED_DIR,
     push_to_geoserver=True,
-    sync_layer_metadata=False,
+    sync_layer_metadata=True,
 ):
     """
     Writes one GPKG per tehsil (or custom ROI) with yearly class areas per MWS
@@ -132,7 +185,7 @@ def run_hazard_rt_re_vector_local(
         block = str(block).strip().lower()
 
     # Tehsil MWS when state/district/block are given, else the custom ROI file.
-    asset_suffix, watersheds_gdf = get_roi(
+    asset_suffix, micro_watersheds_gdf = get_roi(
         asset_suffix,
         block,
         district,
@@ -146,9 +199,9 @@ def run_hazard_rt_re_vector_local(
     raster_paths = [str(raster_path or config.raster_path)]
     logger.info("Using %s Rt/Re raster: %s", hazard, raster_paths[0])
 
-    # Core step: ha per class per year for each MWS.
-    result_gdf = compute_yearly_class_areas_for_watersheds(
-        watersheds_gdf=watersheds_gdf,
+    # Core step: ha per class per year for each micro-watershed.
+    result_gdf = compute_yearly_class_areas_for_micro_watersheds(
+        micro_watersheds_gdf=micro_watersheds_gdf,
         raster_paths=raster_paths,
         metrics=RESISTANCE_RESILIENCE_METRICS,
         start_year=start_year,
@@ -174,23 +227,19 @@ def run_hazard_rt_re_vector_local(
     )
     logger.info("Saved %s Rt/Re vector: %s", hazard, asset_id)
 
-    # Layer row in the DB (needs a Dataset row named config.dataset_name).
+    # Persist the Layer row in Postgres so bulk skip_existing and pending
+    # GeoServer sync track this tehsil across all-India runs.
     layer_id = None
     if sync_layer_metadata and state and district and block:
-        layer_id = save_layer_info_to_db(
+        layer_id = _save_hazard_layer_metadata(
+            config=config,
             state=state,
             district=district,
             block=block,
             layer_name=layer_name,
             asset_id=asset_id,
-            dataset_name=config.dataset_name,
-            misc={
-                "start_year": start_year,
-                "end_year": end_year,
-                "is_generated_locally": True,
-            },
-            algorithm=config.algorithm,
-            algorithm_version="local-1.0",
+            start_year=start_year,
+            end_year=end_year,
         )
 
     if not push_to_geoserver:
