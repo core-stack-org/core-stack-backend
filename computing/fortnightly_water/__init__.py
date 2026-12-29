@@ -1,3 +1,4 @@
+from .common import run_fortnightly_water_pipeline
 from .water import (
     generate_fortnightly_water,
     lulc_water_mask,
@@ -14,6 +15,7 @@ from .water_vector_local import (
 )
 
 __all__ = [
+    "run_fortnightly_water_pipeline",
     "generate_fortnightly_water",
     "vectorise_fortnightly_water",
     "generate_fortnightly_water_vector",

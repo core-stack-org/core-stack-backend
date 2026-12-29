@@ -12,6 +12,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from shapely.geometry import box
 
 from computing import api
+from computing.fortnightly_water.common import run_fortnightly_water_pipeline
 from computing.fortnightly_water.water import (
     DATASET_NAME,
     FORTNIGHT_EPOCH,
@@ -134,25 +135,18 @@ class FortnightlyWaterTests(SimpleTestCase):
 
     def test_registered_in_gee_and_local_task_registries(self):
         self.assertIs(
-            GEE_TASK_REGISTRY["generate_fortnightly_water"], generate_fortnightly_water
+            GEE_TASK_REGISTRY["generate_fortnightly_water"],
+            run_fortnightly_water_pipeline,
         )
         self.assertIs(
-            GEE_TASK_REGISTRY["fortnightly_water"], generate_fortnightly_water
+            GEE_TASK_REGISTRY["fortnightly_water"], run_fortnightly_water_pipeline
         )
         self.assertIs(
             LOCAL_TASK_REGISTRY["generate_fortnightly_water"],
-            generate_fortnightly_water,
+            run_fortnightly_water_pipeline,
         )
         self.assertIs(
-            LOCAL_TASK_REGISTRY["fortnightly_water"], generate_fortnightly_water
-        )
-        self.assertIs(
-            LOCAL_TASK_REGISTRY["vectorise_fortnightly_water"],
-            vectorise_fortnightly_water,
-        )
-        self.assertIs(
-            LOCAL_TASK_REGISTRY["fortnightly_water_vector"],
-            vectorise_fortnightly_water,
+            LOCAL_TASK_REGISTRY["fortnightly_water"], run_fortnightly_water_pipeline
         )
 
     def test_band_name_to_column_mapping(self):
@@ -498,9 +492,52 @@ class FortnightlyWaterTests(SimpleTestCase):
                 self.assertEqual(Path(out), dest)
                 self.assertEqual(dest.read_bytes(), b"tif-bytes")
 
-    def test_api_dispatches_task_for_local_and_gee_compute(self):
+    @patch(
+        "computing.fortnightly_water.common.vectorise_fortnightly_water",
+        return_value=True,
+    )
+    @patch(
+        "computing.fortnightly_water.common.generate_fortnightly_water",
+        return_value=["/tmp/fw_2023_2024.tif", "/tmp/fw_2024_2025.tif"],
+    )
+    def test_common_pipeline_runs_gee_download_then_vectorization(
+        self, mock_step1, mock_step2
+    ):
+        ok = run_fortnightly_water_pipeline(
+            state="Jharkhand",
+            district="Dumka",
+            block="Masalia",
+            start_year=2023,
+            end_year=2024,
+            gee_account_id=7,
+        )
+        self.assertTrue(ok)
+        mock_step1.assert_called_once()
+        mock_step2.assert_called_once()
+        self.assertEqual(
+            mock_step2.call_args.kwargs["raster_paths"],
+            ["/tmp/fw_2023_2024.tif", "/tmp/fw_2024_2025.tif"],
+        )
+
+        # Custom ROI without swb_vector_path returns downloaded rasters without calling vectorization
+        mock_step1.reset_mock()
+        mock_step2.reset_mock()
+        roi_out = run_fortnightly_water_pipeline(
+            bbox=[88.0, 26.0, 88.2, 26.2],
+            asset_suffix="custom_roi",
+            start_year=2023,
+            end_year=2023,
+            gee_account_id=7,
+        )
+        self.assertEqual(
+            roi_out, ["/tmp/fw_2023_2024.tif", "/tmp/fw_2024_2025.tif"]
+        )
+        mock_step1.assert_called_once()
+        mock_step2.assert_not_called()
+
+    def test_api_dispatches_common_pipeline_for_local_and_gee_compute(self):
         with patch(
-            "computing.api.generate_fortnightly_water.apply_async"
+            "computing.api.run_fortnightly_water_pipeline.apply_async"
         ) as mock_async:
             response = _post(
                 api.fortnightly_water,
@@ -562,24 +599,3 @@ class FortnightlyWaterTests(SimpleTestCase):
             {"state": "s", "district": "d", "block": "b"},
         )
         self.assertEqual(res_no_dates.status_code, 400)
-
-    def test_vector_api_dispatches_vectorise_fortnightly_water(self):
-        with patch(
-            "computing.api.vectorise_fortnightly_water.apply_async"
-        ) as mock_vec_async:
-            res = _post(
-                api.fortnightly_water_vector,
-                {
-                    "state": "Jharkhand",
-                    "district": "Dumka",
-                    "block": "Masalia",
-                    "start_year": "2023",
-                    "end_year": "2024",
-                },
-            )
-            self.assertEqual(res.status_code, 200)
-            kwargs = mock_vec_async.call_args.kwargs["kwargs"]
-            self.assertEqual(kwargs["state"], "jharkhand")
-            self.assertEqual(kwargs["district"], "dumka")
-            self.assertEqual(kwargs["block"], "masalia")
-            self.assertIs(kwargs["use_lulc_water_mask"], False)
