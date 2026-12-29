@@ -15,6 +15,8 @@ EXTRACT="$DATA_DIR/.admin-boundary-extract"
 FILE_ID="${ADMIN_BOUNDARY_GDRIVE_ID:-1nwImymR86Zl7gFauD_EtqTiD9txSQxLo}"
 TEHSIL_MWS_DIR="$DATA_DIR/base_layers/tehsil_mws"
 TEHSIL_MWS_FOLDER_ID="${TEHSIL_MWS_GDRIVE_FOLDER_ID:-1a88TsSH3wX16TXRgSnBNILyXj6DIuD6I}"
+GEOCODER_DB_PATH="${CORE_GEOCODER_DB_PATH:-$DATA_DIR/base_layers/geocoder/gazetteer.sqlite}"
+GEOCODER_GDRIVE_ID="${CORE_GEOCODER_GDRIVE_ID:-1x9Q3ru-hq572ANKdohkmlQ4rPS-_Pr51}"
 
 admin_boundary_ready() {
     [ -f "$ADMIN_DIR/input/soi_tehsil.geojson" ] \
@@ -280,10 +282,34 @@ download_local_compute_layers() {
     echo "Local compute layers ready under $DATA_DIR"
 }
 
+download_geocoder_db() {
+    if [ "${SKIP_GEOCODER_DOWNLOAD:-0}" = "1" ] || [ "${SKIP_LAYER_SETUP:-0}" = "1" ]; then
+        echo "Skipping geocoder gazetteer download (SKIP_GEOCODER_DOWNLOAD=1)."
+        return 0
+    fi
+
+    if [ "${FORCE_DATA_DOWNLOAD:-0}" != "1" ] && [ -s "$GEOCODER_DB_PATH" ]; then
+        echo "Geocoder gazetteer already present at $GEOCODER_DB_PATH"
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$GEOCODER_DB_PATH")"
+    echo "Downloading core-geocoder gazetteer into $GEOCODER_DB_PATH ..."
+    if command -v core-geocoder >/dev/null 2>&1; then
+        core-geocoder download --output "$GEOCODER_DB_PATH" --force \
+            || core-geocoder download --gdrive-id "$GEOCODER_GDRIVE_ID" --output "$GEOCODER_DB_PATH" --force
+    else
+        echo "WARNING: core-geocoder CLI not installed; skipping gazetteer download."
+        return 0
+    fi
+    echo "Geocoder gazetteer ready at $GEOCODER_DB_PATH"
+}
+
 mkdir -p "$DATA_DIR"
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     download_admin_boundary
     download_tehsil_mws
+    download_geocoder_db
     download_local_compute_layers
 fi

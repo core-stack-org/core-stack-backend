@@ -17,6 +17,7 @@ from pathlib import Path
 
 import environ
 from corsheaders.defaults import default_headers
+from django.core.exceptions import ImproperlyConfigured
 
 env = environ.Env()
 ENV_FILE = Path(__file__).resolve().parent / ".env"
@@ -412,6 +413,11 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        "users": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
         "stats_generator": {
             "handlers": ["console"],
             "level": "INFO",
@@ -429,6 +435,19 @@ ASK_CORESTACK_API_URL = env(
 ).rstrip("/")
 ASK_CORESTACK_API_KEY = env("ASK_CORESTACK_API_KEY", default="")
 ASK_CORESTACK_USER_ID = env("ASK_CORESTACK_USER_ID", default="tehsil-report")
+
+# Services that may verify user tokens at /api/v1/auth/verify/, as
+# "name=key,name=key" (e.g. "seft=<key>"). Empty: the endpoint refuses everyone.
+try:
+    PLATFORM_KEYS = {
+        name.strip(): key.strip()
+        for name, key in env.dict("PLATFORM_KEYS", default={}).items()
+    }
+except ValueError:
+    # "from None" keeps the keys out of the traceback
+    raise ImproperlyConfigured(
+        "PLATFORM_KEYS must be name=key,name=key (e.g. seft=<key>)"
+    ) from None
 
 # MARK: Email Settings
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"

@@ -60,6 +60,14 @@ from .swagger_schemas import (
     batch_mws_by_latlon_schema_v2,
     village_by_latlon_schema_v2,
     batch_village_by_latlon_schema_v2,
+    geocode_schema_v2,
+    batch_geocode_schema_v2,
+)
+from .geocoder_service import (
+    GeocoderUnavailableError,
+    geocode_batch_locations,
+    geocode_single_location,
+    parse_geocode_limit,
 )
 from .batch_lookup import (
     batch_lookup_admin_by_latlon,
@@ -895,6 +903,97 @@ def _v2_batch_json_response(payload):
     response.accepted_media_type = "application/json"
     response.renderer_context = {}
     return response
+
+
+@swagger_auto_schema(**geocode_schema_v2)
+@swagger_auto_schema(**batch_geocode_schema_v2)
+@api_security_check(auth_type="API_key", allowed_methods=["GET", "POST"])
+def geocode_v2(request):
+    """
+    Resolve Indian administrative locations (State/District/Tehsil/Panchayat/Village)
+    into canonical CoRE Stack SOI, Census 2011, and LGD codes + interior (lat, lon).
+    Supports GET (single) and POST (batch, up to 500 locations).
+    """
+    try:
+        if request.method == "POST":
+            body = request.data if isinstance(request.data, dict) else None
+            if body is None:
+                return _error_response(
+                    "Request body must be a JSON object.",
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                payload = geocode_batch_locations(body)
+            except ValueError as exc:
+                return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+            except GeocoderUnavailableError as exc:
+                return _error_response(
+                    str(exc),
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    code="GEOCODER_UNAVAILABLE",
+                )
+            envelope = {
+                "status": "success",
+                "error_message": None,
+                "request": {
+                    "location_count": payload["total"],
+                },
+                "data": payload,
+            }
+            response = Response(envelope, status=status.HTTP_200_OK)
+            response.accepted_renderer = JSONRenderer()
+            response.accepted_media_type = "application/json"
+            response.renderer_context = {}
+            return response
+
+        qp = request.query_params
+        state = qp.get("state")
+        district = qp.get("district")
+        block_or_tehsil = (
+            qp.get("block_or_tehsil") or qp.get("tehsil") or qp.get("block")
+        )
+        panchayat = qp.get("panchayat") or qp.get("gram_panchayat")
+        village = qp.get("village")
+        query = qp.get("query")
+
+        try:
+            limit = parse_geocode_limit(qp.get("limit"))
+            payload = geocode_single_location(
+                state=state,
+                district=district,
+                block_or_tehsil=block_or_tehsil,
+                panchayat=panchayat,
+                village=village,
+                query=query,
+                limit=limit,
+            )
+        except ValueError as exc:
+            return _error_response(str(exc), status.HTTP_400_BAD_REQUEST)
+        except GeocoderUnavailableError as exc:
+            return _error_response(
+                str(exc),
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                code="GEOCODER_UNAVAILABLE",
+            )
+        envelope = {
+            "status": "success",
+            "error_message": None,
+            "request": echo_query_params(request),
+            "data": payload,
+        }
+        response = Response(envelope, status=status.HTTP_200_OK)
+        # Preserve 6-decimal lat/lon and 4-decimal scores (bypass global 2-decimal RoundedJSONRenderer)
+        response.accepted_renderer = JSONRenderer()
+        response.accepted_media_type = "application/json"
+        response.renderer_context = {}
+        return response
+    except Exception as exc:
+        print("Exception while geocoding location:", str(exc))
+        return _error_response(
+            "Unable to geocode the requested location.",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            details=str(exc),
+        )
 
 
 @swagger_auto_schema(**admin_by_latlon_schema_v2)

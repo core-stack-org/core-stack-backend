@@ -9,6 +9,14 @@ from projects.models import Project
 from .models import User, UserProjectGroup
 
 
+class VerifiedUserSerializer(serializers.ModelSerializer):
+    """The user details other services get when they verify a token."""
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "first_name", "last_name"]
+
+
 class UserSerializer(serializers.ModelSerializer):
     """Serializer for user details."""
 

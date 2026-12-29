@@ -1,0 +1,72 @@
+{# OSM / Satellite switcher for report maps. Include after OpenLayers, then call addBasemapSwitch(map) for each map. #}
+<style>
+    .basemap-switch {
+        position: absolute;
+        top: 8px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 1;
+        display: flex;
+        border: 1px solid #9ca3af;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #fff;
+    }
+
+    .basemap-switch button {
+        font: 12px Arial, sans-serif;
+        color: #fff;
+        background: #26242e;
+        border: 0;
+        margin: 0;
+        padding: 5px 10px;
+        cursor: pointer;
+    }
+
+    .basemap-switch button[aria-pressed="true"] {
+        color: #26242e;
+        background: #fff;
+    }
+
+    @media print {
+        .basemap-switch {
+            display: none !important;
+        }
+    }
+</style>
+<script>
+    const DEFAULT_BASEMAP = 'osm';
+    const osmSource = new ol.source.OSM();
+
+    // Each map switches on its own.
+    // The map's bottom layer must be its satellite layer; OSM is added beneath it.
+    function addBasemapSwitch(map) {
+        const satellite = map.getLayers().item(0);
+        const osm = new ol.layer.Tile({ source: osmSource });
+        map.getLayers().insertAt(0, osm);
+
+        const element = document.createElement('div');
+        element.className = 'basemap-switch ol-unselectable';
+        const options = [
+            { name: 'osm', label: 'OSM', layer: osm },
+            { name: 'satellite', label: 'Satellite', layer: satellite },
+        ].map(option => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = option.label;
+            button.addEventListener('click', () => show(option.name));
+            element.append(button);
+            return { ...option, button };
+        });
+
+        function show(name) {
+            options.forEach(option => {
+                option.layer.setVisible(option.name === name);
+                option.button.setAttribute('aria-pressed', option.name === name);
+            });
+        }
+
+        show(DEFAULT_BASEMAP);
+        map.addControl(new ol.control.Control({ element }));
+    }
+</script>

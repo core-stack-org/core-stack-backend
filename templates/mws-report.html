@@ -4,6 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Django's default policy sends no referrer to other sites; OpenStreetMap's tile servers require one. -->
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>MWS Analysis Report</title>
 
     <!-- OpenLayers CSS -->
@@ -2960,6 +2962,7 @@
             </p>
         </div>
     </footer>
+    {% include 'includes/basemap-switch.html' %}
     <script>
         const baseLayer = new ol.layer.Tile({
             source: new ol.source.XYZ({
@@ -4407,6 +4410,17 @@
                 new ol.interaction.KeyboardZoom(),
             ])
         })
+
+        // OSM / Satellite switcher on every map
+        const basemapSwitchMaps = [
+            mainMap, TerrainMap, demMap, demMapTerrain, drainageMap,
+            terrainRasterMap, landscapeLulcMap, farmLossMap, treeLossMap, demographicPopMap,
+            demographicLitMap, demographicMargMap, hydroVectorMap, ComparisonMap1, ComparisonMap3,
+            ComparisonMap4, ComparisonMap5, DegradMap, soilHealthMap, soilHealthBoundaryMap,
+            treeReduceMap, AfforestMap, ComparisonMap6, ShrubMap, ComparisonMap7,
+            swbMap, swbVillageMap, villageIntersectMap, sogeMap, urbanMap,
+        ];
+        basemapSwitchMaps.forEach(addBasemapSwitch);
 
         // ============================================================================
         // FETCH MWS BOUNDARIES AND ADD TO MAIN MAP
@@ -5911,7 +5925,7 @@ const legendHTML = `
         // Maps ready detection
         (function () {
             const layersToWatch = [
-                baseLayer,
+                baseLayer, { getSource: () => osmSource },
                 wmsLayer, degradRaster, treeReduceRaster, urbanRaster
             ].filter(Boolean);
 

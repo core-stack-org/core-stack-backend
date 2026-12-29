@@ -10,6 +10,10 @@ Generate stats excels from locally generated layers, pan-India by default.
     # one tehsil
     python manage.py generate_local_stats_excel --state bihar --district nalanda --block hilsa
 
+    # update only specific workspace sheet(s) in existing excels (+ filter JSONs)
+    python manage.py generate_local_stats_excel --workspace forest_fringes --with-filters --workers 4
+    python manage.py generate_local_stats_excel --workspace lulc_vector --with-filters --workers 4
+
 Per layer: the local file (path from computing/config.yaml) if present, else
 GeoServer for active tehsils, else the layer's sheets with blank columns.
 Output: data/stats_excel_files/<STATE>/<DISTRICT>/<district>_<block>.xlsx,
@@ -20,6 +24,7 @@ data/stats_excel_files/_meta/.
 import csv
 import logging
 import os
+import shutil
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -44,6 +49,8 @@ from stats_generator.local_layers import (
     slug,
 )
 from stats_generator.utils import (
+    WORKSPACE_DEPENDENCIES,
+    expand_dependent_workspaces,
     fetch_layers_for_excel_generation,
     generate_local_stats_excel,
 )
@@ -92,8 +99,20 @@ def build_filter_files(state, district, block):
     return "; ".join(errors)
 
 
+def _parse_workspaces(raw_values):
+    """Parse repeatable and/or comma-separated --workspace values."""
+    parsed = []
+    for raw in raw_values or ():
+        for part in str(raw).split(","):
+            ws = part.strip()
+            if ws and ws not in parsed:
+                parsed.append(ws)
+    return parsed
+
+
 def _generate_one(loc, is_active, geoserver_fallback, skip_existing,
-                  with_filters=False, filters_only=False, layers=None):
+                  with_filters=False, filters_only=False, layers=None,
+                  workspaces=None):
     """
     Runs in a worker process.
     Returns (loc, is_active, rows, seconds, error, filters_error).
@@ -108,19 +127,25 @@ def _generate_one(loc, is_active, geoserver_fallback, skip_existing,
         filters_error = build_filter_files(state, district, block)
         return loc, is_active, [], time.monotonic() - started, "", filters_error
 
-    if skip_existing and final.exists():
+    if workspaces:
+        if not final.exists():
+            return loc, is_active, [], 0.0, "skipped (no excel)", ""
+    elif skip_existing and final.exists():
         return loc, is_active, [], 0.0, "skipped (exists)", ""
 
     final.parent.mkdir(parents=True, exist_ok=True)
     tmp = final.with_name(f".{final.stem}.tmp.xlsx")
     tmp.unlink(missing_ok=True)
     try:
+        if workspaces:
+            shutil.copy2(final, tmp)
         results = generate_local_stats_excel(
             state,
             district,
             block,
             is_active=is_active,
             geoserver_fallback=geoserver_fallback,
+            specific_sheets=workspaces,
             xlsx_file=str(tmp),
             layers=layers,
         )
@@ -186,6 +211,21 @@ class Command(BaseCommand):
             "--filters-only", action="store_true",
             help="Only (re)build the filter JSONs from existing excels; no excel generation.",
         )
+        parser.add_argument(
+            "--workspace", dest="workspaces", action="append",
+            help=(
+                "Only update these workspace sheet(s) in existing excels "
+                "(repeat or comma-separate, e.g. --workspace lulc_vector,forest_fringes). "
+                "Tehsils without an existing excel are skipped. Downstream "
+                "dependent workspaces (e.g. forest_fringes, tree_overall_vector "
+                "when updating lulc_vector) are included automatically unless "
+                "--no-dependents is passed."
+            ),
+        )
+        parser.add_argument(
+            "--no-dependents", action="store_true",
+            help="With --workspace, do not auto-include downstream dependent workspaces.",
+        )
         parser.add_argument("--report", help="CSV report path.")
         parser.add_argument(
             "--retry-failed", metavar="REPORT_CSV",
@@ -195,6 +235,14 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     def handle(self, *args, **opts):
+        requested_workspaces = _parse_workspaces(opts.get("workspaces"))
+        if requested_workspaces and opts["filters_only"]:
+            raise CommandError("--workspace cannot be combined with --filters-only.")
+        if requested_workspaces and opts["skip_existing"]:
+            raise CommandError(
+                "--workspace updates existing excels and cannot be combined with --skip-existing."
+            )
+
         filters = dict(
             state=opts["state"], district=opts["district"],
             blocks=opts["blocks"], limit=opts["limit"],
@@ -227,25 +275,59 @@ class Command(BaseCommand):
             layers = fetch_layers_for_excel_generation()
         except (RuntimeError, ValueError) as exc:
             raise CommandError(str(exc)) from exc
+
+        workspaces = None
+        target_layers = layers
+        if requested_workspaces:
+            available_workspaces = {l["workspace"] for l in layers}
+            unknown = [w for w in requested_workspaces if w not in available_workspaces]
+            if unknown:
+                raise CommandError(
+                    f"Unknown workspace(s): {', '.join(unknown)}. "
+                    f"Available: {', '.join(sorted(available_workspaces))}"
+                )
+            if opts["no_dependents"]:
+                workspaces = requested_workspaces
+            else:
+                workspaces = expand_dependent_workspaces(
+                    requested_workspaces, available_workspaces
+                )
+            added_deps = [w for w in workspaces if w not in requested_workspaces]
+            target_layers = [l for l in layers if l["workspace"] in workspaces]
+            dep_note = (
+                f" (+ dependents: {', '.join(added_deps)})" if added_deps else ""
+            )
+            self.stdout.write(
+                f"Selective sheet update: {', '.join(requested_workspaces)}{dep_note}"
+            )
+
         n_active = sum(loc in active for loc in locations)
         self.stdout.write(
-            f"{len(locations)} tehsils ({n_active} active), {len(layers)} layers, "
+            f"{len(locations)} tehsils ({n_active} active), {len(target_layers)} layers, "
             f"GeoServer fallback {'on' if fallback else 'off'}"
         )
 
         if opts["dry_run"]:
-            self._coverage(locations, active, layers, fallback)
+            self._coverage(locations, active, target_layers, fallback)
             return
 
         if not opts["no_probe"] and not opts["filters_only"]:
-            self._probe_templates(layers, active, fallback)
+            self._probe_templates(target_layers, active, fallback, all_layers=layers)
 
         report_path = Path(opts["report"]) if opts["report"] else (
             local_layers.STATS_EXCEL_BASE_DIR / "_meta"
             / f"local_generation_report_{datetime.now():%Y%m%d_%H%M%S}.csv"
         )
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        self._run(locations, active, fallback, opts, report_path, layers=layers)
+        self._run(
+            locations,
+            active,
+            fallback,
+            opts,
+            report_path,
+            layers=layers,
+            workspaces=workspaces,
+        )
 
     # ------------------------------------------------------------------
 
@@ -276,12 +358,13 @@ class Command(BaseCommand):
                 f"{c['blank']:5d}  {c['no config.yaml entry']:9d}"
             )
 
-    def _probe_templates(self, layers, active, fallback):
+    def _probe_templates(self, layers, active, fallback, all_layers=None):
         """
         Blank sheets need the columns a layer produces. For each layer without a
         stored header template, generate just that workspace for one tehsil that
         has it (locally, else an active tehsil via GeoServer) into a scratch file.
         """
+        probe_layers = all_layers if all_layers is not None else layers
         store = local_layers.sheet_templates
         missing = defaultdict(list)
         for layer in layers:
@@ -313,14 +396,15 @@ class Command(BaseCommand):
             scratch = local_layers.STATS_EXCEL_BASE_DIR / "_meta" / f".probe_{workspace}.xlsx"
             scratch.parent.mkdir(parents=True, exist_ok=True)
             scratch.unlink(missing_ok=True)
+            probe_workspaces = list(WORKSPACE_DEPENDENCIES.get(workspace, ())) + [workspace]
             try:
                 generate_local_stats_excel(
                     *sample,
                     is_active=use_fallback,
                     geoserver_fallback=use_fallback,
-                    specific_sheets=[workspace],
+                    specific_sheets=probe_workspaces,
                     xlsx_file=str(scratch),
-                    layers=layers,
+                    layers=probe_layers,
                 )
             except Exception:
                 logger.exception("Header probe for %s failed", workspace)
@@ -335,14 +419,15 @@ class Command(BaseCommand):
                 f"{'/'.join(sample)}{' (GeoServer)' if use_fallback else ''}"
             )
 
-    def _run(self, locations, active, fallback, opts, report_path, layers=None):
+    def _run(self, locations, active, fallback, opts, report_path, layers=None,
+             workspaces=None):
         totals = Counter()
         failures = []
         done = 0
         started = time.monotonic()
         jobs = [
             (loc, loc in active, fallback, opts["skip_existing"],
-             opts["with_filters"], opts["filters_only"], layers)
+             opts["with_filters"], opts["filters_only"], layers, workspaces)
             for loc in locations
         ]
         filters_on = opts["with_filters"] or opts["filters_only"]
