@@ -1,10 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from django.db import models
-from django.utils import timezone
 
 IST = ZoneInfo("Asia/Kolkata")
 BASELINE_DATE = datetime(2025, 12, 14, tzinfo=IST)
+
+# Each sync re-reads this much before the previous one started, to absorb clock
+# skew with ODK Central and submissions still being committed. Re-reading is
+# safe: records are upserted.
+SYNC_OVERLAP = timedelta(minutes=10)
 
 
 class SyncMetadata(models.Model):
@@ -31,6 +35,10 @@ class SyncMetadata(models.Model):
     def get_filter_date(self):
         return self.last_synced_at or self.baseline_date
 
-    def update_last_synced(self):
-        self.last_synced_at = timezone.now()
+    def update_last_synced(self, sync_started_at):
+        """
+        Advance the cursor to when the sync started, not when it finished:
+        anything submitted while it ran may not have been fetched.
+        """
+        self.last_synced_at = sync_started_at - SYNC_OVERLAP
         self.save(update_fields=["last_synced_at"])
