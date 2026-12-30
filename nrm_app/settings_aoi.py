@@ -38,6 +38,11 @@ AOI_ROLE = env("AOI_ROLE", default="api")
 if AOI_ROLE not in ("api", "worker"):
     raise ImproperlyConfigured("AOI_ROLE must be 'api' or 'worker'")
 
+# deploy/aoi/.env.example is public, so its "change-me" values protect nothing.
+for _name in ("SECRET_KEY", "DB_PASSWORD", "AOI_SERVICE_TOKEN"):
+    if env(_name, default="").strip().lower().startswith("change-me"):
+        raise ImproperlyConfigured(f"{_name} still has the placeholder from .env.example: set your own value")
+
 INSTALLED_APPS = [*INSTALLED_APPS, "aoi.apps.AoiConfig"]
 ROOT_URLCONF = "aoi.urls_worker" if AOI_ROLE == "worker" else "aoi.urls"
 

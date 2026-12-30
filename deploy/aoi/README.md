@@ -46,12 +46,12 @@ public AOIs share a tree: FileBrowser must not show `data/aoi/`.
 
 ## Install on ws5
 
-Commands run from the service folder, `~/deployment/aoi`.
+Commands run from the service folder, `~/deployment/code/aoi`, beside the other Tower services.
 
 **1. Code and settings**
 
 ```bash
-mkdir -p ~/deployment/aoi/data && cd ~/deployment/aoi
+mkdir -p ~/deployment/code/aoi/data && cd ~/deployment/code/aoi
 git clone https://github.com/core-stack-org/core-stack-backend.git code
 cp code/deploy/aoi/.env.example .env && chmod 600 .env   # then fill it in
 ```
@@ -109,7 +109,8 @@ docker exec aoi_aoi-worker_1 python manage.py aoi_base_files | wc -l  # lists ev
 docker exec aoi_aoi_1 python manage.py aoi_build_dag > CoreStack_DAG_AOI_generated.py
 ```
 
-Put the file in the STACD Airflow DAGs folder, then in Airflow:
+Put the file in the STACD Airflow DAGs folder (`~/deployment/stacd/stacd_catalog_data/dags`,
+owned by root), then in Airflow:
 - add the Variable `AOI_SERVICE_TOKEN`, with the value in `.env`;
 - add a user for the service that may start this DAG, and put it in `AIRFLOW_USERNAME`
   and `AIRFLOW_PASSWORD`;
@@ -119,7 +120,9 @@ Until Airflow is ready, leave `AIRFLOW_API_BASE` empty: `aoi-worker` then runs t
 datasets itself, with the same results. `CORESTACK_API_BASE` is where Airflow
 reports the end of a run, `http://aoi:8000`.
 
-**7. Nginx.** Add the route in [nginx.conf](nginx.conf) and reload:
+**7. Nginx.** Add the route in [nginx.conf](nginx.conf) to `~/deployment/nginx/geoserver.conf`, inside
+its `server { }` block. Edit the file in place (`nano`, not `sed -i` or a copy over it): the container
+keeps reading the old file if it is replaced. Then check and reload:
 
 ```bash
 docker exec corestack-nginx sh -c 'nginx -t && nginx -s reload'
@@ -128,7 +131,8 @@ curl -I https://www.cse.iitd.ac.in/act4dws5/aoi/
 
 **8. Google sign-in.** `GOOGLE_CLIENT_ID` must be a web client with these authorized
 JavaScript origins. There is no redirect URI, and the client secret is not used.
-- ws5: `https://www.cse.iitd.ac.in` and `https://www.cse.iitd.ernet.in`
+- ws5: `https://www.cse.iitd.ac.in`, `https://cse.iitd.ac.in`, `https://www.cse.iitd.ernet.in`
+  and `https://cse.iitd.ernet.in`
 - local: `http://localhost` and `http://localhost:8810`
 
 The service also has to reach Google to check a sign-in. This should print 200:
@@ -138,12 +142,12 @@ docker exec aoi_aoi_1 curl -s -m 10 -o /dev/null -w '%{http_code}\n' https://www
 ```
 
 If it prints 000, add `-x http://proxy21.iitd.ac.in:3128`; if that works, set
-`AOI_GOOGLE_PROXY` to that proxy and recreate the containers.
+`AOI_GOOGLE_PROXY` to that proxy and recreate the containers. On ws5 the proxy is needed.
 
 ## Update
 
 ```bash
-cd ~/deployment/aoi/code && git pull && cd ..
+cd ~/deployment/code/aoi/code && git pull && cd ..
 docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . rm -sf
 docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
 ```
