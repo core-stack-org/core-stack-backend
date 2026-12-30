@@ -18,6 +18,17 @@ PRIMER_REGIONS = {
     6: ("Jammu & Kashmir", 1.0, 0.75, 3),
     7: ("Ladakh", None, 0.75, 0),
 }
+# The example states the primer lists for each region (section 2.3), upper case as the code writes them. The primer gives
+# examples only, not every state, so the rest of onset.STATE_REGION has no independent statement to compare with.
+PRIMER_STATE_EXAMPLES = {
+    "MADHYA PRADESH": 1, "GUJARAT": 1, "MAHARASHTRA": 1, "ODISHA": 1,
+    "BIHAR": 2, "JHARKHAND": 2, "WEST BENGAL": 2,
+    "RAJASTHAN": 3, "PUNJAB": 3, "UTTAR PRADESH": 3, "DELHI": 3,
+    "KERALA": 4, "KARNATAKA": 4, "TAMIL NADU": 4, "TELANGANA": 4,
+    "ASSAM": 5, "MEGHALAYA": 5, "SIKKIM": 5,
+    "JAMMU AND KASHMIR": 6,
+    "LADAKH": 7,
+}
 KERALA_LATITUDE = 10.0          # primer: the front is taken to start from 10 degrees north
 AREA_BOX = 21                   # cells a side
 LAST_DAY_READ = (8, 31)

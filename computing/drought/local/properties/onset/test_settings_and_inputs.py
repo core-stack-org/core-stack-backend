@@ -4,32 +4,44 @@ import datetime as dt
 
 import numpy as np
 import pytest
-from hypothesis import given, strategies as st
-from rasterio.transform import from_origin
+from hypothesis import given
 
-from computing.drought.local import onset
+from computing.drought.local import onset, weeks
 from computing.drought.local.properties.onset import oracle, strategies as S
-from computing.drought.local.properties.scaffold import to_write
-from computing.drought.local.properties.onset.world import TRANSFORM
 
 
-@to_write
 def test_S1_the_region_table_is_the_one_in_the_primer():
     """S1. onset.REGIONS == oracle.PRIMER_REGIONS, entry by entry (threshold None for Ladakh only)."""
+    assert dict(onset.REGIONS) == dict(oracle.PRIMER_REGIONS)
+    assert [code for code, entry in onset.REGIONS.items() if entry[1] is None] == [7]
 
 
-@to_write
 @given(codes=S.REGION_GRIDS)
 def test_S2_settings_follow_the_table_unknown_is_neutral(codes):
     """S2. A known code gets its (threshold, speed, margin); code 0 or any unknown gets (NaN, 1.0, 0.0)."""
+    threshold, speed, margin = onset.region_settings(codes)
+    for index, code in np.ndenumerate(codes):
+        _, mm, v, x = oracle.PRIMER_REGIONS.get(int(code), (None, None, 1.0, 0))
+        want = np.nan if mm is None else mm
+        assert (threshold[index], speed[index], margin[index]) == pytest.approx((want, v, x), nan_ok=True)
 
 
-@to_write
 def test_S3_every_state_has_a_region_and_all_are_used():
-    """S3. set(STATE_REGION.values()) == set(REGIONS)."""
+    """S3. set(STATE_REGION.values()) == set(REGIONS). The keys are upper case without spaces at the ends, because the lookup
+    upper-cases and strips each state name before it looks it up. The 20 states the primer gives as examples (oracle.
+    PRIMER_STATE_EXAMPLES) are in the region the primer says; the other entries have no independent statement to compare with
+    (the primer lists examples, not every state)."""
+    assert set(onset.STATE_REGION.values()) == set(onset.REGIONS)
+    assert all(state == state.strip().upper() for state in onset.STATE_REGION)
+    assert {state: onset.STATE_REGION.get(state) for state in oracle.PRIMER_STATE_EXAMPLES} == oracle.PRIMER_STATE_EXAMPLES
 
 
-@to_write
 @given(year=S.YEARS)
 def test_S7_days_read_run_from_week_19_to_31_august(year):
-    """S7. onset_days(year)[0] = start of week 19 (7 May), [-1] = 31 August, one day apart, 117 or 118 days."""
+    """S7. onset_days(year)[0] = start of week 19 (7 May), [-1] = 31 August, one day apart, 117 days. (The stub said 117 or
+    118: week 19 starts 63 days after 5 March, which is 7 May in leap years as well, so it is always 117.)"""
+    days = onset.onset_days(year)
+    assert days[0] == dt.date(year, 5, 7) == weeks.week_start(year, 19)
+    assert days[-1] == dt.date(year, 8, 31)
+    assert len(days) == 117
+    assert all((b - a).days == 1 for a, b in zip(days, days[1:]))
