@@ -11,9 +11,9 @@ Layout (one test file per step of the rule; every property has an id, used in it
     test_floor_and_earliest.py    E1   steps 3 and 4, through season_onset's `earliest` (uses world.py)
     test_first_pair.py            P1, P3, P4, P8   step 5, the two-day rain test and the fallbacks
     test_area_rain.py             A1, A6   step 5, the 21 x 21 area rain
-    test_settings_and_inputs.py   S1-S3, S7   region table, state map, days read
+    test_settings_and_inputs.py   S1-S3, S6, S7   region table, state map, row latitude, days read
     test_usual_lag.py             U1, U5   the median lag over past years (needs files: uses world.py)
-    test_season_onset.py          O1, O3, O5   the whole step end to end (needs files: uses world.py)
+    test_season_onset.py          O1, O3, O5, O7   the whole step end to end (needs files: uses world.py)
 
 Tests marked `to_write` (from properties/scaffold.py) are skipped: they hold the property in words and the generators to start from. Remove the marker
 when the body is written.

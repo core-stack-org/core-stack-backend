@@ -45,6 +45,21 @@ def make_year(year, kerala_pair_start=None, area_wet_days=(), area_mm=5.0):
     return daily
 
 
+def region_stripes(codes):
+    """A (ROWS, COLS) region raster in which row r has the code codes[r % len(codes)]: every code is found at every latitude."""
+    return np.repeat(np.array([codes[r % len(codes)] for r in range(ROWS)], dtype=np.uint8)[:, None], COLS, axis=1)
+
+
+def same_lag(season, lag):
+    """{year: lag} for every past year the usual lag reads (1981, CHIRPS's first year, to season - 1)."""
+    return {year: lag for year in range(1981, season)}
+
+
+def row_latitude(row):
+    """The latitude of a row's centre, written out again from the grid above (top edge 13.5 N, 0.05 degree cells)."""
+    return 13.5 - (row + 0.5) * 0.05
+
+
 @dataclass
 class World:
     paths: Paths
