@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
 
 from computing.drought.local import rainfall as rf, rules
 from computing.drought.local.properties import reference
@@ -25,20 +25,20 @@ def test_the_oracle_decides_the_lines_exactly():
 
 
 @pytest.mark.parametrize("normal, total", S.EXACT_40_PERCENT)
-def test_the_listed_whole_number_pairs_are_exactly_on_the_scanty_line_in_the_oracle_and_in_the_code(normal, total):
+def test_listed_pairs_are_exactly_on_the_40_percent_line(normal, total):
     assert oracle.is_scanty(total, normal) is True and oracle.deviation(total, normal) == -60
     assert float(rf.deviation_pct(np.array([total]), np.array([normal]))[0]) == -60.0
 
 
 @given(pair=S.week_pairs())
-def test_the_oracle_and_the_code_agree_on_dry_weeks_for_whole_and_half_numbers(pair):
+def test_oracle_and_code_agree_on_dry_weeks(pair):
     """Not a property of the code: the generator's values are exact, so the two should never differ here."""
     rain, normal = pair
     assert rules.dry_weeks(rain, normal).tolist() == [oracle.is_dry_week(r, n) for r, n in zip(rain, normal)]
 
 
 @given(pair=S.window_pairs())
-def test_the_oracle_and_the_code_agree_on_scanty_away_from_the_line(pair):
+def test_oracle_and_code_agree_on_scanty(pair):
     total, normal = pair
     dev = rf.deviation_pct(total, normal)
     for t, n, d in zip(total, normal, dev):
@@ -49,7 +49,7 @@ def test_the_oracle_and_the_code_agree_on_scanty_away_from_the_line(pair):
 
 # ---- strategies ------------------------------------------------------------------------------------------------------
 
-def test_the_week_generator_reaches_dry_wet_missing_and_zero_normal_weeks():
+def test_week_generator_reaches_every_kind_of_week():
     seen = set()
 
     @settings(max_examples=200, database=None)
@@ -70,7 +70,7 @@ def test_dry_flags_are_weeks_by_pixels(flags):
     assert flags.ndim == 2 and flags.dtype == bool and 1 <= flags.shape[0] <= 25
 
 
-def test_the_run_generator_produces_spells_and_non_spells():
+def test_run_generator_gives_spells_and_non_spells():
     found = []
 
     @settings(max_examples=100, database=None)
