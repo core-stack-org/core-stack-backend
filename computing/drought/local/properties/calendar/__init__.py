@@ -10,10 +10,10 @@ Layout, one test file per idea; every property has an id, used in its docstring,
     strategies.py           Hypothesis generators shared by the test files
     oracle.py               restatements of the calendar found by walking through the days (independent of weeks.py)
     test_scaffold.py        checks that the scaffolding itself works (these run)
-    test_week_dates.py      WE1-WE11   the 52 standard weeks of a year: dates, week 9 in leap years, week 52, week_of (WE1 is written)
+    test_week_dates.py      WE1, WE8, WE9      the 52 standard weeks of a year: the table, the edges of the year, weeks outside 1-52 (all written)
     test_windows_weeks.py   WN1-WN12   a 4-week window over the weeks; the season's 22 windows; which windows contain a week (WN1 is written)
     test_composites.py      CP1-CP13   MODIS 8-day composites, their share in a window, which ones count for VCI and MAI (CP1 is written)
-    test_reference_years.py YR1-YR6    the years each product is compared with (YR1 is written)
+    test_reference_years.py YR1-YR4    the years each product is compared with (YR1-YR4 are written)
 
 Tests marked `to_write` are skipped: they hold the property in words and the generators to start from. Remove the marker
 when the body is written. The first-draft suite (properties/test_calendar.py) has a first version of many of these.

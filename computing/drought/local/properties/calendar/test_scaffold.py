@@ -3,7 +3,7 @@ These run (they are not marked to_write)."""
 import datetime as dt
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import find, given, strategies as st
 
 from computing.drought.local import weeks
 from computing.drought.local.properties.calendar import oracle, strategies as S
@@ -28,19 +28,13 @@ def test_date_ranges_are_ordered_and_can_cross_new_year(case):
 
 
 def test_the_generators_reach_the_odd_weeks_the_century_years_and_a_range_across_new_year():
-    seen = {"week 9": False, "week 52": False, "1900": False, "2000": False, "2100": False, "across new year": False}
-
-    @settings(max_examples=300, database=None)
-    @given(week=S.WEEKS, year=S.YEARS, rng=S.date_ranges())
-    def draw(week, year, rng):
-        seen["week 9"] |= week == 9
-        seen["week 52"] |= week == 52
-        for y in S.CENTURY_YEARS:
-            seen[str(y)] |= year == y
-        seen["across new year"] |= rng[0].year != rng[1].year
-
-    draw()
-    assert all(seen.values()), seen
+    """Searches for an example of each, so the result does not depend on which examples a random run happens to draw."""
+    for week in (9, 52):
+        assert find(S.WEEKS, lambda w: w == week) == week
+    for year in S.CENTURY_YEARS:
+        assert find(S.YEARS, lambda y: y == year) == year
+    first, last = find(S.date_ranges(), lambda rng: rng[0].year != rng[1].year)
+    assert first.year != last.year
 
 
 # ---- the oracle ----------------------------------------------------------------------------------------------------------
