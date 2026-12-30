@@ -59,13 +59,20 @@ cp code/deploy/aoi/.env.example .env && chmod 600 .env   # then fill it in
 Set `AOI_UID` and `AOI_GID` to the owner of `data/` (`id -u`, `id -g`). Make each
 secret with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
-**2. Image**
+**2. Image.** Build it here. It holds only the Python and GDAL libraries, each at a fixed
+version (`conda-lock.txt`, `requirements.txt`); the code comes from `code/`.
 
 ```bash
-docker pull ghcr.io/core-stack-org/core-stack-backend:aoi-1.0.0
+docker build -t corestack-aoi:1.0.0 code/deploy/aoi
 ```
 
-It holds the Python and GDAL libraries; the code comes from `code/`.
+If the build cannot reach the internet, add `--build-arg HTTP_PROXY=<proxy>` and
+`--build-arg HTTPS_PROXY=<proxy>`, for example `http://proxy21.iitd.ac.in:3128`.
+Once the image is published, this replaces the build (set `AOI_IMAGE` to the same name):
+
+```bash
+docker pull ghcr.io/core-stack-org/corestack-aoi:1.0.0
+```
 
 **3. Base layers.** On a machine that has them, from its own service folder:
 
@@ -146,7 +153,8 @@ docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
   Docker versions (`KeyError: 'ContainerConfig'`). The data is in `data/` and Postgres, not
   in the containers, and a run that was cut short continues.
 - After a change to `computing/layer_registry.yaml`, build the DAG again (step 6).
-- For a new image, change `AOI_IMAGE` in `.env` and `docker pull` it first.
+- To change a library, edit its line in `conda-lock.txt` or `requirements.txt`, raise
+  `VERSION`, build with the new number as the tag, run the tests, then set `AOI_IMAGE` in `.env`.
 
 ## Logs, proxy and backups
 

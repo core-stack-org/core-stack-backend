@@ -10,7 +10,7 @@
 # brings its own Postgres and publishes the portal on a host port.
 
 x-aoi-common: &aoi-common
-  image: ${AOI_IMAGE:-corestack-backend-local:latest}
+  image: ${AOI_IMAGE:-corestack-aoi:1.0.0}
   user: "${AOI_UID:-1001}:${AOI_GID:-1001}"
   env_file: .env
   restart: unless-stopped
