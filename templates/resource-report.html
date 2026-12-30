@@ -696,7 +696,10 @@
             villageMap, mainMap, wellMap, waterStructureMap, demandStructureMap,
             livelihoodMap,
         ];
-        basemapSwitchMaps.forEach(addBasemapSwitch);
+        // Maps of vector data open on satellite; maps with a raster open on OSM, where it is easier to read.
+        const satelliteFirstMaps = [mainMap, livelihoodMap];
+        basemapSwitchMaps.forEach(map =>
+            addBasemapSwitch(map, satelliteFirstMaps.includes(map) ? 'satellite' : 'osm'));
 
         function readFeaturesFromGeoJSON(data) {
             return new ol.format.GeoJSON().readFeatures(data, {

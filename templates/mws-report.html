@@ -4420,7 +4420,15 @@
             treeReduceMap, AfforestMap, ComparisonMap6, ShrubMap, ComparisonMap7,
             swbMap, swbVillageMap, villageIntersectMap, sogeMap, urbanMap,
         ];
-        basemapSwitchMaps.forEach(addBasemapSwitch);
+        // Maps of vector data open on satellite; maps with a raster open on OSM, where it is easier to read.
+        const satelliteFirstMaps = [
+            mainMap, drainageMap, hydroVectorMap, demographicPopMap, demographicLitMap,
+            demographicMargMap, ComparisonMap1, soilHealthBoundaryMap, ComparisonMap3, ComparisonMap4,
+            ComparisonMap6, ComparisonMap7, ComparisonMap5, swbVillageMap, sogeMap,
+            villageIntersectMap,
+        ];
+        basemapSwitchMaps.forEach(map =>
+            addBasemapSwitch(map, satelliteFirstMaps.includes(map) ? 'satellite' : 'osm'));
 
         // ============================================================================
         // FETCH MWS BOUNDARIES AND ADD TO MAIN MAP
@@ -5925,7 +5933,8 @@ const legendHTML = `
         // Maps ready detection
         (function () {
             const layersToWatch = [
-                baseLayer, { getSource: () => osmSource },
+                { getSource: () => osmSource },
+                ...satelliteFirstMaps.map(map => map.getLayers().item(1)),
                 wmsLayer, degradRaster, treeReduceRaster, urbanRaster
             ].filter(Boolean);
 
