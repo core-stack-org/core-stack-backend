@@ -5,11 +5,11 @@ import os
 
 import numpy as np
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
 
 from computing.drought.local import cropland
 from computing.drought.local.properties.area_sown import oracle, strategies as S
-from computing.drought.local.properties.area_sown.world import CELLS, TRANSFORM, WINDOW, LULC_TRANSFORM, cropland_world
+from computing.drought.local.properties.area_sown.world import CELLS, TRANSFORM, WINDOW, cropland_world
 
 
 # ---- strategies -------------------------------------------------------------------------------------------------------
@@ -94,16 +94,6 @@ def test_block_and_raster_overlap_partly():
     inside = counts[8].sum()
     # each pixel holds a couple of hundred 33 m cells (about 2,100 at the real 10 m); the cells beyond the block are left out
     assert 0 < inside < CELLS * CELLS and (counts[8] > 0).all() and counts.sum() == inside
-
-
-@settings(max_examples=12, deadline=None, database=None)
-@given(classes=st.lists(st.sampled_from([0, 1, 6, 8, 10, 11, 12, 13]), min_size=1, max_size=40))
-def test_count_block_agrees_with_the_cell_by_cell_oracle(classes):
-    grid = np.resize(np.array(classes, dtype=np.uint8), (CELLS, CELLS))
-    with cropland_world() as w:
-        w.put_lulc(2020, grid)
-        counts = cropland.count_block(w.lulc_path(2020), TRANSFORM, WINDOW).astype(np.int64)
-    assert (counts == oracle.pixel_counts(grid, LULC_TRANSFORM, TRANSFORM, WINDOW)).all()
 
 
 def test_freshness_tags_read_back():

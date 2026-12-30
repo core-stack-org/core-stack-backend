@@ -12,11 +12,14 @@ Start from: S.mean_shares(), oracle.cropland_normal.
 """
 import numpy as np
 import pytest
-from hypothesis import given, strategies as st
+import rasterio
+from hypothesis import example, given, settings, strategies as st
 
 from computing.drought.local import cropland
 from computing.drought.local.properties.area_sown import oracle, strategies as S
-from computing.drought.local.properties.scaffold import to_write
+from computing.drought.local.properties.area_sown.world import WINDOW, cropland_world
+
+MASK = [[1, 1, 1], [1, 0, 1], [1, 1, 0]]                    # two pixels outside India
 
 
 @given(shares=S.mean_shares(), bump=st.sampled_from([8, 10, 11]), more=st.integers(1, 4))
@@ -52,11 +55,43 @@ def test_NM3_ties_and_pixels_without_kharif(shares):
     assert not cropland.normal_from_mean_shares(only_other)[1][0]
 
 
-@to_write
-def test_NM6_the_run_averages_the_normal_years():
+@settings(max_examples=6, deadline=None, database=None)
+@example(classes=[8, 8, 0, 8, 1, 1, 1, 1], season=1, mask=MASK)
+@example(classes=[0] * 8, season=8, mask=MASK)
+@given(classes=st.lists(st.sampled_from([0, 1, 8, 10, 6]), min_size=8, max_size=8), season=st.sampled_from([0, 1, 8, 10, 6]),
+       mask=st.just(MASK))
+def test_NM6_the_run_averages_the_normal_years(classes, season, mask):
     """NM6. Needs cropland.run on a small world with land-cover files for 2017-2024 (world.put_lulc each year; extend world.py with a
     grid and a mask). Each year's share counts once (not weighted by cells); a year with no valid cells adds nothing and is not
     counted; only the years of SOWN_NORMAL_YEARS are used (2016 or 2025 files do not change it); a pixel with no valid cell in
     any normal year is no data. Same run: the normal is stored in ten-thousandths and area sown is computed against the READ-BACK
     value (a normal below 0.00005 is stored as 0, so area sown there is missing); and the pixels outside the India mask are 65535
     in all three bands of a share file (kharif_cells, valid_cells, area_sown_pct)."""
+    with cropland_world() as w:
+        for year in range(2016, 2026):
+            w.put_lulc(year, 8 if year in (2016,) else classes[year - 2017] if 2017 <= year <= 2024 else season)
+        w.put_mask(mask)
+        written = cropland.run(w.paths, [2025], WINDOW, workers=1)
+        assert written == list(range(2017, 2026))                 # a new normal also brings a share file for each normal year
+        with rasterio.open(cropland.normal_file(w.paths)) as src:
+            normal = src.read().astype(np.int64)
+        with rasterio.open(cropland.share_file(w.paths, 2025)) as src:
+            share = src.read().astype(np.int64)
+    valid_years = [c for c in classes if c != 0]
+    mean = {c: valid_years.count(c) / len(valid_years) for c in range(1, 13)} if valid_years else None
+    for r in range(3):
+        for c in range(3):
+            if not mask[r][c]:
+                assert (normal[:, r, c] == 65535).all() and (share[:, r, c] == 65535).all()
+                continue
+            if mean is None:
+                assert (normal[:, r, c] == 65535).all()
+                stored_normal = float("nan")
+            else:
+                kharif, flag, top, top_share = oracle.cropland_normal(mean)
+                assert normal[:, r, c].tolist() == [oracle.stored_uint16(kharif, 10000), int(flag), top,
+                                                    oracle.stored_uint16(top_share, 10000)]
+                stored_normal = normal[0, r, c] / 10000
+            k, v = share[0, r, c], share[1, r, c]
+            want = oracle.area_sown(k, v, stored_normal)
+            assert share[2, r, c] == (65535 if np.isnan(float(want)) else oracle.stored_uint16(want))

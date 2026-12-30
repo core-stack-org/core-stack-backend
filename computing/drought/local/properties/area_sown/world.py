@@ -32,7 +32,15 @@ TRANSFORM = Affine(PIXEL, 0, X0, 0, -PIXEL, Y0)
 WINDOW = Window(0, 0, 3, 3)
 CELL = 0.0003                             # degrees
 CELLS = 60                                # cells on a side of the land-cover raster
-LULC_TRANSFORM = from_origin(LON0 - 0.001, LAT_TOP + 0.001, CELL, CELL)
+
+
+def lulc_transform(lead=0):
+    """The land-cover raster's transform, reaching `lead` cells further north and west than the plain world (a block in the
+    middle of a large raster, as in a real run, where the first cell read is far from the raster's corner)."""
+    return from_origin(LON0 - 0.001 - lead * CELL, LAT_TOP + 0.001 + lead * CELL, CELL, CELL)
+
+
+LULC_TRANSFORM = lulc_transform()
 
 
 @dataclass
@@ -42,13 +50,14 @@ class CroplandWorld:
     def lulc_path(self, year):
         return self.paths.lulc_file(year)
 
-    def put_lulc(self, year, classes, dtype=np.uint8):
-        """Write the land-cover file of `year` from a (CELLS, CELLS) array of raw values."""
-        classes = np.broadcast_to(np.asarray(classes), (CELLS, CELLS)).astype(dtype)
+    def put_lulc(self, year, classes, dtype=np.uint8, lead=0):
+        """Write the land-cover file of `year` from a (CELLS + lead, CELLS + lead) array of raw values; lead extends the raster
+        to the north and west (see lulc_transform)."""
+        classes = np.broadcast_to(np.asarray(classes), (CELLS + lead, CELLS + lead)).astype(dtype)
         path = self.lulc_path(year)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with rasterio.open(path, "w", driver="GTiff", height=CELLS, width=CELLS, count=1, dtype=classes.dtype,
-                           crs="EPSG:4326", transform=LULC_TRANSFORM) as dst:
+        with rasterio.open(path, "w", driver="GTiff", height=CELLS + lead, width=CELLS + lead, count=1,
+                           dtype=classes.dtype, crs="EPSG:4326", transform=lulc_transform(lead)) as dst:
             dst.write(classes, 1)
         return path
 
@@ -60,6 +69,21 @@ class CroplandWorld:
         data[2] = sown
         write_stack(cropland.share_file(self.paths, year), data, TRANSFORM, "EPSG:4326",
                     ["kharif_cells", "valid_cells", "area_sown_pct"], cropland.UINT16_NODATA, tags)
+
+    def put_mask(self, mask):
+        """Write the India mask of the 3 x 3 block on the MODIS grid (paths.modis_mask), as cropland.run reads it."""
+        path = self.paths.modis_mask
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(path, "w", driver="GTiff", height=3, width=3, count=1, dtype="uint8", crs="EPSG:4326",
+                           transform=TRANSFORM) as dst:
+            dst.write(np.asarray(mask, dtype=np.uint8), 1)
+
+    def put_normal(self, lulc):
+        """Write the normal file with the `lulc` tag that cropland.normal_current checks."""
+        data = np.full((4, 3, 3), 1, dtype=np.uint16)
+        write_stack(cropland.normal_file(self.paths), data, TRANSFORM, "EPSG:4326",
+                    ["kharif_share_x10000", "cropland", "top_other_class", "top_other_share_x10000"], cropland.UINT16_NODATA,
+                    {"lulc": lulc})
 
 
 @contextlib.contextmanager

@@ -12,12 +12,11 @@ import os
 
 import numpy as np
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, strategies as st
 
 from computing.drought.local import cropland
 from computing.drought.local.properties.area_sown import oracle, strategies as S
 from computing.drought.local.properties.area_sown.world import cropland_world
-from computing.drought.local.properties.scaffold import to_write
 
 
 @given(value=S.SOWN_VALUES, scale=st.sampled_from([1.0, 10000.0]))
@@ -36,17 +35,53 @@ def test_SU1_stored_values_match_the_oracle(value, scale):
     assert int(cropland._uint16([0.002])[0]) == 0                  # a tiny positive area sown is stored as 0
 
 
-@to_write
 def test_FR1_a_share_is_current_only_with_both_tags():
     """FR1. With cropland_world(): put_lulc(year), put_share(year, normal_lulc=stamp): share_current True. Change the normal stamp
     (a changed normal makes every season written against the old one not current, even if its own land cover did not change):
-    False. Replace the land-cover file (touch it): False. No share file: False. Check, and ask if it is a finding: a corrupt share
-    file makes share_current raise (it calls read_tags without the guard that _tag has), where normal_current returns False."""
+    False. Replace the land-cover file (touch it): False. No share file: False. Not tested, a finding: a share file that cannot be read (truncated by hand, a damaged
+    disk) makes share_current raise RasterioIOError, so the whole stage stops, where normal_current returns False through _tag and
+    the file would be rewritten. Files are written through a temporary name and os.replace, so a run cut short does not cause it."""
+    with cropland_world() as w:
+        w.put_lulc(2020, 8)
+        stamp = "normal-a"
+        w.put_share(2020, normal_lulc=stamp)
+        assert cropland.share_current(w.paths, 2020, stamp) is True
+        assert cropland.share_current(w.paths, 2020, "normal-b") is False                  # the normal was made again since
+        w.put_share(2020, normal_lulc=stamp, lulc="lulc_2020.tif@1")
+        assert cropland.share_current(w.paths, 2020, stamp) is False                       # made from another land cover
+        w.put_share(2020, normal_lulc=stamp)
+        assert cropland.share_current(w.paths, 2020, stamp) is True
+        later = os.stat(w.lulc_path(2020)).st_mtime_ns + 5_000_000_000
+        os.utime(w.lulc_path(2020), ns=(later, later))                                     # the land-cover file is replaced
+        assert cropland.share_current(w.paths, 2020, stamp) is False
+        assert cropland.share_current(w.paths, 2021, stamp) is False                       # no share file for 2021
 
 
-@to_write
-def test_FR3_the_normal_follows_every_normal_year():
+@pytest.mark.parametrize("year", [2016, 2017, 2020, 2024, 2025])
+def test_FR3_the_normal_follows_every_normal_year(year):
     """FR3. normal_stamp is the stamps of all of 2017-2024 joined by ';'. Replacing the land-cover file of any one of those years
     makes the normal not current; replacing the file of 2025 does not. lulc_stamp is '<file name>@<modification time in ns>': the same
     twice in a row (reading does not change it), different after the file is rewritten (os.utime or put_lulc). A missing normal
     file, one without the tag, or a corrupt one gives False and never an error, so the stage rewrites it."""
+    years = cropland.normal_years()
+    assert years == list(range(2017, 2025))
+    with cropland_world() as w:
+        for y in range(2016, 2026):
+            w.put_lulc(y, 8)
+        stamp = cropland.normal_stamp(w.paths)
+        assert stamp == ";".join(cropland.lulc_stamp(w.paths, y) for y in years) and stamp == cropland.normal_stamp(w.paths)
+        assert cropland.lulc_stamp(w.paths, 2020).startswith(w.paths.lulc_file(2020).name + "@")
+        assert not cropland.normal_current(w.paths)                                        # no normal file yet
+        w.put_normal(stamp)
+        assert cropland.normal_current(w.paths)
+        later = os.stat(w.lulc_path(year)).st_mtime_ns + 5_000_000_000
+        os.utime(w.lulc_path(year), ns=(later, later))
+        assert cropland.normal_current(w.paths) == (year not in years)
+        assert cropland.normal_stamp(w.paths) != stamp if year in years else cropland.normal_stamp(w.paths) == stamp
+        w.put_normal(cropland.normal_stamp(w.paths))
+        assert cropland.normal_current(w.paths)
+        cropland.normal_file(w.paths).write_bytes(b"not a raster")                          # unreadable
+        assert not cropland.normal_current(w.paths)
+        cropland.normal_file(w.paths).unlink()
+        w.put_normal("")                                                                    # no stamp that matches
+        assert not cropland.normal_current(w.paths)
