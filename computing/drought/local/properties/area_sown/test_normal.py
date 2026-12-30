@@ -19,20 +19,37 @@ from computing.drought.local.properties.area_sown import oracle, strategies as S
 from computing.drought.local.properties.scaffold import to_write
 
 
-@to_write
-@given(shares=S.mean_shares())
-def test_NM1_the_normal_matches_the_oracle(shares):
+@given(shares=S.mean_shares(), bump=st.sampled_from([8, 10, 11]), more=st.integers(1, 4))
+def test_NM1_the_normal_matches_the_oracle(shares, bump, more):
     """NM1. For each pixel: (kharif, cropland, top class, top share) equals oracle.cropland_normal of {class: share}. Also: kharif
     share = classes 8 + 10 + 11 and never negative; the top class is never a kharif class and its share is the largest of
     classes 1-7, 9 and 12; raising a kharif share never turns cropland off."""
+    kharif, cropland_flag, top_class, top_share = cropland.normal_from_mean_shares(shares)
+    for p in range(shares.shape[1]):
+        want = oracle.cropland_normal({c: float(shares[c, p]) for c in range(1, 13)})
+        assert (float(kharif[p]), bool(cropland_flag[p]), int(top_class[p]), float(top_share[p])) == pytest.approx(want)
+        assert int(top_class[p]) not in (8, 10, 11) and kharif[p] >= 0
+    more_kharif = shares.copy()
+    more_kharif[bump] += more / 32
+    assert not (cropland_flag & ~cropland.normal_from_mean_shares(more_kharif)[1]).any()
 
 
-@to_write
 @given(shares=S.mean_shares())
 def test_NM3_ties_and_pixels_without_kharif(shares):
     """NM3. cropland == (kharif > 0) and (kharif >= top share). A tie with the top class counts as cropland. A pixel with no kharif
     land is never cropland, even if every other class is 0 too. Among equal maxima the top class is the lowest class number
     (argmax takes the first); with no other land at all it is class 1, share 0: do not read it as 'land cover 1'."""
+    kharif, cropland_flag, top_class, top_share = cropland.normal_from_mean_shares(shares)
+    assert cropland_flag.tolist() == ((kharif > 0) & (kharif >= top_share)).tolist()
+    tie = np.zeros((13, 1))
+    tie[8], tie[3], tie[5] = 0.25, 0.25, 0.25                       # kharif ties the top class; classes 3 and 5 tie each other
+    kharif, cropland_flag, top_class, top_share = cropland.normal_from_mean_shares(tie)
+    assert (bool(cropland_flag[0]), int(top_class[0]), float(top_share[0])) == (True, 3, 0.25)
+    nothing = cropland.normal_from_mean_shares(np.zeros((13, 1)))
+    assert (bool(nothing[1][0]), int(nothing[2][0]), float(nothing[3][0])) == (False, 1, 0.0)
+    only_other = np.zeros((13, 1))
+    only_other[4] = 0.5
+    assert not cropland.normal_from_mean_shares(only_other)[1][0]
 
 
 @to_write

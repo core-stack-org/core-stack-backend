@@ -9,11 +9,10 @@ positive; oracle.area_sown is the exact restatement (a Fraction, or NaN).
 """
 import numpy as np
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given
 
 from computing.drought.local import cropland, rules
 from computing.drought.local.properties.area_sown import oracle, strategies as S
-from computing.drought.local.properties.scaffold import to_write
 
 
 def sown(case):
@@ -49,10 +48,17 @@ def test_AS2_undefined_cases_are_missing_not_zero(case):
     assert rules.sown_class(result[undefined]).tolist() == [0] * int(undefined.sum())          # class 0: normal (missing counts as normal)
 
 
-@to_write
 @given(case=S.sown_cases())
 def test_AS4_area_sown_matches_the_exact_formula(case):
     """AS4. Per pixel: equals oracle.area_sown (approx 1e-9 relative; NaN exactly where the oracle says NaN). This is the property
     the others hang on: it also gives 0 only without kharif cells, 100 for a season that matches the normal, no cap at 100 (a
     kharif share above the normal gives more), and that a pixel does not depend on its neighbours. The generator reaches no valid
     cells, no kharif cells, a normal of 0 or missing, and a share equal to the normal."""
+    kharif, valid, normal = case
+    result = sown(case)
+    for got, k, v, n in zip(result, kharif, valid, normal):
+        want = oracle.area_sown(int(k), int(v), float(n))
+        if isinstance(want, float) and np.isnan(want):
+            assert np.isnan(got), (k, v, n)
+        else:
+            assert got == pytest.approx(float(want), rel=1e-9), (k, v, n)

@@ -20,7 +20,6 @@ from computing.drought.local.properties.area_sown.world import cropland_world
 from computing.drought.local.properties.scaffold import to_write
 
 
-@to_write
 @given(value=S.SOWN_VALUES, scale=st.sampled_from([1.0, 10000.0]))
 def test_SU1_stored_values_match_the_oracle(value, scale):
     """SU1. cropland._uint16([value], scale) equals oracle.stored_uint16(value, scale); NaN -> 65535; a real value is never 65535.
@@ -28,6 +27,13 @@ def test_SU1_stored_values_match_the_oracle(value, scale):
     75.5 -> 76, 84.5 -> 84: why a value within half a percent of 75 or 85 can change class once stored), 65534.4, 65535 and 1e9
     are stored as 65534 and not wrapped, negatives as 0. A tiny positive area sown is stored as 0, so a stored 0 does not prove
     there was no kharif; only 'no kharif -> stored 0' holds."""
+    got = int(cropland._uint16([value], scale)[0])
+    assert got == oracle.stored_uint16(value, scale)
+    assert (got == 65535) == bool(np.isnan(value))
+    halves = {0.5: 0, 1.5: 2, 2.5: 2, 74.5: 74, 75.5: 76, 84.5: 84, 65534.4: 65534, 1e6: 65534, -3.0: 0}
+    for exact, stored in halves.items():
+        assert int(cropland._uint16([exact])[0]) == stored, exact
+    assert int(cropland._uint16([0.002])[0]) == 0                  # a tiny positive area sown is stored as 0
 
 
 @to_write

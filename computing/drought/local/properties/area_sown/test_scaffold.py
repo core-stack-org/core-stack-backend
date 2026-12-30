@@ -2,7 +2,6 @@
 These run (they are not marked to_write)."""
 import math
 import os
-import time
 
 import numpy as np
 import pytest
