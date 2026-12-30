@@ -279,7 +279,11 @@ from .tree_health.local.overall_change_local import (
 from .tree_health.local.overall_change_vector_local import (
     tree_health_overall_change_vector_local,
 )
-from .tree_in_grassland.tree_in_grassland import generate_tree_in_grassland_layer
+from .tree_in_grassland.gee.tree_in_grassland import generate_tree_in_grassland_layer
+from .tree_in_grassland.local import pan_india as tree_in_grassland_pan_india
+from .tree_in_grassland.local.tasks import (
+    generate_pan_india_tree_in_grassland_task,
+)
 from .tree_in_grassland.tree_in_grassland_local_compute import (
     generate_tree_in_grassland_local,
 )
@@ -1647,6 +1651,46 @@ def generate_pan_india_lulc_temporal_correction_incremental(request):
         return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_pan_india_lulc_temporal_correction_incremental api")
+        return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+@schema(None)
+def generate_pan_india_tree_in_grassland_api(request):
+    """Queue local pan-India Tree in Grassland vector generation on the heavy worker."""
+    logger.info("Inside generate_pan_india_tree_in_grassland_api")
+    try:
+        compute = _check_pan_india_drought_payload(request, "pan-India Tree in Grassland")
+        plan = tree_in_grassland_pan_india.plan_pan_india_run(
+            start_year=request.data.get("start_year"),
+            end_year=request.data.get("end_year"),
+            aez_nos=request.data.get("aez_nos"),
+            lulc_version=request.data.get("lulc_version"),
+            workers=request.data.get("workers"),
+            overwrite=_payload_flag(request.data.get("overwrite", True)),
+            resume=_payload_flag(request.data.get("resume", True)),
+        )
+        task = generate_pan_india_tree_in_grassland_task.apply_async(
+            kwargs=plan["task_kwargs"],
+            queue=_heavy_queue(),
+        )
+        return Response(
+            {
+                "Success": "Pan-India Tree in Grassland task initiated",
+                "task_id": task.id,
+                "compute": compute,
+                **plan["summary"],
+            },
+            status=status.HTTP_200_OK,
+        )
+    except HeavyWorkerUnavailable as e:
+        logger.warning("Heavy worker unavailable in generate_pan_india_tree_in_grassland_api: %s", e)
+        return Response({"Exception": str(e)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    except (ValueError, FileNotFoundError) as e:
+        logger.warning("Invalid request in generate_pan_india_tree_in_grassland_api: %s", e)
+        return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        logger.exception("Exception in generate_pan_india_tree_in_grassland_api")
         return Response({"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 

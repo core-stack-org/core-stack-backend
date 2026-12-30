@@ -17,14 +17,16 @@ The current implementation in this module is designed to:
 
 ## Entry points
 
-The module exposes three main workflows:
+The module exposes four main workflows across `local/`, `gee/`, and the tehsil clipper:
 
-- `tree_in_grassland_for_AEZ(aez_no, start_year=None, end_year=None, gee_account_id=7)`
-  - Filters AEZ polygons and then runs the GEE-based micro-watershed pipeline.
-- `generate_tree_in_grassland_layer(...)`
-  - Main GEE pipeline that computes the asset, optionally publishes it, and saves metadata.
-- `generate_tree_in_grassland_local(...)`
-  - Local vector workflow that clips a precomputed pan-India tree-in-grassland layer to an ROI and writes the output locally.
+- `computing.tree_in_grassland.local.generate_pan_india_tree_in_grassland(...)` (and `POST /api/v1/pan-india/tree_in_grassland/`)
+  - Local pan-India (or AEZ-subset) vector generator from local LULC v4 GeoTIFFs and MWS boundaries (see `local/README.md`).
+- `computing.tree_in_grassland.tree_in_grassland_local_compute.generate_tree_in_grassland_local(...)`
+  - Local tehsil vector workflow that clips the precomputed pan-India tree-in-grassland layer to an ROI and writes the output locally.
+- `computing.tree_in_grassland.gee.tree_in_grassland.tree_in_grassland_for_AEZ(aez_no, start_year=None, end_year=None, gee_account_id=7)`
+  - Legacy GEE AEZ workflow.
+- `computing.tree_in_grassland.gee.tree_in_grassland.generate_tree_in_grassland_layer(...)`
+  - Legacy GEE micro-watershed pipeline (preserves the historical Celery task name).
 
 ---
 
@@ -41,7 +43,7 @@ The module exposes three main workflows:
 
 ## Core constants
 
-Defined in `tree_in_grassland_utils.py`:
+Defined in `gee/tree_in_grassland_utils.py` (and `local/context.py` for local runs):
 
 | Constant | Value | Meaning |
 |---|---:|---|
@@ -288,7 +290,7 @@ The layer metadata includes start and end years under the `misc` field when the 
 ## Typical execution pattern
 
 ```python
-from computing.tree_in_grassland.tree_in_grassland import generate_tree_in_grassland_layer
+from computing.tree_in_grassland.gee.tree_in_grassland import generate_tree_in_grassland_layer
 
 generate_tree_in_grassland_layer(
     roi=some_feature_collection,

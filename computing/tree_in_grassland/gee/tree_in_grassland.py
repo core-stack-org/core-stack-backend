@@ -57,7 +57,10 @@ def tree_in_grassland_for_AEZ(aez_no, start_year=None, end_year=None, gee_accoun
     )
 
 
-@app.task(bind=True)
+@app.task(
+    bind=True,
+    name="computing.tree_in_grassland.tree_in_grassland.generate_tree_in_grassland_layer",
+)
 def generate_tree_in_grassland_layer(
     self,
     state=None,

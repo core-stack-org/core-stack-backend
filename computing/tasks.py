@@ -14,6 +14,9 @@ from computing.lulc.v4.temporal_correction.tasks import (  # noqa: F401  (regist
     lulc_temporal_correction_incremental,
     lulc_temporal_correction_six_year,
 )
+from computing.tree_in_grassland.local.tasks import (  # noqa: F401  (registers the task)
+    generate_pan_india_tree_in_grassland_task,
+)
 # Register local per-MWS hazard resistance/resilience time-series tasks on worker startup.
 from computing.hazards.drought_sensitivity.drought_rt_re_vector_local import (  # noqa: F401
     drought_rt_re_vector_local,

@@ -48,6 +48,11 @@ urlpatterns = [
         api.generate_pan_india_lulc_temporal_correction_incremental,
         name="pan_india_lulc_temporal_correction_incremental",
     ),
+    path(
+        "pan-india/tree_in_grassland/",
+        api.generate_pan_india_tree_in_grassland_api,
+        name="pan_india_tree_in_grassland",
+    ),
     path("runoff_gpu/", api.generate_runoff_gpu, name="runoff_gpu"),
     path("et_download/", api.et_download, name="et_download"),
     path("lulc_for_tehsil/", api.lulc_for_tehsil, name="lulc_for_tehsil"),

@@ -22,6 +22,21 @@ from computing.config_loader import (
     PAN_INDIA_TREE_IN_GRASSLAND,
     LOCAL_TREE_IN_GRASSLAND_OUTPUT,
 )
+from computing.tree_in_grassland.local.pan_india import read_pan_india_metadata
+
+
+def _build_layer_misc(source_path) -> dict:
+    """Build DB ``misc`` dict, propagating ``start_year``/``end_year`` when present."""
+    misc = {"is_generated_locally": True}
+    metadata = read_pan_india_metadata(source_path)
+    for key in ("start_year", "end_year"):
+        raw_value = metadata.get(key)
+        if raw_value not in (None, ""):
+            try:
+                misc[key] = int(raw_value)
+            except (TypeError, ValueError):
+                pass
+    return misc
 
 
 @app.task(bind=True)
@@ -116,7 +131,7 @@ def generate_tree_in_grassland_local(
             layer_name=layer_name,
             asset_id=asset_id,
             dataset_name="Tree in Grassland",
-            misc={"is_generated_locally": True},
+            misc=_build_layer_misc(tree_in_grassland_path),
         )
         if layer_id and layer_at_geoserver:
             update_layer_sync_status(layer_id=layer_id, sync_to_geoserver=True)
