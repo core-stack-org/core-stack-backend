@@ -1,4 +1,4 @@
-{# OSM / Satellite switcher for report maps. Include after OpenLayers, then call addBasemapSwitch(map) for each map. #}
+{# OSM / Satellite switcher for report maps. Include after OpenLayers, then call addBasemapSwitch(map, 'osm' or 'satellite') for each map. #}
 <style>
     .basemap-switch {
         position: absolute;
@@ -35,12 +35,11 @@
     }
 </style>
 <script>
-    const DEFAULT_BASEMAP = 'osm';
     const osmSource = new ol.source.OSM();
 
     // Each map switches on its own.
     // The map's bottom layer must be its satellite layer; OSM is added beneath it.
-    function addBasemapSwitch(map) {
+    function addBasemapSwitch(map, defaultBasemap = 'osm') {
         const satellite = map.getLayers().item(0);
         const osm = new ol.layer.Tile({ source: osmSource });
         map.getLayers().insertAt(0, osm);
@@ -66,7 +65,7 @@
             });
         }
 
-        show(DEFAULT_BASEMAP);
+        show(defaultBasemap);
         map.addControl(new ol.control.Control({ element }));
     }
 </script>
