@@ -1,9 +1,9 @@
-"""Fortnightly water at 10 m from Sentinel-1 and Sentinel-2, for any area and any date range.
+"""Fortnightly water at 10 m from Sentinel-1 and Sentinel-2, exported annually via GCS to local GeoTIFFs.
 
-Every 10 m pixel is called water or not water once a fortnight, then the series is cleaned over the whole
-range. Everything runs inside Google Earth Engine; only the finished GeoTIFF comes back.
+Every 10 m pixel is called water or not water once a fortnight, then the series is cleaned over each
+364-day (26-fortnight) hydrological year anchored at 2017-07-01.
 
-  slots        14-day slots from the start date (a leftover under a week joins the last one), plus two
+  slots        continuous 14-day slots anchored at 2017-07-01 (26 slots = 364 days/year), plus two
                extra slots each side so the ends get cleaned with real neighbours
   per slot     median Sentinel-1 VV and VH within 7 days of the slot centre, and the median of the
                slot's cloud-masked Sentinel-2 scenes

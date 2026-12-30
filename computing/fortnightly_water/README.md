@@ -1,45 +1,34 @@
-# Fortnightly Water Detection at 10 m
+# Fortnightly Water Detection & Waterbody Vectorization (10 m)
 
 ## Contents
 
 1. Purpose and scope
-2. Summary of results
-3. The pipeline at a glance
-4. Data
+2. Summary of classifier evaluation results
+3. Architecture & pipeline in `core-stack-backend`
+4. Data & inputs
 5. Method
 6. Parameters
 7. Evaluation
 8. Findings
-9. Add-on: layering with existing datasets
+9. Optional spatial filtering (`layer` and `use_lulc_water_mask`)
 10. Placement in the LULC hierarchy
 11. Limitations
-12. Using it
+12. Usage in `core-stack-backend` (API, Celery tasks & Python)
 13. Glossary
+
+---
 
 ## 1. Purpose and scope
 
-This document describes our water detection model: a classifier that calls every 10 m pixel water or
-not water once a fortnight, over any date range, followed by a temporal correction over the whole
-range. It covers the data, the model, the correction, the output, how the method was evaluated and
-the results.
+This module (`computing/fortnightly_water/`) detects surface water at **10 m resolution once every fortnight (14 days)** from Sentinel-1 SAR and Sentinel-2 optical imagery, cleans the temporal series across continuous hydrological years anchored at **`2017-07-01`**, caches annual GeoTIFFs locally via Google Cloud Storage (GCS), and aggregates **fortnightly wet area (hectares)** onto locally generated Surface Water Bodies (SWB) polygons.
 
-The model answers a question existing land-cover maps do not: not only where water is, but **when**,
-fortnight by fortnight, through the monsoon. Each fortnight it uses Sentinel-1 radar and Sentinel-2
-optical imagery together where the sky is clear, and falls back to Sentinel-1 radar alone where cloud
-hides the ground, so the monsoon months, when water matters most and optical imagery is blind, are
-still mapped. It needs nothing but Sentinel-1 and Sentinel-2, and runs entirely inside Earth Engine.
+The classifier answers a question annual land-cover maps do not: not only *where* water is, but **when**, fortnight by fortnight, through the monsoon. Each fortnight it uses Sentinel-1 radar and Sentinel-2 optical imagery together where the sky is clear, and falls back to Sentinel-1 radar alone where cloud hides the ground, so the monsoon months—when surface water changes fastest and optical imagery is blind—are still mapped.
 
-Section 9 then shows an optional add-on: layering the model with existing datasets (Dynamic World and
-IndiaSAT) to raise its precision further.
+---
 
-## 2. Summary of results
+## 2. Summary of classifier evaluation results
 
-The model with temporal correction, against Dynamic World and the IndiaSAT v3 LULC map used as they
-are. June 2023 to May 2024, on ground truth independent of the model's training data (Section 7.1):
-three water assets and six land classes, every one counted once. Precision here is balanced precision;
-plain precision and 95% intervals are in Section 7.2. Like any evaluation it is bounded by the ground
-truth available: the evaluation polygons are undated, so whole-season timing is not scored against
-them (the per-date check is the classifier's held-out score in Section 5.3).
+The classifier with temporal correction, benchmarked against Dynamic World and the IndiaSAT v3 LULC map on ground truth independent of the model's training data (Section 7.1; June 2023 to May 2024; three water assets and six land classes, each counted once). Precision here is balanced precision; plain precision and 95% intervals are in Section 7.2.
 
 | | precision | recall | false water on land | F1 | recall, seasonal water | recall, perennial water | recall, small water (GT_BINARY) |
 |---|---|---|---|---|---|---|---|
@@ -47,511 +36,409 @@ them (the per-date check is the classifier's held-out score in Section 5.3).
 | Dynamic World | 0.83 | 0.77 | 16.0% | 0.80 | 0.70 | **0.94** | 0.66 |
 | IndiaSAT v3 map | **0.99** | 0.34 | **0.3%** | 0.51 | 0.39 | 0.48 | 0.17 |
 
-- **More water than Dynamic World, with over a quarter less false water.** Recall 0.79 against 0.77,
-  false water 11.6% against 16.0%, F1 0.83 against 0.80.
-- **Best on small and seasonal water.** Recall 0.77 on GT_BINARY's small ponds against Dynamic
-  World's 0.66 and IndiaSAT's 0.17, and 0.78 on seasonal water against 0.70 and 0.39.
-- **Cleaner in towns than Dynamic World.** False water on built-up land 6.5%, against Dynamic World's
-  10%, from Sentinel alone (Section 5.3).
-- **Through the monsoon.** Where cloud hides the optical imagery the model switches to radar alone.
-  Under monsoon cloud this is worth +0.18 F1 over an optical model with no fallback (Section 5.2).
-- **Timing.** Every pixel gets a call every fortnight, so the output gives the weeks of water and when
-  a body fills and dries, not just whether it was water in the year.
+- **More water than Dynamic World, with over a quarter less false water.** Recall 0.79 against 0.77, false water 11.6% against 16.0%, F1 0.83 against 0.80.
+- **Best on small and seasonal water.** Recall 0.77 on `GT_BINARY`'s small ponds against Dynamic World's 0.66 and IndiaSAT's 0.17, and 0.78 on seasonal water against 0.70 and 0.39.
+- **Cleaner in towns than Dynamic World.** False water on built-up land 6.5%, against Dynamic World's 10%, from Sentinel alone (Section 5.3).
+- **Through the monsoon.** Where cloud hides optical imagery the model switches to radar alone (+0.18 F1 under monsoon cloud over an optical model with no fallback; Section 5.2).
+- **Timing.** Every pixel gets a call every 14 days, giving both per-fortnight wet area on each waterbody polygon and pixel-level weeks of water.
 
-## 3. The pipeline at a glance
+---
 
+## 3. Architecture & pipeline in `core-stack-backend`
+
+Because Surface Water Bodies (`surface_waterbodies_{district}_{block}.gpkg`) are generated locally while Sentinel-1/Sentinel-2 classification runs on Google Earth Engine (GEE), the pipeline is split into two decoupled stages orchestrated by `common.py`:
+
+```text
+POST /api/v1/generate_fortnightly_water/
+  └── common.run_fortnightly_water_pipeline(...)
+        │
+        ├── Stage 1: water.generate_fortnightly_water(...)   [GEE -> GCS -> Local .tif]
+        │     -> Resolve continuous 364-day (26-fortnight) annual windows from 2017-07-01
+        │     -> Skip years already cached locally on disk (unless overwrite=True)
+        │     -> Resolve tehsil boundary (local tehsil MWS union, fallback to GEE MWS asset) or custom ROI
+        │     -> Build 26 fortnights + 2 padding fortnights each side on GEE -> gap-fill & majority-of-3 -> trim pad
+        │     -> Export missing annual GeoTIFFs to GCS (`sync_raster_to_gcs` -> gs://<BUCKET>/nrm_raster/...)
+        │     -> Download (and auto-merge if GEE sharded tiles) to local disk & stamp band names (`f_YYYYMMDD_YYYYMMDD`)
+        │
+        └── Stage 2: water_vector_local.vectorise_fortnightly_water(...)   [Local .tif + Local SWB -> GPKG + GeoServer]
+              -> (Skipped automatically on non-tehsil custom ROI runs without `swb_vector_path`)
+              -> Load local SWB polygons (`surface_waterbodies_{district}_{block}.gpkg`)
+              -> Compute latitude-aware wet area (ha) per waterbody for each fortnight (`YYYY-MM-DD` columns)
+              -> Carry forward fortnight columns from other years already stored in the GPKG
+              -> Write `fortnightly_water_{district}_{block}.gpkg`
+              -> Save `Layer` row in Postgres (`Dataset="Fortnightly Water"`, `LayerType.VECTOR`)
+              -> Queue vector publishing to GeoServer (`fortnightly_water` workspace)
 ```
-boundary + start date + end date
-  -> 14-day slots from the start date, plus 2 padding slots on each side
-  -> per slot: Sentinel-1 median (VV, VH) and cloud-masked Sentinel-2 median
-  -> per slot and pixel: clear sky -> radar + optical model; cloud -> radar-only model;
-                          no radar pass -> optical-only model
-  -> per slot and pixel: water if the pixel model or the neighbourhood model says so
-  -> over the whole series: gap fill, then majority of 3
-  -> trim the padding
-  -> fortnight raster (1 / 0 / 255) and weeks of water
-```
 
-Everything up to the export runs inside Earth Engine; the only output is the raster.
+### Package layout (`computing/fortnightly_water/`)
 
-## 4. Data
+| File | Responsibility |
+|---|---|
+| `common.py` | Single combined Celery task (`run_fortnightly_water_pipeline`) invoked by `computing/api.py` and `layer_generation_in_order.py`. Runs Stage 1 first, then Stage 2 once local `.tif`s are ready. |
+| `water.py` | Earth Engine fortnightly water classifier, continuous 2017 fortnight calendar, Pan-India LULC v4 masking helpers, and Stage 1 Celery task (`generate_fortnightly_water`) that exports annual GeoTIFFs to GCS and downloads them locally (no SWB dependency). |
+| `water_vector_local.py` | Stage 2 Celery task (`vectorise_fortnightly_water`) and local raster-on-polygon aggregation (`vectorize_fortnightly_water_on_polygons`) onto SWB waterbody polygons, DB persistence, and GeoServer queueing. |
+| `model.json` | Trained linear SVM weights: three sensor cases (`fusion`, `s1`, `s2`), each holding a `pixel` and a `neighbourhood` model (bands, folded-in scaling weights, intercept, and held-out scores). |
 
-### 4.1 Inputs at run time
+---
 
-| dataset | Earth Engine ID | role | resolution |
+## 4. Data & inputs
+
+### 4.1 Runtime inputs
+
+| Dataset | Source / Asset ID | Role | Resolution |
 |---|---|---|---|
-| Sentinel-1 GRD | `COPERNICUS/S1_GRD` (IW mode, VV and VH) | classifier input; sees through cloud | 10 m |
-| Sentinel-2 surface reflectance | `COPERNICUS/S2_SR_HARMONIZED` | classifier input where the sky is clear | 10 m |
-
-The add-on in Section 9 also uses Dynamic World and the IndiaSAT v3 LULC map.
+| Sentinel-1 GRD | `COPERNICUS/S1_GRD` (IW mode, `VV` & `VH`) | GEE classifier input; sees through cloud | 10 m |
+| Sentinel-2 SR | `COPERNICUS/S2_SR_HARMONIZED` (`B3, B4, B8, B8A, B11, SCL`) | GEE classifier input where sky is clear | 10 m |
+| Pan-India LULC v4 *(optional)* | `projects/corestack-datasets/assets/datasets/lulc_v4/pan_india/lulc_v4_<y>_<y+1>` | Used when `use_lulc_water_mask=True` (3-year modal water mask) or `layer` in `("indiasat", "both")` (classes `2, 3, 4`) | 10 m |
+| Dynamic World V1 *(optional)* | `GOOGLE/DYNAMICWORLD/V1` | Used when `layer` in `("dw", "both")` | 10 m |
+| MERIT Hydro *(optional)* | `MERIT/Hydro/v1_0_1` (`hnd <= 20 m`) | Used with `layer != "none"` | ~90 m |
+| ESA WorldCover *(optional)* | `ESA/WorldCover/v200/2021` (class `50`) | Used when `built_up_rule=True` | 10 m |
+| Tehsil MWS ROI *(local)* | `{DATA_DIR}/base_layers/tehsil_mws/{state}/{district}/{block}/filtered_mws_{district}_{block}_uid.*` | Tehsil clip boundary for GEE export (falls back to GEE `filtered_mws` asset if absent locally) | Vector |
+| Local SWB polygons *(Stage 2)* | `{DATA_DIR}/layers/{state}/{district}/{block}/surface_water_bodies/surface_waterbodies_{district}_{block}.gpkg` | Waterbody polygons onto which fortnightly wet area (`ha`) is aggregated | Vector |
 
 ### 4.2 Training labels
 
-The classifier was trained on the seasonal water ground truth from the flood-mapping pipelines
-(`seasonal_water.geojson`): **dated** polygons of 205 water bodies across India, each outlined as water or not water on specific dates, 876 polygons on 459 dates between
-2016 and 2025 (about four dates per body). Because each polygon has a date, the label is what the
-body looked like that fortnight, which is what the model has to learn.
+The classifier was trained on the seasonal water ground truth from the flood-mapping pipelines (`seasonal_water.geojson`): **dated** polygons of 205 water bodies across India, each outlined as water or not water on specific dates (876 polygons on 459 dates between 2016 and 2025, about four dates per body).
 
-From these, 8,715 pixels from 198 bodies were sampled (3,951 water, 4,764 not water), each with the
-Sentinel features of its own date:
+From these, 8,715 pixels from 198 bodies were sampled (3,951 water, 4,764 not water), each paired with the Sentinel features of its own date:
+- **Interior pixels** of each polygon take the polygon's label (water, or not water on a dry date).
+- **Ring pixels**, 15 to 45 m outside each water polygon on the same date, are labelled not water (banks, fields, and roads adjacent to water).
 
-- **Interior pixels** of each polygon take the polygon's label: water, or not water on a dry date.
-- **Ring pixels**, 15 to 45 m outside each water polygon on the same date, are not water. They are
-  the bank, the field and the road right next to the water, the land the model is most likely to
-  confuse with it.
+Bodies range from under 500 m² to several km², spanning 69.7°–91.6° E and 9.5°–31.3° N.
 
-Bodies range from under 500 m² to several km², spread from 69.7° to 91.6° E and 9.5° to 31.3° N.
-
-### 4.3 Evaluation ground truth
-
-Described in Section 7.1. The water bodies of one evaluation asset (IndiaSat) largely coincide with the
-training bodies, so that asset's water points are left out of the scores.
+---
 
 ## 5. Method
 
-### 5.1 Fortnight slots and composites
+### 5.1 Continuous fortnight calendar (`FORTNIGHT_EPOCH = 2017-07-01`)
 
-**Slots.** The range is cut into 14-day slots from the start date. A leftover under 7 days joins the
-last slot; a longer one is a slot of its own. Each band is named with its dates.
+To align strictly with `ndvi_timeseries` and fortnightly hydrology (`deltaG_fortnight`), time is partitioned into an unbroken chain of **14-day slots** anchored at **`2017-07-01`**, grouped into **26 fortnights (364 days) per hydrological year** (`year_fortnight_window(year)`):
 
-**Sentinel-1.** The median VV and VH of every IW-mode scene within ±7 days of the slot's centre.
+| Hydrological `year` | `start_date` (inclusive) | `end_date` (inclusive) | Fortnight count | Raster suffix |
+|---|---|---|---|---|
+| `2017` | `2017-07-01` | `2018-06-29` | 26 × 14 = 364 days | `_2017_2018.tif` |
+| `2018` | `2018-06-30` | `2019-06-28` | 26 × 14 = 364 days | `_2018_2019.tif` |
+| ... | ... | ... | ... | ... |
+| `2023` | `2023-06-24` | `2024-06-21` | 26 × 14 = 364 days | `_2023_2024.tif` |
+| `2024` | `2024-06-22` | `2025-06-20` | 26 × 14 = 364 days | `_2024_2025.tif` |
 
-**Sentinel-2.** Every scene in the slot, with cloudy pixels masked using the scene classification band
-(SCL classes 1, 3, 8, 9, 10, 11: saturated, cloud shadow, medium and high cloud, cirrus, snow), then
-the median of what is left. A pixel has a **clear optical look** if B3, B8 and B11 survive the masking.
+- **Raster band names**: `f_YYYYMMDD_YYYYMMDD` (inclusive start and end dates, e.g. `f_20230624_20230707`), stamped into local GeoTIFF band descriptions on download.
+- **Vector GPKG column names**: ISO start date `YYYY-MM-DD` of each fortnight (e.g. `2023-06-24`, `2023-07-08`, ...), matching `ndvi_timeseries` and `deltaG_fortnight`.
+- **Sentinel-1 composite per slot**: Median `VV` and `VH` of IW-mode scenes within ±7 days of the slot centre.
+- **Sentinel-2 composite per slot**: Median across scenes in the 14-day slot after masking `SCL` classes `1, 3, 8, 9, 10, 11` (saturated, cloud shadow, medium/high cloud, cirrus, snow). A pixel has a **clear optical look** if `B3`, `B8`, and `B11` survive masking.
 
-**Bands derived per slot:**
+**Derived indices per slot:**
 
-| band | formula |
+| Band | Formula |
 |---|---|
-| VV/VH | VV − VH (in dB) |
-| NDWI | (B3 − B8) / (B3 + B8) |
-| MNDWI | (B3 − B11) / (B3 + B11) |
-| NDVI | (B8 − B4) / (B8 + B4) |
+| `VV_VH_ratio` | `VV - VH` (in dB) |
+| `NDWI` | `(B3 - B8) / (B3 + B8)` |
+| `MNDWI` | `(B3 - B11) / (B3 + B11)` |
+| `NDVI` | `(B8 - B4) / (B8 + B4)` |
 
-### 5.2 Sensor choice: radar under cloud
+### 5.2 Sensor choice: radar fallback under cloud
 
-Optical imagery sees water clearly but not through cloud, and cloud is heaviest in exactly the months
-when water changes most. Radar sees through cloud but is coarser about small water. So the model is
-chosen per fortnight and per pixel by what is actually available:
-
-| Sentinel-1 pass | clear Sentinel-2 look | model used |
+| Sentinel-1 pass | Clear Sentinel-2 look | Model used |
 |---|---|---|
-| yes | yes | fusion: radar + optical |
-| yes | no (cloud) | radar only |
-| no | yes | optical only |
-| no | no | no data (255); filled by the temporal correction |
+| Yes | Yes | `fusion`: radar + optical |
+| Yes | No (cloud) | `s1`: radar only |
+| No | Yes | `s2`: optical only |
+| No | No | `255` (`NODATA`); filled during temporal correction |
 
-**How often it falls back.** Over Jalpaiguri district in 2024, a clear optical look existed on 78% of
-the district-fortnights, but only 57% through kharif, and on 0.9% in the first fortnight of July. The
-model fell back to radar alone on 22% of district-fortnights over the year and 43% in kharif.
+Over Jalpaiguri district in 2024, clear optical coverage existed on 78% of district-fortnights overall, 57% in kharif, and 0.9% in early July. On held-out monsoon-cloud benchmarks (39% optical withheld):
 
-**What the fallback is worth.** On the training labels, with optical withheld as the monsoon would
-withhold it (39% of observations):
-
-| | F1 | precision | recall |
+| Variant | F1 | Precision | Recall |
 |---|---|---|---|
-| optical-based model, no fallback | 0.67 | 0.85 | 0.55 |
-| radar only, always | 0.80 | 0.80 | 0.80 |
-| **sensor choice (ours)** | **0.84** | **0.83** | **0.86** |
-
-Without a fallback, a clouded fortnight is simply missed (recall 0.55). Radar alone everywhere throws
-away the optical detail clear fortnights offer. Choosing per fortnight beats both: +0.18 F1 over no
-fallback under monsoon cloud, and +0.02 in an ordinary year's cloud.
+| Optical-based model, no fallback | 0.67 | 0.85 | 0.55 |
+| Radar only, always | 0.80 | 0.80 | 0.80 |
+| **Per-fortnight sensor choice (ours)** | **0.84** | **0.83** | **0.86** |
 
 ### 5.3 The classifier
 
-**Features.**
-
-| model | per-pixel bands | added in the neighbourhood model (3x3 and 5x5 means) |
+| Sensor case | Per-pixel bands | Added in neighbourhood model (3×3 / 10 m and 5×5 / 20 m means) |
 |---|---|---|
-| fusion | VV, VH, VV/VH, B3, B4, B8, B8A, B11, NDWI, MNDWI, NDVI | VV, VH, NDWI, MNDWI |
-| radar only | VV, VH, VV/VH | VV, VH |
-| optical only | B3, B4, B8, B8A, B11, NDWI, MNDWI, NDVI | NDWI, MNDWI |
+| `fusion` | `VV, VH, VV_VH_ratio, B3, B4, B8, B8A, B11, NDWI, MNDWI, NDVI` | `VV, VH, NDWI, MNDWI` (`mean3_*`, `mean5_*`) |
+| `s1` (radar only) | `VV, VH, VV_VH_ratio` | `VV, VH` (`mean3_*`, `mean5_*`) |
+| `s2` (optical only) | `B3, B4, B8, B8A, B11, NDWI, MNDWI, NDVI` | `NDWI, MNDWI` (`mean3_*`, `mean5_*`) |
 
-**Pixel and neighbourhood models.** Each case has a per-pixel model and a neighbourhood model that also
-sees the 3x3 and 5x5 means around the pixel. A pixel is water if either says so. The neighbourhood
-model lifts ponds under 1,000 m² from 0.38 to 0.56 F1 on regions and years the model never saw; keeping
-the per-pixel model alongside it stops narrow river channels from being lost.
+Each sensor case evaluates both a per-pixel linear SVM and a neighbourhood linear SVM (`LinearSVC`, `C = 1`, balanced class weights, scaling folded into `model.json`); a pixel is called water if **either** model scores `sum(w_i * band_i) + intercept > 0`.
 
-**Model form.** Every model is a standardised linear SVM (scikit-learn `LinearSVC`, C = 1, balanced
-class weights). For storage the scaling is folded into the weights, so each model is a list of bands,
-weights and an intercept, and the rule is
-
-```
-water  if  w1·band1 + w2·band2 + ... + b0 > 0
-```
-
-That is plain band arithmetic, so a whole district is classified inside Earth Engine with no imagery
-downloaded.
-
-**No land-cover input.** Until 21 October 2026 the model also set every pixel ESA WorldCover maps as
-built-up to not water, because roofs and roads are where radar confuses itself. Measured on the
-independent ground truth (Section 7) that rule bought little: without it recall is unchanged, false
-water on land rises from 10.6% to 11.6% and F1 falls from 0.835 to 0.831; false water on built-up land
-rises from 0.8% to 6.5%, still below Dynamic World's 10%. So it was dropped and the model needs only
-Sentinel-1 and Sentinel-2. It can be switched back on for town-heavy areas (`mask_built=True`,
-Section 6).
-
-**Held-out scores of the classifier** (training labels of Section 4.2, whole bodies held out):
-
-| model | F1, bodies held out | F1, unseen region and unseen year | F1, ponds under 1,000 m², unseen region and year |
+| Model | F1, bodies held out | F1, unseen region & year | F1, ponds < 1,000 m² (unseen region & year) |
 |---|---|---|---|
-| fusion | 0.88 | 0.88 | 0.56 |
-| optical only | 0.87 | 0.86 | 0.57 |
-| radar only | 0.80 | 0.79 | 0.07 |
+| `fusion` | 0.88 | 0.88 | 0.56 |
+| `s2` (optical only) | 0.87 | 0.86 | 0.57 |
+| `s1` (radar only) | 0.80 | 0.79 | 0.07 |
 
-Radar alone cannot resolve the smallest ponds at 10 m; that is why optical is used whenever the sky
-allows.
+### 5.4 Temporal correction & padding across annual boundaries
 
-### 5.4 Temporal correction
+Each annual 26-fortnight raster is built with **`PAD = 2` extra continuous fortnights on both sides** (30 slots total), corrected in one pass, and trimmed back to the 26 target fortnights so year boundaries have real temporal neighbours:
 
-The fortnight series for the whole range is corrected in one pass:
+1. **Gap fill**: Unobserved slots (`255`) take the last seen state forward in time, then backward-fill any leading unobserved slots from the first observation. Pixels never observed across all 30 slots stay `255`.
+2. **Majority of 3 (`WINDOW = 3`)**: Each slot takes the majority vote of itself and its immediate before/after neighbours—removing isolated 1-fortnight radar speckle and filling isolated 1-fortnight dry flicker inside a wet spell.
 
-1. **Gap fill.** A fortnight with no data takes the last state seen. Fortnights before the first
-   observation take the first one.
-2. **Majority of three.** Each fortnight takes the majority of itself and its two neighbours.
-
-Worked example, one pixel, 1 = water, 0 = not, · = no data:
-
-```
+```text
 classifier   0 0 1 0 0 · · 1 1 1 0 1 1 1 0 0
 gap filled   0 0 1 0 0 0 0 1 1 1 0 1 1 1 0 0
 corrected    0 0 0 0 0 0 0 1 1 1 1 1 1 1 0 0
 ```
 
-The lone wet fortnight (a radar pass that read sand, shadow or a rain-wet field as water) is removed,
-the one-fortnight dry gap inside the wet spell is filled, and the spell itself is left as the
-classifier called it.
-
-**Any date range.** The range can start and end on any date and can cross years (for example
-November 2023 to August 2024); it is corrected as one series with no seam at the year boundary.
-
-**Edges.** The range is built with two extra slots on each side, corrected, then trimmed, so the first
-and last fortnights are corrected with real neighbours. On a test box whose range started in August,
-the first fortnight had no data at all, and without the padding 18% of the wet pixels came out
-different at the edges.
-
-**Why the correction is light.** A wider window decides how long water lasts: a majority of 7 deletes
-every wet spell under about 8 weeks and fills dry gaps of up to 6. It does not pay either. Wider
-windows trade water for precision at no gain in F1, and the water they lose is the seasonal water:
-
-| window | precision | recall | false water | F1 | recall, seasonal water |
+| Correction window | Precision | Recall | False water | F1 | Recall, seasonal water |
 |---|---|---|---|---|---|
-| **majority of 3** | 0.87 | **0.79** | 11.6% | **0.831** | **0.78** |
-| majority of 5 | 0.93 | 0.75 | 5.9% | 0.830 | 0.74 |
-| majority of 7 | 0.95 | 0.73 | 3.6% | 0.825 | 0.70 |
+| **Majority of 3 (`WINDOW = 3`)** | 0.87 | **0.79** | 11.6% | **0.831** | **0.78** |
+| Majority of 5 | 0.93 | 0.75 | 5.9% | 0.830 | 0.74 |
+| Majority of 7 | 0.95 | 0.73 | 3.6% | 0.825 | 0.70 |
 
-So the correction only removes one-fortnight flicker, and the timing of real water stays the
-classifier's. Even so it takes
-the model from 31.1% false water to 11.6%, for 0.08 of recall (Section 7.3).
+### 5.5 Local SWB waterbody polygon vectorization (`water_vector_local.py`)
 
-### 5.5 Output
+Once the annual 26-band `uint8` GeoTIFFs (`1` = wet, `0` = dry, `255` = never observed) are downloaded locally:
+1. **Latitude-aware pixel areas**: Per-pixel area in hectares is computed on the WGS84 sphere (`compute_pixel_area_grid * 1e-4`), matching polygon geodesic areas (`pyproj.Geod(a=6378137, b=6378137)`).
+2. **Sub-pixel pond handling**: Standard polygons use pixel-centre inclusion (`all_touched=False`). Tiny ponds or narrow channels that miss every 10 m pixel centre fall back to `all_touched=True` with pixel weights scaled/capped so total credited area never exceeds the waterbody polygon's own geodesic area.
+3. **Chunked multi-band reads**: The enclosing tehsil window is read in memory-bounded band chunks (`MAX_CHUNK_BYTES = 256 MB`) and reused across all polygons.
+4. **Incremental year merging**: If `fortnightly_water_{district}_{block}.gpkg` already exists on disk from earlier years, `merge_existing_fortnight_columns` carries forward existing `YYYY-MM-DD` columns (matched by `UID`/`uid`) and sorts all fortnight columns chronologically.
 
-| item | description |
-|---|---|
-| fortnight raster | one band per fortnight, named with its dates, e.g. `f_20231101_20231114` |
-| values | `1` water, `0` not water, `255` never observed in the whole range |
-| weeks of water | `water_weeks` = 2 per wet fortnight, with `observed_weeks` alongside |
-| grid | 10 m, EPSG:4326, clipped to the boundary |
-| delivery | Earth Engine export to Google Drive or to an Earth Engine asset |
-
-Water-body polygons intersected with the fortnight raster give each body's water / not-water series
-for the range.
+---
 
 ## 6. Parameters
 
-| parameter | default | effect of changing it |
+| Parameter | Default | Meaning |
 |---|---|---|
-| slot length | 14 days | fixed; matches the Sentinel-1 revisit over India |
-| Sentinel-1 window | ±7 days around the slot centre | |
-| correction window (`window`) | 3 slots | 5 or 7 give a cleaner map but delete spells under 6 or 8 weeks; `None` = no correction |
-| padding (`pad`) | 2 slots per side | must be at least half the window |
-| built-up rule (`mask_built`) | off | on sets ESA WorldCover built-up to not water: cleaner towns (0.8% against 6.5% false water on built-up land), adds WorldCover as an input |
-| layer (`mask`) | see Section 9 | `False` = the model alone |
+| `state`, `district`, `block` | `None` | Tehsil identifier (runs both Stage 1 raster download and Stage 2 SWB vectorization). |
+| `roi`, `roi_path`, `bbox`, `boundary` | `None` | Custom non-tehsil ROI (GEE asset ID, `ee.FeatureCollection`, `ee.Geometry`, GeoJSON/GPKG file path, or `[W, S, E, N]` bbox). Runs Stage 1 only unless `swb_vector_path` is also provided. |
+| `asset_suffix` | `<district>_<block>` | Output naming suffix for custom ROI runs. |
+| `output_dir` | `None` | Optional local directory override (defaults to `{DATA_DIR}/layers/{state}/{district}/{block}/fortnightly_water/`). |
+| `start_year`, `end_year` | `None` | Hydrological year range (`>= 2017`). Exports one 26-band GeoTIFF per year `y` in `start_year..end_year`. |
+| `start_date`, `end_date` | `None` | Alternative ISO date bounds (`YYYY-MM-DD`, `>= 2017-07-01`), resolved into complete 364-day annual windows. |
+| `use_lulc_water_mask` | `False` | When `True`, restricts GEE computation (with 30 m neighbourhood buffer) and output to the binary mode of the latest 3 Pan-India LULC v4 years up to `end_year` (Section 9.2). |
+| `lulc_mask_years` | `None` | Optional explicit list of LULC v4 start years for `lulc_water_mask`. |
+| `layer` | `"none"` | Optional spatial `"where"` filter: `"none"`, `"dw"`, `"indiasat"` (Pan-India LULC v4), or `"both"` (Section 9.1). |
+| `built_up_rule` | `False` | When `True`, sets ESA WorldCover built-up pixels (class `50`) to dry (`0`). |
+| `weeks_only` | `False` | When `True`, exports 2 bands/year (`water_weeks`, `observed_weeks`) and vectorizes observed-pixel area-weighted averages (`water_weeks_<yr>`, `observed_weeks_<yr>`). |
+| `swb_vector_path` | `None` | Optional explicit path to waterbody polygons GPKG/GeoJSON (overrides `SWB_VECTOR_OUTPUT_DIR`). |
+| `gee_account_id` | `None` | `GEEAccount` primary key used by `ee_initialize`. |
+| `sync_to_db` | `True` | Save/update the vector `Layer` record in Postgres (tehsil runs). |
+| `sync_to_geoserver` | `True` | Queue `fortnightly_water_{district}_{block}.gpkg` for GeoServer publishing. |
+| `overwrite` | `False` | Re-export GCS rasters and overwrite local `.tif`s for the requested years (still preserving other years' columns in the GPKG). |
+
+---
 
 ## 7. Evaluation
 
 ### 7.1 Ground truth
 
-Points were sampled inside hand-labelled polygons from five Earth Engine assets, at most eight per
-polygon. The IndiaSat asset is a set of labelled polygons; it is not the IndiaSAT v3 map.
+Points were sampled inside hand-labelled polygons from five Earth Engine assets, at most eight per polygon:
 
-| asset | Earth Engine ID | polygons | points: water | points: land | used for |
+| Asset | Earth Engine ID | Polygons | Points: water | Points: land | Used for |
 |---|---|---|---|---|---|
-| GTSeasonal | `projects/ee-mtpictd/assets/GTSeasonal` | 16 | 122 | 0 | recall |
-| GTPerennial | `projects/ee-mtpictd/assets/GTPerennial` | 13 | 90 | 0 | recall |
-| GT_BINARY | `projects/ee-vatsal/assets/GT_BINARY_LATEST` | 288 | 581 | 584 | recall, false water |
-| FarmForest | `projects/ee-indiasat/assets/Polygon_Groundtruth/FarmForest_Groundtruth` | 255 | 0 | 2,040 (farm 880, forest 1,160) | false water |
-| IndiaSat | `projects/ee-indiasat/assets/IndiaSat` | 1,873 | 896 (not scored) | 13,822 (built-up 10,862, barren 2,208, greenery 752) | false water |
+| `GTSeasonal` | `projects/ee-mtpictd/assets/GTSeasonal` | 16 | 122 | 0 | recall |
+| `GTPerennial` | `projects/ee-mtpictd/assets/GTPerennial` | 13 | 90 | 0 | recall |
+| `GT_BINARY` | `projects/ee-vatsal/assets/GT_BINARY_LATEST` | 288 | 581 | 584 | recall, false water |
+| `FarmForest` | `projects/ee-indiasat/assets/Polygon_Groundtruth/FarmForest_Groundtruth` | 255 | 0 | 2,040 (farm 880, forest 1,160) | false water |
+| `IndiaSat` | `projects/ee-indiasat/assets/IndiaSat` | 1,873 | 896 (not scored) | 13,822 (built-up 10,862, barren 2,208, greenery 752) | false water |
 
-**Kept apart from training.** The water bodies of the IndiaSat asset largely coincide with the training
-bodies of Section 4.2: 99 of its 112 water polygons overlap a training body, and 606 of its 896 water
-points fall inside one. Its water points are therefore left out of every score; its land points, and
-every point of the other four assets, share nothing with the training data. That leaves 793 water
-points and 16,446 land points.
-
-Scored period: June 2023 to May 2024. A point counts as water if it is wet in at least one fortnight
-after correction. Dynamic World counts as water if any scene in the year labels it water; the
-IndiaSAT v3 map if its 2023-24 class is 2, 3 or 4 (water in kharif, kharif and rabi, or all three
-seasons).
+The water polygons of `IndiaSat` overlap the training bodies of Section 4.2 and are excluded from water recall scores, leaving **793 independent water points and 16,446 land points** scored over June 2023 – May 2024.
 
 ### 7.2 Metrics
 
-- **Recall:** the share of water points called water, averaged over the three water assets so each
-  asset counts once.
-- **False water:** the share of land points called water, averaged over the six land classes
-  (built-up, barren, greenery, farm, forest, GT_BINARY non-water). Without this balancing, built-up's
-  10,862 points would decide every number.
-- **Precision:** recall / (recall + false water), the precision if water and land were equally common
-  (balanced precision). Plain precision on the points as they are, where water is 4.6% and most land
-  points are built-up, is lower: 0.32 for our model, 0.23 for Dynamic World, 0.88 for the IndiaSAT v3
-  map.
-- **F1:** from that precision and recall.
-- **Uncertainty:** 95% intervals from 2,000 bootstrap draws of whole polygons within each asset and
-  class (from the project's evaluation runs): our recall 0.79 [0.71, 0.86], false water 11.6% [10.1, 13.2],
-  F1 0.83 [0.78, 0.87]; Dynamic World F1 0.80 [0.74, 0.84]. Our F1 is ahead of Dynamic World's in 96%
-  of draws, but the interval of the difference (−0.008 to 0.073) touches zero.
-- **Stricter rule:** counting a point as water only if wet in two or more fortnights gives F1 0.833
-  and false water 10.2%, so the result does not hang on single wet fortnights.
-- **Setting:** urban if at least a quarter of a 500 m ring around the point is WorldCover built-up,
-  forest if at least half is tree cover, otherwise rural.
+- **Recall**: Share of water points called water in at least one fortnight after correction, averaged equally across the three water assets.
+- **False water**: Share of land points called water, averaged equally across the six land classes (`built-up`, `barren`, `greenery`, `farm`, `forest`, `GT_BINARY` non-water).
+- **Balanced precision & F1**: `precision = recall / (recall + false_water)`, and harmonic-mean `F1`.
+- **Bootstrap 95% intervals** (2,000 polygon draws): Recall `0.79 [0.71, 0.86]`, false water `11.6% [10.1, 13.2]`, F1 `0.83 [0.78, 0.87]` vs Dynamic World F1 `0.80 [0.74, 0.84]`.
 
 ### 7.3 Results
 
-The headline table is in Section 2. The effect of the correction:
+Effect of temporal correction:
 
-| | precision | recall | false water on land | F1 |
+| Variant | Precision | Recall | False water on land | F1 |
 |---|---|---|---|---|
-| classifier, no correction | 0.74 | 0.87 | 31.1% | 0.80 |
-| **classifier + correction** | **0.87** | **0.79** | **11.6%** | **0.83** |
+| Classifier, no correction | 0.74 | 0.87 | 31.1% | 0.80 |
+| **Classifier + correction** | **0.87** | **0.79** | **11.6%** | **0.83** |
 
-False water on each land class:
+False water by land class:
 
-| | built-up | barren | greenery | farm | forest | GT_BINARY non-water |
+| | Built-up | Barren | Greenery | Farm | Forest | `GT_BINARY` non-water |
 |---|---|---|---|---|---|---|
-| **our model** | **6.5%** | **8.6%** | **13.0%** | **18.9%** | **8.7%** | **14.0%** |
+| **Our model** | **6.5%** | **8.6%** | **13.0%** | **18.9%** | **8.7%** | **14.0%** |
 | Dynamic World | 10.0% | 8.6% | 28.7% | 24.3% | 9.7% | 14.6% |
-| IndiaSAT v3 map | 0.0% | 0.7% | 0.1% | 0.7% | 0.0% | 0.0% |
-
-By setting (recall on the 695 rural and 86 forest water points; the independent set has only 12
-urban water points, too few to score):
-
-| | false water, urban | false water, rural | false water, forest | recall, rural | recall, forest |
-|---|---|---|---|---|---|
-| **our model** | **6.1%** | **10.4%** | 13.7% | **0.78** | **0.80** |
-| Dynamic World | 9.4% | 17.6% | 9.7% | 0.73 | 0.56 |
-| IndiaSAT v3 map | 0.0% | 0.3% | 0.6% | 0.25 | 0.17 |
-
-## 8. Findings
-
-1. **The model beats both existing maps on F1** (0.83 against 0.80 and 0.51), finding more water than
-   Dynamic World with over a quarter less false water, from Sentinel-1 and Sentinel-2 alone.
-2. **It finds the water the others miss.** Small and seasonal water is where existing yearly maps are
-   weakest, and where a fortnightly model with radar is strongest (GT_BINARY recall 0.77 against
-   0.66 and 0.17; seasonal water 0.78 against 0.70 and 0.39).
-3. **It keeps mapping through the monsoon.** Falling back to radar where cloud hides the optical
-   imagery is worth +0.18 F1 under monsoon cloud; without it, recall under that cloud falls to 0.55.
-4. **It gives timing no yearly map gives:** water per fortnight and weeks of water per pixel, over any
-   date range.
-5. **The temporal correction is what makes it usable:** false water from 31.1% to 11.6%.
-6. **Its weak spot is false water on vegetated land and fields** (greenery 13%, farm 19%, forest
-   areas 14%), from wet fields in the monsoon and from slopes and shadow that radar reads as water;
-   in towns it is 6% (roofs and roads), against Dynamic World's 9%.
-   That is what the add-on in Section 9 addresses.
-
-## 9. Add-on: layering with existing datasets
-
-The model can also be layered with existing land-cover datasets for even higher precision. Existing
-maps are very precise about **where** water can be; the model then says **when** it is there. The
-model runs as before and its water is kept only inside a where layer.
-
-### 9.1 The where layer
-
-A pixel is kept as water only if **Dynamic World or the IndiaSAT v3 map saw water there** in the same
-year.
-
-| dataset | Earth Engine ID | used as |
-|---|---|---|
-| Dynamic World V1 | `GOOGLE/DYNAMICWORLD/V1` | water in any scene of the year |
-| IndiaSAT v3 LULC | `projects/corestack-datasets/assets/datasets/LULC_v3_river_basin/pan_india_lulc_v3_<y>_<y+1>` | classes 2, 3, 4 |
-
-On our ground truth every IndiaSAT water point is also Dynamic World water, so the OR of the two equals
-Dynamic World there; IndiaSAT is kept because India is larger than our ground truth.
-
-### 9.2 Results
-
-Same model and correction in every row; only the layer changes. Same independent ground truth as
-Section 7.
-
-| layer | precision | recall | false water | F1 | recall, small water (GT_BINARY) |
-|---|---|---|---|---|---|
-| none (the model alone) | 0.87 | **0.79** | 11.6% | 0.83 | **0.77** |
-| IndiaSAT v3 only | **0.99** | 0.34 | **0.3%** | 0.51 | 0.17 |
-| Dynamic World or IndiaSAT, same year | 0.94 | 0.70 | 4.8% | 0.80 | 0.61 |
-| Dynamic World or IndiaSAT, this year or the 4 before, within 20 m of a stream (the runner's `--layer both`, Section 12.4) | 0.92 | 0.76 | 6.6% | **0.83** | 0.71 |
-
-False water on each land class with the same-year Dynamic World or IndiaSAT layer: built-up 1.2%,
-barren 3.1%, greenery 8.5%, farm 11.6%, forest 0.3%, GT_BINARY non-water 3.9%.
+| IndiaSAT v3 benchmark | 0.0% | 0.7% | 0.1% | 0.7% | 0.0% | 0.0% |
 
 By setting:
 
-| layer | false water, urban | false water, rural | false water, forest | recall, rural | recall, forest |
+| | False water, urban | False water, rural | False water, forest | Recall, rural | Recall, forest |
 |---|---|---|---|---|---|
-| none | 6.1% | 10.4% | 13.7% | **0.78** | **0.80** |
-| IndiaSAT v3 only | 0.0% | 0.3% | 0.6% | 0.25 | 0.17 |
-| Dynamic World or IndiaSAT, same year | 1.2% | 5.2% | 2.3% | 0.67 | 0.55 |
+| **Our model** | **6.1%** | **10.4%** | 13.7% | **0.78** | **0.80** |
+| Dynamic World | 9.4% | 17.6% | 9.7% | 0.73 | 0.56 |
+| IndiaSAT v3 benchmark | 0.0% | 0.3% | 0.6% | 0.25 | 0.17 |
 
-- **It buys precision.** With the same-year Dynamic World or IndiaSAT layer, false water falls from
-  11.6% to 4.8%, in towns from 6.1% to 1.2% and in forest areas from 13.7% to 2.3%; precision rises
-  from 0.87 to 0.94.
-- **It costs recall.** Recall falls from 0.79 to 0.70, and on small ponds from 0.77 to 0.61: water the
-  existing maps did not see that year is removed with the rest. Overall F1 moves from 0.83 to 0.80.
-  Looking back four years and adding the stream check (what the runner's layer does) keeps more of it:
-  recall 0.76, false water 6.6%, F1 0.83.
-- **IndiaSAT alone is too narrow a layer:** it caps recall at its own 0.34.
-- So the layer suits uses where false water costs more than missed water. Where small and seasonal
-  water matters most, use the model alone.
+---
 
-### 9.3 On the map
+## 8. Findings
 
-Twelve boxes of at least 1.5 km around IndiaSat ground-truth water polygons (4 urban, 4 rural,
-4 forest). These bodies are among the model's training bodies (Section 7.1), so the maps show how the
-layers behave around a body, not an independent score. They were made with the built-up rule on
-(Section 5.3); without it the urban boxes show some more wet pixels on roofs and roads. Share of the polygon called water / wet share
-of the rest of the box / lone wet pixels, mean by setting:
+1. **Higher F1 than both baselines** (0.83 vs 0.80 Dynamic World and 0.51 IndiaSAT v3), finding more water with >25% less false water using Sentinel-1 and Sentinel-2 alone.
+2. **Strongest on small and seasonal waterbodies** (`GT_BINARY` recall 0.77 vs 0.66 and 0.17; seasonal water recall 0.78 vs 0.70 and 0.39).
+3. **Uninterrupted monsoon coverage** (+0.18 F1 under monsoon cloud from the radar fallback).
+4. **Temporal correction cuts false water from 31.1% to 11.6%** without erasing short seasonal spells.
+5. **Remaining false positives concentrate on monsoon-flooded farmland (18.9%) and radar shadow/vegetated slopes**, which can be tightened either by aggregating strictly within SWB waterbody polygons (Stage 2) or enabling the optional spatial filters below.
 
-| layer | urban | rural | forest |
-|---|---|---|---|
-| none | 83% / 6.7% / 31 | 89% / 25.2% / 138 | 95% / 9.4% / 46 |
-| IndiaSAT v3 only | 60% / 3.5% / 1 | 69% / 10.9% / 5 | 52% / 4.8% / 1 |
-| Dynamic World or IndiaSAT | 83% / 5.9% / 11 | 89% / 21.7% / 28 | 95% / 6.8% / 2 |
+---
 
-The model keeps 83-95% of each body, as much as Dynamic World and far more than IndiaSAT; a layer
-mostly removes isolated wet pixels around it. "Rest of the box" includes real rivers and ponds the
-ground truth does not outline, and fields flooded in the monsoon.
+## 9. Optional spatial filtering (`layer` and `use_lulc_water_mask`)
+
+### 9.1 `where_layer` (`layer="dw" | "indiasat" | "both"`)
+
+When `layer != "none"`, pixels called water are retained only where Dynamic World and/or **Pan-India LULC v4** saw water during the target window or the `LOOKBACK_YEARS = 4` years prior, within `HAND_MAX = 20 m` height above the nearest stream (`MERIT/Hydro/v1_0_1`):
+
+| Option | Datasets combined | Asset ID & water classes |
+|---|---|---|
+| `"dw"` | Dynamic World V1 | `GOOGLE/DYNAMICWORLD/V1` (`label == 0` in any scene) |
+| `"indiasat"` | Pan-India LULC v4 | `projects/corestack-datasets/assets/datasets/lulc_v4/pan_india/lulc_v4_<y>_<y+1>` (`predicted_label` in `{2, 3, 4}`, checked via `is_gee_asset_exists`) |
+| `"both"` | Dynamic World OR Pan-India LULC v4 | Union of both, gated by `MERIT HAND <= 20 m` |
+
+*(Note: Historical ablation tables from initial development scored the `"indiasat"` filter with LULC v3—achieving 0.92 precision, 0.76 recall, 6.6% false water, 0.83 F1 for `layer="both"`; runtime code in `water.py` now uses Pan-India LULC v4.)*
+
+### 9.2 Modal 3-year LULC v4 water mask (`use_lulc_water_mask=True`)
+
+For faster GEE exports when only known LULC water pixels are needed (`use_lulc_water_mask=False` by default):
+- Resolves the latest 3 available `lulc_v4_<y>_<y+1>` assets at or before `end_year` (`_latest_lulc_years(end_year, n=3)`—anchored to `end_year`, never `date.today()`).
+- Remaps each year to binary water (`{2, 3, 4} -> 1`, else `0`) before computing `ee.Reducer.mode()` so multi-class land ties cannot average into false water classes.
+- Buffers the mask by `NEIGHBOURHOOD_BUFFER_M = 30 m` before `reduceNeighborhood` (`3×3` / `5×5` means) and masks the final output bands to `water_mask`, tagging exported raster filenames with `_lulc_mask`.
+
+---
 
 ## 10. Placement in the LULC hierarchy
 
-The base LULC water class says where water is over the year. This model sits under it as a refinement
-that says when. In the CoRE stack LULC app (https://core-stack.org/) it is a model in the zoo, "Water by fortnight", with 26
-classes, fortnight1 to fortnight26 of the June to May year: each water pixel gets the last fortnight it
-held water (fortnight26 is water all year). Used for the Water class, the classes can be renamed, and
-giving several the same name merges them, for example kharif (1 to 11), rabi (12 to 19) and zaid (20 to
-26). Water pixels that never held water that year stay unlabelled.
+Annual LULC water classes (`2` kharif, `3` kharif+rabi, `4` perennial) identify *where* surface water exists over a hydrological year; fortnightly water sits underneath as the intra-annual time series showing *when* each waterbody fills, holds water, and dries across the 26 fortnights of each year.
+
+---
 
 ## 11. Limitations
 
-- The evaluation polygons are undated; a polygon labelled water may have been dry in 2023-24.
-- At 10 m and two-week steps, ponds under about 500 m² and spells shorter than a fortnight are below
-  what the model can resolve, and radar alone cannot resolve ponds under 1,000 m².
-- The training labels have about four dates per body, so the timing of fill and dry is learnt from
-  sparse snapshots.
-- What false water remains is mostly fields flooded in the monsoon (farm points 19% with the model
-  alone, 12% with the Dynamic World or IndiaSAT layer): standing water on land labelled farm. In towns,
-  roofs and roads give 6% false water without the built-up rule (Section 5.3).
-- The independent water points come from three assets (793 points); they hold only 12 urban water
-  points and 86 in forest, and the urban / rural / forest split rests on WorldCover 2021 and a 500 m
-  ring.
-- The IndiaSat asset's water bodies overlap the training bodies and are left out of the scores
-  (Section 7.1); its land points are used. The IndiaSat asset and the IndiaSAT v3 map come from the same
-  group, so the v3 map's false water on that asset may be lower than elsewhere.
+- Evaluation ground-truth polygons are undated snapshots; a polygon labelled water may have been dry in a particular year.
+- At 10 m spatial resolution and 14-day temporal steps, ponds under ~500 m² and flood pulses shorter than a fortnight are below sensor resolution (and radar alone under heavy cloud cannot resolve ponds under ~1,000 m²).
+- On unmasked rasters (`layer="none"`, `use_lulc_water_mask=False`), flooded paddy fields during peak monsoon appear as wet pixels in the raw `.tif`; Stage 2 polygon vectorization naturally confines water-area reporting to mapped SWB waterbody footprints.
+- Fortnight GPKG column names start with a digit (`YYYY-MM-DD`, matching `ndvi_timeseries` and `deltaG_fortnight`), which is valid in GeoPackage/GeoJSON/PostGIS; note that strict XML/GML WFS schemas sanitize leading-digit field names.
 
-## 12. Using it
+---
 
-### 12.1 Setup
+## 12. Usage in `core-stack-backend` (API, Celery tasks & Python)
 
-The code and the model are at https://github.com/salil-123/corestack-water.
+### 12.1 REST API (`POST /api/v1/generate_fortnightly_water/`)
 
-1. Get them: `git clone https://github.com/salil-123/corestack-water.git`, then, inside the folder,
-   Python 3.10 or newer: `pip install -r requirements.txt`.
-2. Earth Engine access: run `earthengine authenticate` once, and set `EE_PROJECT` to an Earth Engine
-   enabled Google Cloud project (or pass `--project`). On a server, point `EE_SERVICE_ACCOUNT_KEY` at
-   a service account key file instead.
+Single endpoint defined in `computing/api.py` (`fortnightly_water`) and `computing/urls.py`, dispatching `run_fortnightly_water_pipeline` on the `nrm` Celery queue.
 
-Nothing else is downloaded: the imagery, the layers and the model all run inside Earth Engine, and only
-the finished GeoTIFF comes back.
-
-### 12.2 What is in this repository
-
-| file | what it is |
-|---|---|
-| `water.py` | the whole method in one file, as a command and as functions |
-| `model.json` | the trained model: three sensor cases (`fusion`, `s1`, `s2`), each with a `pixel` and a `neighbourhood` linear model (band list, weights, intercept, scaling folded in) and its held-out scores |
-| `water_raster.ipynb` | the same for a district or a boundary file, with a quick look before exporting |
-
-### 12.3 Features the model needs
-
-Each fortnight, for every pixel, from Sentinel-1 and cloud-masked Sentinel-2 (Section 5.1):
-
-| sensor case | bands read by the per-pixel model | extra bands read by the neighbourhood model |
-|---|---|---|
-| fusion (radar + clear optical) | VV, VH, VV_VH_ratio, B3, B4, B8, B8A, B11, NDWI, MNDWI, NDVI | mean3_VV, mean3_VH, mean3_NDWI, mean3_MNDWI, mean5_VV, mean5_VH, mean5_NDWI, mean5_MNDWI |
-| radar only | VV, VH, VV_VH_ratio | mean3_VV, mean3_VH, mean5_VV, mean5_VH |
-| optical only | B3, B4, B8, B8A, B11, NDWI, MNDWI, NDVI | mean3_NDWI, mean3_MNDWI, mean5_NDWI, mean5_MNDWI |
-
-`mean3_` and `mean5_` are the 3x3 and 5x5 pixel means of that band. `water.py` builds all of them; the
-user only gives an area and two dates.
-
-### 12.4 Running it
-
-```
-python water.py --bbox 77.26 28.56 77.30 28.60 --start 2023-06-01 --end 2024-05-31
-python water.py --district Jalpaiguri --start 2023-06-01 --end 2024-05-31 --layer both
-python water.py --boundary my_area.geojson --start 2023-11-01 --end 2024-08-31 --weeks-only
+**Tehsil request (runs GEE → GCS → local `.tif` download → local SWB vectorization → DB + GeoServer):**
+```json
+POST /api/v1/generate_fortnightly_water/
+{
+  "state": "jharkhand",
+  "district": "dumka",
+  "block": "masalia",
+  "start_year": 2023,
+  "end_year": 2024,
+  "compute": "local",
+  "layer": "none",
+  "use_lulc_water_mask": false,
+  "built_up_rule": false,
+  "weeks_only": false,
+  "overwrite": false,
+  "gee_account_id": 7
+}
 ```
 
-| option | meaning |
-|---|---|
-| `--bbox W S E N`, `--district NAME [--state NAME]` or `--boundary FILE` | the area (districts from FAO GAUL; a boundary file needs `geopandas`) |
-| `--start`, `--end` | any two dates, may cross years |
-| `--layer` | `none` (default, the model alone: best for small and seasonal water), `dw`, `indiasat` or `both`: keep water only where that map saw water in the range or the 4 years before, within 20 m of the nearest stream (Section 9) |
-| `--model` | another model json, e.g. a retrained one (default `model.json`) |
-| `--weeks-only` | write only `water_weeks` and `observed_weeks` |
-| `--built-up-rule` | also set ESA WorldCover built-up to not water (Section 5.3) |
-| `--out`, `--drive`, `--project` | output name; always export to Drive; Earth Engine project |
+**Custom ROI request (runs GEE → GCS → local `.tif` download only, unless `swb_vector_path` is passed):**
+```json
+POST /api/v1/generate_fortnightly_water/
+{
+  "bbox": [87.10, 24.15, 87.35, 24.35],
+  "asset_suffix": "masalia_test_box",
+  "start_year": 2023,
+  "end_year": 2023,
+  "gee_account_id": 7
+}
+```
 
-In Python:
+### 12.2 Python / Django shell usage
 
+**1. Full pipeline (Stage 1 + Stage 2 via `common.py`):**
 ```python
-import water
-ee = water.ee_init()
-region = ee.Geometry.Rectangle([77.26, 28.56, 77.30, 28.60])
-img = water.water(ee, region, "2023-06-01", "2024-05-31", layer="none")
-weeks = water.weeks_of_water(img)
-water.save(ee, img, region, "yamuna_2023")
+from computing.fortnightly_water import run_fortnightly_water_pipeline
+
+run_fortnightly_water_pipeline(
+    state="jharkhand",
+    district="dumka",
+    block="masalia",
+    start_year=2023,
+    end_year=2024,
+    gee_account_id=7,
+)
 ```
 
-### 12.5 Output
+**2. Stage 1 standalone — generate & download annual `.tif` rasters only (no SWB required):**
+```python
+from computing.fortnightly_water import generate_fortnightly_water
 
-A GeoTIFF on a 10 m grid in EPSG:4326, clipped to the area (Section 5.5):
+# Tehsil rasters -> {DATA_DIR}/layers/jharkhand/dumka/masalia/fortnightly_water/*.tif
+tif_paths = generate_fortnightly_water(
+    state="jharkhand",
+    district="dumka",
+    block="masalia",
+    start_year=2023,
+    end_year=2024,
+    gee_account_id=7,
+)
 
-- default: one band per fortnight named by its dates (`f_20230601_20230614`), `1` water, `0` not
-  water, `255` never observed in the whole range;
-- with `--weeks-only`: `water_weeks` (2 per wet fortnight) and `observed_weeks`.
+# Custom ROI rasters -> /tmp/fw_custom/fortnightly_water_my_roi_2023_2024.tif
+roi_tifs = generate_fortnightly_water(
+    bbox=[87.10, 24.15, 87.35, 24.35],
+    asset_suffix="my_roi",
+    output_dir="/tmp/fw_custom",
+    start_year=2023,
+    end_year=2023,
+    gee_account_id=7,
+)
+```
 
-Areas under about 25 km² are downloaded to the current folder at once, with the band names inside the
-file; larger ones (a district) start an Earth Engine export into Google Drive under `corestack_water/`,
-which finishes in the Earth Engine Tasks tab. Either way `<name>_bands.txt` lists the bands in order.
+**3. Stage 2 standalone — vectorize already-downloaded local `.tif`s onto SWB polygons:**
+```python
+from computing.fortnightly_water import vectorise_fortnightly_water
 
-### 12.6 Checks
+# Vectorize specific years (or omit start_year/end_year to auto-discover all downloaded yearly .tifs)
+vectorise_fortnightly_water(
+    state="jharkhand",
+    district="dumka",
+    block="masalia",
+    start_year=2023,
+    end_year=2024,
+)
+```
 
-The scores in Sections 2, 7 and 9 come from this `water.py` itself: it was run at all 17,239 evaluation
-points and its calls scored (the correction-window comparison in Section 5.4 is from the evaluation
-pipeline, the same model and steps). Against the earlier pipeline it also matches pixel for pixel on a
-Yamuna box, for every layer, with and without the built-up rule, for weeks of water and for a range
-crossing years.
+### 12.3 Ordered layer generation (`layer_generation_in_order.py`)
+
+Both `GEE_TASK_REGISTRY` and `LOCAL_TASK_REGISTRY` register `"generate_fortnightly_water"` and `"fortnightly_water"` pointing to `run_fortnightly_water_pipeline`. In `local_layer_map.json`, schedule it after `generate_swb` with `"pass_gee_account_id": true` and `"use_global_args": true`.
+
+### 12.4 Outputs & storage layout
+
+Under `{DATA_DIR}/layers/{state}/{district}/{block}/fortnightly_water/` (configured via `generate_fortnightly_water` in `computing/config.yaml`):
+
+1. **Cached annual GeoTIFFs (local only, not pushed to GeoServer)**:
+   - Filename: `fortnightly_water_{district}_{block}[_lulc_mask][_{layer}]_{yr}_{yr+1}.tif` (or `fortnightly_water_weeks_...` when `weeks_only=True`)
+   - Grid: `10 m`, `EPSG:4326`, `uint8` (`1` = water, `0` = not water, `255` = never observed)
+   - Band descriptions: 26 continuous fortnight labels (`f_YYYYMMDD_YYYYMMDD`)
+2. **Vectorized SWB GeoPackage (saved to DB & pushed to GeoServer)**:
+   - Filename: `fortnightly_water_{district}_{block}.gpkg`
+   - GeoServer workspace / layer: `fortnightly_water:fortnightly_water_{district}_{block}`
+   - Postgres `Dataset`: `"Fortnightly Water"` (`LayerType.VECTOR`)
+   - Attributes: All input SWB polygon columns (`UID`, `MWS_UID`, `area_ored`, catchment/stream-order/census attributes, etc.) + chronological fortnight columns (`2017-07-01`, `2017-07-15`, ...) holding **wet surface area in hectares (`float`, rounded to 4 decimals = 1 m²)**.
+
+---
 
 ## 13. Glossary
 
-| term | meaning |
+| Term | Meaning |
 |---|---|
-| fortnight, slot | a 14-day window counted from the start date |
-| clear optical look | a Sentinel-2 value for B3, B8 and B11 survives cloud masking in that slot |
-| fusion / radar only / optical only | the three classifiers, picked per slot and pixel by the data available |
-| neighbourhood model | a classifier that also sees the 3x3 and 5x5 means around the pixel |
-| temporal correction | gap fill, then the majority of each fortnight and its two neighbours |
-| padding | extra slots built either side of the range so its edges are corrected properly |
-| false water | land called water, as a share of land points |
-| where layer | the optional mask of Section 9 that limits where water may be called |
-| GT | ground truth |
+| `FORTNIGHT_EPOCH` | `2017-07-01`, the global anchor date for all continuous 14-day slots across hydrological years |
+| Hydrological year (`year`) | A 364-day (26-fortnight) window starting at `2017-07-01 + 364 * (year - 2017)` days |
+| Clear optical look | A pixel where Sentinel-2 `B3`, `B8`, and `B11` survive `SCL` cloud/shadow/snow masking in that fortnight |
+| `fusion` / `s1` / `s2` | The three linear SVM sensor cases in `model.json`, selected per pixel and fortnight by data availability |
+| Neighbourhood model | Companion linear SVM using `3×3` (10 m) and `5×5` (20 m) mean bands alongside per-pixel bands |
+| Temporal correction | Forward/backward gap fill across `255` slots followed by a 3-fortnight majority filter (`PAD = 2` slots trimmed on each side) |
+| SWB vectorization | Local aggregation of `pixel == 1` geodesic areas (ha) inside `surface_waterbodies_{district}_{block}.gpkg` polygons |
