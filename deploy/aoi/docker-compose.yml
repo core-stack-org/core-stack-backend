@@ -1,0 +1,101 @@
+# AOI service, a Tower service on ws5. Run from the service folder that holds
+# code/ (this repo), data/ and .env:
+#
+#   docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
+#
+# Works with ws5's docker-compose 1.29.2 and with `docker compose`: no top-level
+# `name` (COMPOSE_PROJECT_NAME in .env sets it) and no `deploy:` limits.
+#
+# On a development machine add code/deploy/aoi/docker-compose.local.yml, which
+# brings its own Postgres and publishes the portal on a host port.
+
+x-aoi-common: &aoi-common
+  image: ${AOI_IMAGE:-corestack-backend-local:latest}
+  user: "${AOI_UID:-1001}:${AOI_GID:-1001}"
+  env_file: .env
+  restart: unless-stopped
+  entrypoint: ["/usr/local/bin/_entrypoint.sh"]
+  working_dir: /app
+  networks: [corestack-network]
+
+x-aoi-environment: &aoi-environment
+  DJANGO_SETTINGS_MODULE: nrm_app.settings_aoi
+  BACKEND_DIR: /app
+  AOI_DATA_DIR: /app/data
+  HOME: /tmp
+  PYTHONDONTWRITEBYTECODE: "1"
+  NO_PROXY: ${NO_PROXY:-},localhost,127.0.0.1,aoi,aoi-worker,aoi-postgres,corestackpostgres,corestac-stacd-airflow,corestack-airflow-webserver,geoserver
+  no_proxy: ${NO_PROXY:-},localhost,127.0.0.1,aoi,aoi-worker,aoi-postgres,corestackpostgres,corestac-stacd-airflow,corestack-airflow-webserver,geoserver
+
+services:
+  # One-shot, before each start: the backend apps generate their migrations at
+  # deploy (they are not in git), so only this container mounts code/ writable.
+  aoi-init:
+    <<: *aoi-common
+    restart: "no"
+    environment:
+      <<: *aoi-environment
+      AOI_ROLE: api
+    volumes:
+      - ${AOI_CODE_DIR:-./code}:/app
+      - ${AOI_HOST_DATA_DIR:-./data}:/app/data
+    command: ["bash", "deploy/aoi/init.sh"]
+
+  # Portal, sign-in, API keys and the public API. Fast requests only.
+  aoi:
+    <<: *aoi-common
+    environment:
+      <<: *aoi-environment
+      AOI_ROLE: api
+    volumes:
+      - ${AOI_CODE_DIR:-./code}:/app:ro
+      - ${AOI_HOST_DATA_DIR:-./data}:/app/data
+    depends_on:
+      aoi-init:
+        condition: service_completed_successfully
+    command:
+      - bash
+      - -c
+      - >-
+        exec gunicorn nrm_app.wsgi:application --bind 0.0.0.0:8000
+        --worker-class gthread --workers ${AOI_API_WORKERS:-3} --threads 4
+        --timeout 60 --access-logfile -
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # Every AOI step. No public route: only Airflow (or the local runner) calls it.
+  aoi-worker:
+    <<: *aoi-common
+    environment:
+      <<: *aoi-environment
+      AOI_ROLE: worker
+      DATA_DIR: /base
+    volumes:
+      - ${AOI_CODE_DIR:-./code}:/app:ro
+      - ${AOI_HOST_DATA_DIR:-./data}:/app/data
+      - ${AOI_BASE_DIR:?set AOI_BASE_DIR to the base-layer folder}:/base:ro
+    command:
+      - bash
+      - -c
+      - >-
+        exec gunicorn nrm_app.wsgi:application --bind 0.0.0.0:8000
+        --config deploy/aoi/gunicorn_worker.py
+        --workers 1 --worker-class gthread --threads ${AOI_WORKER_THREADS:-6}
+        --timeout ${AOI_STEP_TIMEOUT_S:-7500} --access-logfile -
+    cpus: ${AOI_WORKER_CPUS:-8}
+    mem_limit: ${AOI_WORKER_MEMORY:-32g}
+    depends_on:
+      aoi:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+networks:
+  corestack-network:
+    external: true

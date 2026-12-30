@@ -1,0 +1,33 @@
+# Development machine only: a Postgres of its own and the portal on a host port.
+#
+#   docker network create corestack-network   # once
+#   docker compose -f code/deploy/aoi/docker-compose.yml \
+#     -f code/deploy/aoi/docker-compose.local.yml --project-directory . up -d
+
+services:
+  aoi-postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ${AOI_POSTGRES_DIR:?set AOI_POSTGRES_DIR to a folder for Postgres data}:/var/lib/postgresql/data
+    networks: [corestack-network]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  aoi-init:
+    depends_on:
+      aoi-postgres:
+        condition: service_healthy
+
+  aoi:
+    ports:
+      # AOI_HTTP_BIND=0.0.0.0 opens the portal to the network; keep
+      # AOI_DEV_LOGIN off whenever it is.
+      - "${AOI_HTTP_BIND:-127.0.0.1}:${AOI_HTTP_PORT:-8810}:8000"

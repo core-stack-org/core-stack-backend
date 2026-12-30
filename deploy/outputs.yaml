@@ -1,0 +1,22 @@
+# outputs.yaml of the AOI service (deploy/aoi/), read by the Tower host data service.
+application: aoi
+outputs:
+  - path: data/aoi/
+    mode: private_persistent
+    ttl_days: null
+    description: >-
+      One folder per AOI (polygon, clipped layers, tables, manifest). Private and
+      public AOIs share this tree, and every download passes the service's
+      access check: FileBrowser must exclude this tree.
+  - path: data/aoi_tmp/
+    mode: delete
+    ttl_days: 7
+    description: Uploads being checked, and the files of deleted AOIs.
+  - path: data/cache/
+    mode: private_persistent
+    ttl_days: null
+    description: Tables prepared from the base layers; made again when missing.
+  - path: data/logs/aoi/
+    mode: private_persistent
+    ttl_days: null
+    description: aoi and aoi-worker logs.

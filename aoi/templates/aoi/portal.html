@@ -1,0 +1,38 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CoRE Stack · Custom AOI</title>
+  <link rel="stylesheet" href="{% static 'aoi/vendor/ol-10.4.0/ol.css' %}">
+  <link rel="stylesheet" href="{% static 'aoi/portal.css' %}">
+  {% if google_client_id %}<script src="https://accounts.google.com/gsi/client" async defer></script>{% endif %}
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>CoRE Stack <b>Custom AOI</b></span>
+    </a>
+    <nav id="nav" hidden>
+      <a href="#/" data-route="home">AOIs</a>
+      <a href="#/keys" data-route="keys">API keys</a>
+      <a href="#/api" data-route="api">API guide</a>
+    </nav>
+    <div id="account" class="account"></div>
+  </header>
+
+  <main id="view" class="page" aria-live="polite">
+    <p class="muted">Loading…</p>
+  </main>
+
+  <footer class="footer">
+    CoRE Stack · computed locally from the CoRE Stack base layers ·
+    <a href="#/api">API guide</a>
+  </footer>
+
+  {{ config|json_script:"aoi-config" }}
+  <script src="{% static 'aoi/vendor/ol-10.4.0/ol.js' %}" defer></script>
+  <script src="{% static 'aoi/portal.js' %}" defer></script>
+</body>
+</html>
