@@ -32,6 +32,25 @@ WORKSPACE_DEPENDENCIES = {
     "tree_overall_vector": ("lulc_vector",),
 }
 
+# Sparse/entity sheets where each row represents an intersecting feature or
+# event rather than a 1-row-per-MWS attribute record. Never pre-fill MWS UIDs
+# when writing blank sheets for these, or downstream presence checks will
+# miscount placeholder rows as present.
+SPARSE_UID_SHEETS = frozenset(
+    {
+        EXCEL_SHEET_BY_KEY["factory_csr"],
+        EXCEL_SHEET_BY_KEY["mining"],
+        EXCEL_SHEET_BY_KEY["lcw_conflict"],
+        EXCEL_SHEET_BY_KEY["green_credit"],
+        EXCEL_SHEET_BY_KEY["agroecological"],
+        EXCEL_SHEET_BY_KEY["canal"],
+        EXCEL_SHEET_BY_KEY["river"],
+        EXCEL_SHEET_BY_KEY["solar_power"],
+        EXCEL_SHEET_BY_KEY["wind_power"],
+        EXCEL_SHEET_BY_KEY["mws_intersect_swb"],
+    }
+)
+
 
 def order_layers_for_dependencies(layers):
     """
@@ -279,6 +298,7 @@ def get_vector_layer_geoserver(
     # Local mode only: which LayerInfo rows were processed, and per row which
     # sheets it wrote (to learn headers for blank sheets of other tehsils).
     processed_layers = []
+    written_sheets = set()
     soge_keys = []
     soge_years_seen = set()
 
@@ -621,6 +641,7 @@ def get_vector_layer_geoserver(
                 continue
             if local_mode:
                 written = local_layers.sheets_written_since(sheets_before, writer)
+                written_sheets.update(written)
                 local_layers.sheet_templates.learn(
                     key,
                     {s: local_layers.sheet_header(writer, s) for s in written},
@@ -642,11 +663,17 @@ def get_vector_layer_geoserver(
             create_excel_for_soge(soge_dfs, writer)
             if local_mode:
                 written = local_layers.sheets_written_since(sheets_before, writer)
+                written_sheets.update(written)
                 headers = {s: local_layers.sheet_header(writer, s) for s in written}
                 for key in soge_keys:
                     local_layers.sheet_templates.learn(key, headers)
         if local_mode:
-            _write_blank_sheets(writer, layer_source, processed_layers)
+            _write_blank_sheets(
+                writer,
+                layer_source,
+                processed_layers,
+                written_sheets=written_sheets,
+            )
         ndvi_df = None
         if shrub_df is not None:
             ndvi_df = shrub_df
@@ -693,14 +720,19 @@ def _layer_result(layer_source, layer_name, workspace, ok):
     }
 
 
-def _write_blank_sheets(writer, layer_source, layer_keys):
+def _write_blank_sheets(writer, layer_source, layer_keys, written_sheets=None):
     """
     Local mode: every sheet a layer normally produces must exist. Sheets a layer
     did not write here (data unavailable, or its writer failed) are added with
     the column headers learned from other tehsils, values left blank; a UID
-    column is pre-filled with the tehsil's MWS ids so the sheet still joins.
+    column is pre-filled with the tehsil's MWS ids only for 1-row-per-MWS
+    attribute sheets (never for sparse/entity sheets in SPARSE_UID_SHEETS).
     """
-    existing = set(writer.book.sheetnames)
+    skip = (
+        set(writer.book.sheetnames)
+        if written_sheets is None
+        else set(written_sheets)
+    )
     uids = None
     for key in dict.fromkeys(layer_keys):
         sheets = local_layers.sheet_templates.get(key)
@@ -712,15 +744,15 @@ def _write_blank_sheets(writer, layer_source, layer_keys):
             )
             continue
         for sheet_name, columns in sheets.items():
-            if sheet_name in existing:
+            if sheet_name in skip:
                 continue
             df = pd.DataFrame(columns=columns)
-            if "UID" in columns:
+            if "UID" in columns and sheet_name not in SPARSE_UID_SHEETS:
                 if uids is None:
                     uids = layer_source.mws_uids()
                 df = pd.DataFrame({"UID": uids}).reindex(columns=columns)
             df.to_excel(writer, sheet_name=sheet_name, index=False)
-            existing.add(sheet_name)
+            skip.add(sheet_name)
             logger.info(
                 "Wrote blank sheet '%s' for %s (%d rows)", sheet_name, key, len(df)
             )
@@ -1322,10 +1354,10 @@ def create_excel_for_canal(data, writer):
     logger.debug("Inside create_excel_for Canal")
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
             row = {
                 "UID": properties.get("uid", ""),
                 "project_name": properties.get("prjname", ""),
@@ -1335,8 +1367,12 @@ def create_excel_for_canal(data, writer):
 
             df_data.append(row)
 
-        df = pd.DataFrame(df_data)
-        df = df.sort_values(["UID"])
+        columns = ["UID", "project_name", "canal_code", "canal_name"]
+        if df_data:
+            df = pd.DataFrame(df_data, columns=columns)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
         df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["canal"], index=False)
         logger.info("Excel file created for canal")
     except Exception as e:
@@ -1347,10 +1383,10 @@ def create_excel_for_river(data, writer):
     logger.debug("Inside create_excel_for River")
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
             row = {
                 "UID": properties.get("uid", ""),
                 "river_name": properties.get("rivname", ""),
@@ -1358,8 +1394,12 @@ def create_excel_for_river(data, writer):
 
             df_data.append(row)
 
-        df = pd.DataFrame(df_data)
-        df = df.sort_values(["UID"])
+        columns = ["UID", "river_name"]
+        if df_data:
+            df = pd.DataFrame(df_data, columns=columns)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
         df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["river"], index=False)
         logger.info("Excel file created for river")
     except Exception as e:
@@ -1396,8 +1436,8 @@ def create_excel_for_mws_intersect_swb(swb_geojson, writer):
     logger.debug("Inside create_excel_for_mws_intersect_swb")
     rows = []
 
-    for swb_feature in swb_geojson["features"]:
-        swb_props = swb_feature["properties"]
+    for swb_feature in swb_geojson.get("features") or []:
+        swb_props = swb_feature.get("properties") or {}
         swb_geom = shape(swb_feature["geometry"])
         centroid = swb_geom.centroid
         lon, lat = centroid.x, centroid.y
@@ -1411,6 +1451,8 @@ def create_excel_for_mws_intersect_swb(swb_geojson, writer):
                 num_uid_parts_is.append(parts[-1])
         else:
             uid = swb_props.get("mws_uid_list")
+            if not uid:
+                continue
             num_uid_parts_is = uid.split("|")
         for num_uid_part in num_uid_parts_is:
             rows.append(
@@ -1423,7 +1465,8 @@ def create_excel_for_mws_intersect_swb(swb_geojson, writer):
                 }
             )
 
-    df = pd.DataFrame(rows)
+    columns = ["UID", "SWB_UID", "Waterbodies_name", "Latitude", "Longitude"]
+    df = pd.DataFrame(rows, columns=columns)
     df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["mws_intersect_swb"], index=False)
     logger.info("Excel sheet 'mws_intersect_swb' created successfully")
 
@@ -1697,21 +1740,28 @@ def create_excel_for_mining(data, writer):
 def create_excel_for_green_credit(data, writer):
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
+            land_info = properties.get("land_info")
+            if land_info is None:
+                land_info = properties.get("land_area")
             row = {
-                "UID": properties["uid"],
-                "division": properties["division"],
-                # "parcel_id": properties["parcel_id"],
-                "land_info": properties["land_info"],
-                "kml_url": properties["kml_url"],
+                "UID": properties.get("uid"),
+                "division": properties.get("division"),
+                # "parcel_id": properties.get("parcel_id"),
+                "land_info": land_info,
+                "kml_url": properties.get("kml_url"),
             }
 
             df_data.append(row)
-        df = pd.DataFrame(df_data)
-        df = df.sort_values(["UID"])
+        columns = ["UID", "division", "land_info", "kml_url"]
+        if df_data:
+            df = pd.DataFrame(df_data, columns=columns)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
         df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["green_credit"], index=False)
         logger.info("Excel file created for green_credit")
     except Exception as e:
@@ -1721,20 +1771,24 @@ def create_excel_for_green_credit(data, writer):
 def create_excel_for_factory_csr(data, writer):
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
             row = {
-                "UID": properties["uid"],
-                "Company_Name": properties["COMPANY NA"],
-                "ADDRESS": properties["ADDRESS"],
-                "LOCATION T": properties["LOCATION T"],
+                "UID": properties.get("uid"),
+                "Company_Name": properties.get("COMPANY NA"),
+                "ADDRESS": properties.get("ADDRESS"),
+                "LOCATION T": properties.get("LOCATION T"),
             }
 
             df_data.append(row)
-        df = pd.DataFrame(df_data)
-        df = df.sort_values(["UID"])
+        columns = ["UID", "Company_Name", "ADDRESS", "LOCATION T"]
+        if df_data:
+            df = pd.DataFrame(df_data, columns=columns)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
         df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["factory_csr"], index=False)
         logger.info("Excel file created for factory_csr")
     except Exception as e:
@@ -1744,23 +1798,35 @@ def create_excel_for_factory_csr(data, writer):
 def create_excel_for_agroecological(data, writer):
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
             row = {
-                "UID": properties["uid"],
-                "organization_name": properties["organization_name"],
-                "organization_type": properties["organization_type"],
-                "created_at": properties["created_at"],
-                "contact_person": properties["contact_person"],
-                "email": properties["email"],
-                "domains": properties["domains"],
+                "UID": properties.get("uid"),
+                "organization_name": properties.get("organization_name"),
+                "organization_type": properties.get("organization_type"),
+                "created_at": properties.get("created_at"),
+                "contact_person": properties.get("contact_person"),
+                "email": properties.get("email"),
+                "domains": properties.get("domains"),
             }
 
             df_data.append(row)
-        df = pd.DataFrame(df_data)
-        df = df.sort_values(["UID"])
+        columns = [
+            "UID",
+            "organization_name",
+            "organization_type",
+            "created_at",
+            "contact_person",
+            "email",
+            "domains",
+        ]
+        if df_data:
+            df = pd.DataFrame(df_data, columns=columns)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
         df.to_excel(
             writer, sheet_name=EXCEL_SHEET_BY_KEY["agroecological"], index=False
         )
@@ -1772,19 +1838,23 @@ def create_excel_for_agroecological(data, writer):
 def create_excel_for_lcw(data, writer):
     try:
         df_data = []
-        features = data["features"]
+        features = data.get("features") or []
 
         for feature in features:
-            properties = feature["properties"]
+            properties = feature.get("properties") or {}
             row = {
-                "UID": properties["uid"],
-                "title_of_conflict": properties["Title of Conflict"],
-                "link_to_conflict": properties["Link to conflict"],
+                "UID": properties.get("uid"),
+                "title_of_conflict": properties.get("Title of Conflict"),
+                "link_to_conflict": properties.get("Link to conflict"),
             }
 
             df_data.append(row)
-        df = pd.DataFrame(df_data)
-        df = df.sort_values(["UID"])
+        columns = ["UID", "title_of_conflict", "link_to_conflict"]
+        if df_data:
+            df = pd.DataFrame(df_data, columns=columns)
+            df = df.sort_values(["UID"])
+        else:
+            df = pd.DataFrame(columns=columns)
         df.to_excel(writer, sheet_name=EXCEL_SHEET_BY_KEY["lcw_conflict"], index=False)
         logger.info("Excel file created for lcw_conflict")
     except Exception as e:
