@@ -113,6 +113,20 @@ class PlumbingWorld:
         if "boundaries" not in skip:
             touch(onset.regions_file(p))
 
+    def put_share(self, season, current=True, paths=None):
+        """The season's cropland share file, tagged with the LULC it was made from: the current LULC files (so cropland_outdated is False), or other
+        ones (current=False). Needs the season's and the normal years' LULC files (put_inputs)."""
+        paths = paths or self.paths
+        tags = ({"lulc": cropland.lulc_stamp(paths, season), "normal_lulc": cropland.normal_stamp(paths)} if current
+                else {"lulc": "replaced.tif@1", "normal_lulc": "replaced.tif@1"})
+        write_stack(cropland.share_file(paths, season), np.zeros((1, 2, 2), dtype="int16"), grid_transform(), "EPSG:4326", ["share"], None, tags=tags)
+
+    def put_lulc_manifest(self, years):
+        """temporal_correction_manifest.json beside the LULC files: years = {2023: 'provisional', ...}."""
+        folder = self.data_dir / "lulc"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "temporal_correction_manifest.json").write_text(json.dumps({"years": {str(y): {"status": s} for y, s in years.items()}}))
+
     def put_status(self, content):
         path = self.paths.status_file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -124,6 +138,14 @@ class PlumbingWorld:
     def states(self, seasons, paths=None):
         self.refresh()
         return status.season_states(paths or self.paths, seasons)
+
+
+@contextlib.contextmanager
+def short_record(season=2023):
+    """For tests that are not about the rainfall record: the world's CHIRPS record and the one the readiness check asks for are only the year before the
+    season (instead of 1981 on), which makes a world about twenty times quicker to put up and to check. The record's own rule is tested without this."""
+    with mock.patch.object(config, "RAIN_RECORD_START", season - 1), mock.patch.object(status, "rain_normal_years", lambda s: (s - 1, s - 1)):
+        yield
 
 
 @contextlib.contextmanager
