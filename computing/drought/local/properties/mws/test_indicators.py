@@ -76,8 +76,8 @@ def test_IN1_vci_mean_over_cropland(fields):
 def test_IN2_cropland_flag_decides(fields):
     """IN2. Clear the cropland flag of every pixel of one MWS ('a'): that MWS has no VCI, ET, PET and MAI in any window, no labels, no class
     columns and no causality, and the other two MWS are exactly as they were (a flag of one MWS does not reach another). Its rainfall
-    columns and area sown are still there (area sown does not use the cropland mask). The flip of a single pixel is covered by the exact
-    comparison in IN1 and IN3.
+    columns and area sown are still there (area sown does not use the cropland mask). One cropland pixel is enough: with a single one, the MWS has
+    its VCI (that pixel's) and its classes. The flip of a single pixel is otherwise covered by the exact comparison in IN1 and IN3.
     Observation (see vegetation_moisture SR1-SR5): the pixel VCI and MAI files hold whole percents, so the MWS's VCI is the mean of rounded
     numbers (and its MAI a ratio of sums of window ET and PET in 0.1 mm), while area sown is made from cell counts."""
     before, _ = run_layer(fields)
@@ -87,6 +87,12 @@ def test_IN2_cropland_flag_decides(fields):
     after, _ = run_layer(cleared)
     assert after["b"] == before["b"] and after["c"] == before["c"]
     assert_without_cropland(after["a"])
+    one = dict(fields, crop=np.zeros_like(fields["crop"]))
+    c, r = pixels_of("a")[0]
+    one["crop"][r, c] = True
+    single, _ = run_layer(one)
+    assert single["a"][column(SEASON, "vci", COUNTED[0])] == fields["vci"][COUNTED[0] - 19][r, c]       # one cropland pixel is enough: it has a class and values
+    assert single["a"][f"drought_labels_{SEASON}"] is not None
     for name in ("percent_of_area_cropped_kharif_2020", "kharif_cropped_sqkm_2020"):
         assert after["a"][name] == before["a"][name]
 

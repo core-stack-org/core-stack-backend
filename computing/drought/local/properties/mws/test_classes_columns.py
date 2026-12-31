@@ -199,3 +199,35 @@ def test_CC10_columns_repeat_values(case):
             assert named[f"meteorological_drought_{date}"][j] == (int(triggers[i]) if counted else None)
             assert named[f"dryspell_{date}"][j] == (int(rain["dry_spell"][i][j]) if counted else None)
             assert named[f"weekly_label_{date}"][j] == (int(label) if counted and label != 255 else None)
+
+
+def class_of_deviation(deviation):
+    if deviation is None or math.isnan(deviation):
+        return None
+    return "Normal rf" if deviation >= -19 else "Scanty rf" if deviation <= -60 else "Deficit rf"
+
+
+EDGES = [-19.0, -18.9999, -19.0001, -60.0, -59.9999, -60.0001, 0.0, 100.0, -100.0, float("nan")]
+
+
+@given(deviations=st.lists(st.one_of(st.sampled_from(EDGES), st.floats(-150, 300, allow_nan=False)), max_size=12))
+def test_CC11_rfdev_class(deviations):
+    """CC11. rfdev_class(deviation): 'Normal rf' at -19 or above, 'Scanty rf' at -60 or worse (the 2020 scanty limit), 'Deficit rf' between, None where the
+    deviation is missing; the edges are pinned (-19 and -60 are in the class on the worse side of the number that is above or below them: -19 Normal,
+    -19.0001 Deficit, -60 Scanty, -59.9999 Deficit). The text in a layer's rfdev_class_<date> is the class of the deviation written beside it."""
+    got = mws.rfdev_class(np.array(deviations, dtype=float)).tolist()
+    assert got == [class_of_deviation(d) for d in deviations]
+    pinned = mws.rfdev_class(np.array([-19.0, -19.0001, -60.0, -59.9999, np.nan])).tolist()
+    assert pinned == ["Normal rf", "Deficit rf", "Scanty rf", "Deficit rf", None]
+
+
+@SLOW
+@given(case=S.indicator_cases())
+def test_CC11_class_beside_deviation(case):
+    """CC11 (in the columns). For every window column set of a case, rfdev_class_<date> is the class of monthly_rainfall_deviation_<date> (None where it is None)."""
+    rain, labels, _ = classes_of(case)
+    vci = case[4]
+    named = {name: values for name, _, values in mws.window_columns(SEASON, rain, labels, vci, vci, vci, vci)}
+    for week in mws.LAYER_WINDOWS:
+        date = mws.window_date(SEASON, week)
+        assert named[f"rfdev_class_{date}"] == [class_of_deviation(d) for d in named[f"monthly_rainfall_deviation_{date}"]]

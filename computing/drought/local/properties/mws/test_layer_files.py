@@ -136,22 +136,37 @@ def test_LF5_inputs_ready():
 
 
 def test_LF7_tile_run():
-    """LF7. mws.Watersheds with a region window and paths.region set (a tile run): an MWS with pixels both in and out of the region, and one wholly out, is
-    dropped (position -1, no row in the layer and no partial values); one wholly inside is kept with its pixels' row and column relative to the
-    region (the pixel of the whole grid minus the region's offset). Without paths.region the same window keeps everything (every MWS, the pixels of the
-    whole grid). Layout: d on columns 8-15 and rows 5-18 (inside the region window of columns 6-17, rows 3-20), e on columns 3-7 (cut by its
-    edge at column 6), f on columns 20-22 (outside). Not covered: the layer itself on tile-sized rasters, which the world does not make."""
-    layout = {"d": rect(8.25, 5.25, 15.75, 18.75), "e": rect(3.25, 5.25, 7.75, 10.75), "f": rect(20.25, 3.25, 22.75, 6.75)}
-    window = Window(6, 3, 12, 18)
+    """LF7. mws.Watersheds with a region window and paths.region set (a tile run): an MWS with pixels both in and out of the region, one wholly out, and one with
+    no pixel at all (off the grid) are dropped (position -1, no row in the layer and no partial values); one wholly inside, even
+    with a single pixel, is kept with its pixels' row and column relative to the region (the pixel of the whole grid minus the region's offset).
+    The edges of the window count: a region that is exactly the MWS's block of pixels keeps it, and one that is a column (or a row) short of it
+    drops it. Without paths.region every MWS is kept, the pixel-less one too. Layout: d on columns 8-15 and rows 5-18, e on columns 3-7 (cut by
+    the region edge at column 6 below), f on columns 20-22, p a single pixel (10, 21), z off the grid. Not covered: the layer itself on
+    tile-sized rasters, which the world does not make."""
+    layout = {"d": rect(8.25, 5.25, 15.75, 18.75), "e": rect(3.25, 5.25, 7.75, 10.75), "f": rect(20.25, 3.25, 22.75, 6.75),
+              "p": rect(10.25, 21.25, 10.75, 21.75), "z": rect(30.25, 3.25, 33.75, 6.75)}
+    pixels = {uid: oracle.centre_pixels(corners)[0] for uid, corners in layout.items()}
+    assert len(pixels["p"]) == 1 and not pixels["z"]
     with mws_world(SEASON, region="h25v07") as tile, mws_world(SEASON) as whole:
         tile.put_watersheds(layout)
         whole.put_watersheds(layout)
-        in_tile, in_whole = Watersheds(tile.paths, tile.grid, window), whole.watersheds()
-    assert in_tile.position.tolist() == [0, -1, -1] and in_tile.n == 1 and in_tile.uid.tolist() == ["d"]
-    pixels = oracle.centre_pixels(layout["d"])[0]
-    assert sorted(zip(in_tile.col.tolist(), in_tile.row.tolist())) == sorted((c - 6, r - 3) for c, r in pixels)
-    assert sorted(zip(in_tile.grid_col.tolist(), in_tile.grid_row.tolist())) == sorted(pixels)
-    assert in_whole.position.tolist() == [0, 1, 2] and in_whole.n == 3
+        in_whole = whole.watersheds()
+        results = {}
+        for name, window in (("wide", Window(6, 3, 12, 20)), ("exact", Window(8, 5, 8, 14)), ("narrow", Window(8, 5, 7, 14)), ("short", Window(8, 5, 8, 13))):
+            results[name] = Watersheds(tile.paths, tile.grid, window)
+    for name, window in (("wide", Window(6, 3, 12, 20)), ("exact", Window(8, 5, 8, 14)), ("narrow", Window(8, 5, 7, 14)), ("short", Window(8, 5, 8, 13))):
+        inside = [uid for uid, px in pixels.items() if px and all(window.col_off <= c < window.col_off + window.width
+                                                               and window.row_off <= r < window.row_off + window.height for c, r in px)]
+        got = results[name]
+        assert got.uid.tolist() == inside, name
+        assert got.position.tolist() == [inside.index(uid) if uid in inside else -1 for uid in layout]
+        assert got.n == len(inside)
+        want = sorted((c - window.col_off, r - window.row_off) for uid in inside for c, r in pixels[uid])
+        assert sorted(zip(got.col.tolist(), got.row.tolist())) == want
+        assert sorted(zip(got.grid_col.tolist(), got.grid_row.tolist())) == sorted(p for uid in inside for p in pixels[uid])
+    assert results["exact"].uid.tolist() == ["d"] and results["narrow"].uid.tolist() == [] and results["short"].uid.tolist() == []
+    assert results["wide"].uid.tolist() == ["d", "p"] and results["wide"].position.tolist() == [0, -1, -1, 1, -1]
+    assert in_whole.position.tolist() == [0, 1, 2, 3, 4] and in_whole.n == 5
 
 
 def write_tehsil(root, name, features, crs="EPSG:4326"):
