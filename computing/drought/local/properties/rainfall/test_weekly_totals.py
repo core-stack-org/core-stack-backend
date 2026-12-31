@@ -64,7 +64,7 @@ def test_WT3_leap_partial_missing(year, last_week, hole, seed):
             if seed is None:
                 value = np.ones((ROWS, COLS), dtype=np.float32)
             elif seed < 0:
-                value = np.full((ROWS, COLS), 1.0 if day == dt.date(year, 2, 29) else 0.0, dtype=np.float32)
+                value = np.full((ROWS, COLS), 1.0 if (day.month, day.day) == (2, 29) else 0.0, dtype=np.float32)
             else:
                 value = rng.integers(0, 300, (ROWS, COLS)).astype(np.float32) / 4
             daily[day] = value
