@@ -5,7 +5,9 @@ import tempfile
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework.test import APITestCase, APIClient
 from rest_framework import status
@@ -319,6 +321,138 @@ class PlanAPITest(APITestCase):
 
         # Verify plan was not deleted
         self.assertEqual(PlanApp.objects.count(), 1)
+
+
+class MyPlansAcrossProjectsTest(APITestCase):
+    def setUp(self):
+        self.url = reverse("global-plan-my-plans")
+        self.org = Organization.objects.create(name="Org")
+        self.other_org = Organization.objects.create(name="Other Org")
+        self.member = self.make_user("member")
+
+        state = StateSOI.objects.create(state_name="State")
+        district = DistrictSOI.objects.create(state=state, district_name="District")
+        self.tehsil = TehsilSOI.objects.create(district=district, tehsil_name="Here")
+        self.other_tehsil = TehsilSOI.objects.create(
+            district=district, tehsil_name="There"
+        )
+
+        self.mine = self.make_project("Mine")
+        self.mine_too = self.make_project("Mine too")
+        not_mine = self.make_project("Not mine")
+        other_org = self.make_project("Other org", organization=self.other_org)
+        disabled = self.make_project("Disabled", enabled=False)
+        plantation = self.make_project("Trees", app_type=AppType.PLANTATION)
+        self.join(self.member, self.mine, self.mine_too, disabled, plantation)
+
+        self.make_plan("Mine", self.mine)
+        self.make_plan("Demo", self.mine_too)
+        self.make_plan("Elsewhere", self.mine, tehsil_soi=self.other_tehsil)
+        self.make_plan("Hidden", self.mine, enabled=False)
+        self.make_plan("Not mine", not_mine)
+        self.make_plan("Other org test", other_org)
+        self.make_plan("Disabled project", disabled)
+        self.make_plan("Trees", plantation)
+        self.make_plan("No project", None)
+
+    def make_user(self, name, group=None, **fields):
+        user = User.objects.create_user(
+            username=name, password="password123", organization=self.org, **fields
+        )
+        if group:
+            user.groups.add(Group.objects.get_or_create(name=group)[0])
+        return user
+
+    def make_project(self, name, **fields):
+        return Project.objects.create(
+            **{
+                "name": name,
+                "organization": self.org,
+                "app_type": AppType.WATERSHED,
+                "created_by": self.member,
+                "updated_by": self.member,
+                **fields,
+            }
+        )
+
+    def join(self, user, *projects):
+        role = Group.objects.get_or_create(name="Role")[0]
+        for project in projects:
+            UserProjectGroup.objects.create(user=user, project=project, group=role)
+
+    def make_plan(self, name, project, **fields):
+        return PlanApp.objects.create(
+            **{
+                "plan": name,
+                "project": project,
+                "organization": project.organization if project else self.org,
+                "village_name": "Village",
+                "gram_panchayat": "GP",
+                "tehsil_soi": self.tehsil,
+                **fields,
+            }
+        )
+
+    def plan_names(self, user, **params):
+        self.client.force_authenticate(user=user)
+        response = self.client.get(self.url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], len(response.data["plans"]))
+        return {plan["plan"] for plan in response.data["plans"]}
+
+    def test_member_gets_plans_of_their_projects_only(self):
+        self.assertEqual(self.plan_names(self.member), {"Mine", "Demo", "Elsewhere"})
+
+    def test_tehsil_filter(self):
+        self.assertEqual(
+            self.plan_names(self.member, tehsil=self.tehsil.pk), {"Mine", "Demo"}
+        )
+
+    def test_org_admin_gets_their_organization_only(self):
+        admin = self.make_user("orgadmin", "Administrator")
+        self.assertEqual(
+            self.plan_names(admin, tehsil=self.tehsil.pk), {"Mine", "Demo", "Not mine"}
+        )
+
+    def test_reviewer_gets_test_plans_of_their_projects_only(self):
+        reviewer = self.make_user("reviewer", "Test Plan Reviewer")
+        self.join(reviewer, self.mine, self.mine_too)
+        self.assertEqual(self.plan_names(reviewer), {"Demo"})
+
+    def test_superadmin_gets_every_enabled_plan(self):
+        admin = self.make_user("super", is_superadmin=True)
+        names = self.plan_names(admin)
+        self.assertEqual(len(names), 8)
+        self.assertIn("No project", names)
+        self.assertNotIn("Hidden", names)
+
+    def test_user_without_projects_gets_nothing(self):
+        self.assertEqual(self.plan_names(self.make_user("new")), set())
+
+    def test_login_required(self):
+        response = self.client.get(self.url)
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_invalid_tehsil_is_rejected(self):
+        self.client.force_authenticate(user=self.member)
+        response = self.client.get(self.url, {"tehsil": "abc"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_full_plan_list_stays_restricted(self):
+        self.client.force_authenticate(user=self.member)
+        response = self.client.get(reverse("global-plan-list"))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_query_count_does_not_grow_with_projects(self):
+        self.client.force_authenticate(user=self.member)
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(self.url)
+        for number in range(20):
+            project = self.make_project(f"Extra {number}")
+            self.join(self.member, project)
+            self.make_plan(f"Extra {number}", project)
+        with self.assertNumQueries(len(before)):
+            self.client.get(self.url)
 
 
 # Minimal valid ODK settlement JSON (same structure as ODK submissions stored in data_settlement)

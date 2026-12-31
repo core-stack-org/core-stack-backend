@@ -706,6 +706,65 @@ class GlobalPlanViewSet(viewsets.ReadOnlyModelViewSet):
 
         return queryset.order_by("-created_at")
 
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="my-plans",
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def my_plans(self, request, *args, **kwargs):
+        """
+        Get the plans the user can work on, across all their projects.
+
+        Superadmins get every plan, org admins their organization's plans, and
+        everyone else the plans of projects they are a member of. Test plan
+        reviewers only get test and demo plans.
+
+        Query params:
+        - tehsil: Filter by tehsil ID
+
+        URL: /api/v1/watershed/plans/my-plans/
+        """
+        user = request.user
+        plans = PlanApp.objects.filter(enabled=True).select_related(
+            "project", "organization", "created_by"
+        )
+
+        if not (user.is_superadmin or user.is_superuser):
+            plans = plans.filter(
+                project__enabled=True, project__app_type=AppType.WATERSHED
+            )
+            group_names = set(user.groups.values_list("name", flat=True))
+            is_org_admin = user.organization_id and group_names & {
+                "Organization Admin",
+                "Org Admin",
+                "Administrator",
+            }
+            if is_org_admin:
+                plans = plans.filter(project__organization_id=user.organization_id)
+            else:
+                plans = plans.filter(
+                    project__in=UserProjectGroup.objects.filter(user=user).values(
+                        "project"
+                    )
+                )
+            if "Test Plan Reviewer" in group_names:
+                plans = plans.filter(
+                    Q(plan__icontains="test") | Q(plan__icontains="demo")
+                )
+
+        tehsil_id = request.query_params.get("tehsil")
+        if tehsil_id:
+            if not tehsil_id.isdecimal():
+                return Response(
+                    {"message": "tehsil must be a tehsil ID."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            plans = plans.filter(tehsil_soi_id=tehsil_id)
+
+        data = self.get_serializer(plans.order_by("-created_at"), many=True).data
+        return Response({"count": len(data), "plans": data})
+
     @action(detail=False, methods=["get"], url_path="meta-stats")
     def meta_stats(self, request, *args, **kwargs):
         """
