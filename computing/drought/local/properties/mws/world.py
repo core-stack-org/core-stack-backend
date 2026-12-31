@@ -20,13 +20,16 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import datetime as dt
+
 import fiona
 import numpy as np
+import rasterio
 from rasterio.transform import Affine, from_origin
 from rasterio.windows import Window
 
 from computing.drought.local import cropland, mws, moisture, rainfall, vegetation
-from computing.drought.local.config import Paths
+from computing.drought.local.config import RAIN_RECORD_START, Paths
 from computing.drought.local.grid import EARTH_RADIUS, Grid
 from computing.drought.local.store import write_stack, to_int16
 
@@ -59,12 +62,13 @@ def centre_xy(c, r):
     return X0 + (c + 0.5) * PIXEL, Y0 - (r + 0.5) * PIXEL
 
 
-def cell_of_pixel(c, r):
-    """(row, column) of the 4 x 4 CHIRPS cell holding the centre of pixel (c, r), by the same longitude / latitude rule the code uses."""
+def cell_of_pixel(c, r, west=77.95, north=20.05):
+    """(row, column) of the 4 x 4 CHIRPS cell holding the centre of pixel (c, r), by the same longitude / latitude rule the code uses; the grid
+    of 0.05 degree cells has its top left corner at (west, north)."""
     x, y = centre_xy(c, r)
     lat = y / EARTH_RADIUS
     lon = np.degrees(x / (EARTH_RADIUS * np.cos(lat)))
-    return int(np.floor((np.degrees(lat) - 20.05) / -0.05)), int(np.floor((lon - 77.95) / 0.05))
+    return int(np.floor((np.degrees(lat) - north) / -0.05)), int(np.floor((lon - west) / 0.05))
 
 
 def _full(value, shape, dtype):
@@ -106,6 +110,32 @@ class MwsWorld:
         names = ["onset_day_of_year"] + [f"spi_x100_w{w:02d}" for w in WINDOWS]
         write_stack(rainfall.season_file(self.paths, self.season), np.stack(bands), CHIRPS_TRANSFORM, "EPSG:4326",
                     names, -32768)
+
+    def put_history(self, weekly_of_year):
+        """The weekly rain file of every year from the start of the record to the year before the season: weekly_of_year(year) is a number
+        or a (52, 4, 4) array. They make the normal that mws.run works out."""
+        for year in range(RAIN_RECORD_START, self.season):
+            weekly = _full(weekly_of_year(year), (52,) + CHIRPS_SHAPE, np.float32)
+            write_stack(rainfall.weekly_file(self.paths, year), weekly, CHIRPS_TRANSFORM, "EPSG:4326",
+                        [f"week_{w:02d}" for w in range(1, 53)], NAN)
+
+    def put_chirps_day(self):
+        """One daily CHIRPS file (1 January of the start of the record): rainfall.chirps_grid reads the grid from it."""
+        path = self.paths.chirps_day(dt.date(RAIN_RECORD_START, 1, 1))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(path, "w", driver="GTiff", height=CHIRPS_SHAPE[0], width=CHIRPS_SHAPE[1], count=1, dtype="float32",
+                           crs="EPSG:4326", transform=CHIRPS_TRANSFORM) as dst:
+            dst.write(np.zeros((1,) + CHIRPS_SHAPE, dtype=np.float32))
+
+    def put_manifest(self):
+        """The hydrology manifest mws.run compares the watersheds' age with: call it BEFORE put_watersheds."""
+        path = mws.manifest_file(self.paths)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("uid\n")
+
+    def run(self, seasons=None, region=None):
+        """mws.run as the stage calls it: returns the seasons it wrote."""
+        return mws.run(self.paths, [self.season] if seasons is None else seasons, self.grid, REGION if region is None else region)
 
     def put_cropland(self, crop=True, kharif=10, valid=20, normal_share=0.5, sown_pct=100):
         """cropland.normal_file (kharif_share_x10000, cropland, ...) and this season's share file, on the pixel grid."""
@@ -155,10 +185,10 @@ class MwsWorld:
 
 
 @contextlib.contextmanager
-def mws_world(season=2020):
+def mws_world(season=2020, region=None):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        paths = Paths.build(data_dir=folder, lulc_dir=folder / "lulc")
+        paths = Paths.build(data_dir=folder, lulc_dir=folder / "lulc", region=region)
         grid = Grid(MODIS_TRANSFORM, "EPSG:4326", SIZE, SIZE, np.ones((SIZE, SIZE), dtype=bool))
         yield MwsWorld(paths, season, grid)
 
@@ -168,10 +198,12 @@ def column(season, name, week):
     return f"{name}_{mws.window_date(season, week)}"
 
 
-def cell_counts(pixels):
-    """Pixels of an MWS, as (column, row) pairs, to the number of them in each of the 16 CHIRPS cells (row-major)."""
+def cell_counts(pixels, west=77.95, north=20.05):
+    """Pixels of an MWS, as (column, row) pairs, to the number of them in each of the 16 CHIRPS cells (row-major); pixels outside the
+    4 x 4 grid (whose top left corner is (west, north)) are not counted."""
     counts = [0] * (CHIRPS_SHAPE[0] * CHIRPS_SHAPE[1])
     for c, r in pixels:
-        row, col = cell_of_pixel(c, r)
-        counts[row * CHIRPS_SHAPE[1] + col] += 1
+        row, col = cell_of_pixel(c, r, west, north)
+        if 0 <= row < CHIRPS_SHAPE[0] and 0 <= col < CHIRPS_SHAPE[1]:
+            counts[row * CHIRPS_SHAPE[1] + col] += 1
     return counts

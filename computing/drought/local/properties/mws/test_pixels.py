@@ -9,14 +9,13 @@ Start from: S.layouts() (disjoint rectangles with edges a quarter pixel from the
 """
 import numpy as np
 import pytest
-from hypothesis import example, given, settings, strategies as st
-from rasterio.transform import Affine
+from hypothesis import example, given, settings
+from rasterio.transform import Affine, from_origin
 from shapely.geometry import Polygon
 
 from computing.drought.local import mws
 from computing.drought.local.properties.mws import oracle, strategies as S
-from computing.drought.local.properties.mws.world import CHIRPS_TRANSFORM, REGION, SIZE, cell_counts, mws_world, rect
-from computing.drought.local.properties.scaffold import to_write
+from computing.drought.local.properties.mws.world import CHIRPS_TRANSFORM, SIZE, cell_counts, mws_world, rect
 
 UNIT = Affine(1, 0, 0, 0, -1, SIZE)          # a grid of 1 x 1 pixels, row 0 at the top
 
@@ -142,17 +141,41 @@ def test_PX8_empty_or_off_grid(layout):
     assert got == assigned(layout)
 
 
-@to_write
 @settings(max_examples=10, deadline=None)
 @given(layout=S.layouts())
 def test_PX10_lonlat_polygons(layout):
-    """PX10. With world.py: put_watersheds(layout) (lon/lat in the file, projected to the sinusoidal grid by build_pixels) gives the same
-    pixels as the pure test above (Watersheds.col, .row, .mws). Checks the projection round trip."""
+    """PX10. put_watersheds(layout) writes the polygons in lon/lat and build_pixels projects them to the sinusoidal grid: the pixels Watersheds holds
+    (.col, .row, .mws) are those of the pure test above, the same for every MWS (the projection round trip loses no pixel), and the area
+    of each MWS in km2 is its width x height in pixels of 463.3 m (the polygon is a rectangle on the equal-area grid)."""
+    with mws_world() as w:
+        w.put_watersheds(layout)
+        ws = w.watersheds()
+    got = {i: set() for i in range(len(layout))}
+    for i, c, r in zip(ws.mws.tolist(), ws.col.tolist(), ws.row.tolist()):
+        got[i].add((c, r))
+    assert got == assigned(layout)
+    for i, corners in enumerate(layout.values()):
+        assert ws.area_km2[i] == pytest.approx((corners[1][0] - corners[0][0]) * (corners[2][1] - corners[1][1]) * 0.4633127165 ** 2, rel=1e-9)
 
 
-@to_write
+@settings(max_examples=10, deadline=None)
 @given(layout=S.layouts())
 def test_PX12_cell_weights(layout):
-    """PX12. With world.py: Watersheds.cell_weights(grid, CHIRPS_TRANSFORM, (4, 4)) row i = world.cell_counts(oracle pixels of MWS i);
-    each row sums to the MWS's pixels inside the CHIRPS grid; a pixel outside CHIRPS is not counted (and an MWS wholly outside has an
-    empty row, so every rain value of it is missing)."""
+    """PX12. Watersheds.cell_weights(grid, CHIRPS_TRANSFORM, (4, 4)): row i is world.cell_counts of the pixels of MWS i (the oracle's centre pixels, or
+    the touched ones for a thin MWS), so each row adds up to the MWS's pixels, all of which lie inside the CHIRPS grid here; with a CHIRPS grid
+    that does not cover the block (far to the east) no pixel is counted and every row is empty; with a grid that starts at the block's corner
+    (so the block is in the first row and column of cells, and only the first 0.2 degrees of it are covered) the counts are those of the cells there."""
+    with mws_world() as w:
+        w.put_watersheds(layout)
+        ws = w.watersheds()
+        weights = ws.cell_weights(w.grid, CHIRPS_TRANSFORM, (4, 4)).toarray()
+        away = ws.cell_weights(w.grid, from_origin(90.0, 20.05, 0.05, 0.05), (4, 4)).toarray()
+        corner = ws.cell_weights(w.grid, from_origin(78.0, 20.0, 0.05, 0.05), (4, 4)).toarray()
+    for i, corners in enumerate(layout.values()):
+        inside = oracle.centre_pixels(corners)[0] or oracle.touched_pixels(corners)
+        assert weights[i].tolist() == cell_counts(inside)
+        assert weights[i].sum() == len(inside)
+    assert not away.any() and away.shape == weights.shape
+    for i, corners in enumerate(layout.values()):                    # a grid whose first row and column hold the block (and which cuts it off at the far side)
+        inside = oracle.centre_pixels(corners)[0] or oracle.touched_pixels(corners)
+        assert corner[i].tolist() == cell_counts(inside, 78.0, 20.0)

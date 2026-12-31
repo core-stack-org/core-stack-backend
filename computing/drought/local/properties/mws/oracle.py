@@ -66,6 +66,13 @@ def week_of_day(season, day_of_year):
     return reference.week_of(dt.date(season, 1, 1) + dt.timedelta(days=int(day_of_year) - 1))
 
 
+def onset_day_of(counts, onset_days):
+    """The MWS's onset day: the weighted median of the onset days of the cells that hold some of its pixels (weights: the pixels), NaN
+    where none of those has an onset. (A cell with no pixel of the MWS is left out, whatever its day.)"""
+    cells = [(day, n) for day, n in zip(onset_days, counts) if n > 0]
+    return weighted_median([0] * len(cells), [d for d, _ in cells], [n for _, n in cells], 1)[0]
+
+
 def mws_rain(season, counts, weekly, normal, spi, onset_days):
     """What the layer should hold for the rain of one MWS. counts: pixels per cell; weekly, normal: 52 lists (one value per cell);
     spi: one list per window; onset_days: one day of the year per cell (NaN = none).
@@ -76,7 +83,7 @@ def mws_rain(season, counts, weekly, normal, spi, onset_days):
     mean_weekly = [cell_mean(counts, week) for week in weekly]
     mean_normal = [cell_mean(counts, week) for week in normal]
     dry = [reference.is_dry_week(r, n) for r, n in zip(mean_weekly, mean_normal)]
-    day = weighted_median([0] * len(onset_days), list(onset_days), list(counts), 1)[0]
+    day = onset_day_of(counts, onset_days)
     onset_week = math.nan if math.isnan(day) else week_of_day(season, day)
     if math.isnan(onset_week):
         after = []

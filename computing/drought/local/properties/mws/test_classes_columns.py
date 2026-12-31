@@ -10,16 +10,16 @@ columns where the MWS has no cropland.
 Start from: S.indicator_cases() -> (onset_day, weekly, normal, spi, vci, mai, sown, has_crop) for mws.mws_rain / mws.mws_classes directly;
 reference.window_class and reference.weekly_labels (one pixel) as the oracle for the rule.
 """
+import datetime as dt
 import math
 
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from computing.drought.local import mws, rules
+from computing.drought.local import mws
 from computing.drought.local.properties import reference
 from computing.drought.local.properties.mws import oracle, strategies as S
-from computing.drought.local.properties.scaffold import to_write
 
 SLOW = settings(max_examples=30, deadline=None, suppress_health_check=list(HealthCheck))
 SEASON = 2020
@@ -82,36 +82,120 @@ def test_CC3_missing_counts_as_normal(case):
     assert (labels_s[seen] >= labels[seen]).all()
 
 
-@to_write
-def test_CC4_labels_and_frequencies():
-    """CC4. drought_labels_<y> is '[c,c,...]' with one class per week from the onset week to 43 (no 255 in it); None without a class (no onset or
-    no cropland). Its length equals total_weeks_<y>.
-    Also covered here (by the exact comparison or a pinned example):
-    - weeks_none + weeks_mild + weeks_moderate + weeks_severe = season_weeks = weeks from the onset week to week 43 (43 - onset_week + 1); dry_spell_weeks and longest_dry_spell in the summary are those of the MWS rain; none of it for an MWS without onset or cropland.
-    - freq_of_drought_<y>_at_threshold_k = weeks with class >= k (k = 0 .. 3): threshold 0 = total weeks, and non-increasing in k. Intensity at k = the mean class of those weeks, to 3 decimals; 0.0 when there are none (the code writes 0, not missing).
-    """
+def labels_of(case, rain, j):
+    """The 25 weekly labels (weeks 19-43) of MWS j by hand (oracle), 255 where there is none."""
+    onset, weekly, normal, spi, vci, mai, sown, crop = case
+    week = float(rain["onset_week"][j])
+    classes = oracle.window_classes(week, triggers_of(rain, j), vci[:, j].tolist(), mai[:, j].tolist(), float(sown[j]))
+    return oracle.season_labels(classes, week, bool(crop[j]))
 
 
-@to_write
-def test_CC6_onset_date_text():
-    """CC6. monsoon_onset_<y> is 'Y-M-D' (2020-6-18), the date of onset day of the year (leap years count 29 Feb); None without onset."""
+def season_columns(case, kharif_km2=0.0):
+    rain, labels, summary = classes_of(case)
+    sown = case[6]
+    return rain, {name: values for name, _, values in mws.layer_columns(SEASON, rain, labels, summary, np.full(len(sown), kharif_km2), sown)}
 
 
-@to_write
+@SLOW
+@given(case=S.indicator_cases())
+def test_CC4_labels_and_frequencies(case):
+    """CC4. For each MWS, from the labels worked out by hand: drought_labels_<y> is '[c,c,...]', one class per week from the onset week to week 43
+    (no 255 in it), None without a class (no onset or no cropland); total_weeks_<y> is 43 - onset week + 1 where there is an onset, whether or
+    not there is cropland, and for an MWS with a class it is the length of the list; number_of_weeks_in_<no, mild, moderate, severe>_drought_<y>
+    count the weeks of each class (and add up to total_weeks); freq_of_drought_<y>_at_threshold_<k> is the number of weeks of class k or worse
+    (k = 0 .. 3: threshold 0 is the total weeks) and intensity_of_drought_<y>_at_threshold_<k> the mean class of those weeks to 3
+    decimals, 0.0 when there are none (the code writes 0, not missing); all of them None without a class."""
+    rain, cols = season_columns(case)
+    for j in range(len(case[6])):
+        week = float(rain["onset_week"][j])
+        want = [v for v in labels_of(case, rain, j) if v != 255]
+        assert cols[f"total_weeks_{SEASON}"][j] == (None if math.isnan(week) else 43 - int(week) + 1)
+        if not (case[7][j] and not math.isnan(week)):
+            assert cols[f"drought_labels_{SEASON}"][j] is None and cols[f"freq_of_drought_{SEASON}_at_threshold_0"][j] is None
+            assert cols[f"intensity_of_drought_{SEASON}_at_threshold_0"][j] is None and cols[f"number_of_weeks_in_no_drought_{SEASON}"][j] is None
+            continue
+        assert cols[f"drought_labels_{SEASON}"][j] == "[" + ",".join(map(str, want)) + "]" and len(want) == cols[f"total_weeks_{SEASON}"][j]
+        for k, name in enumerate(("no", "mild", "moderate", "severe")):
+            assert cols[f"number_of_weeks_in_{name}_drought_{SEASON}"][j] == want.count(k)
+            worse = [v for v in want if v >= k]
+            assert cols[f"freq_of_drought_{SEASON}_at_threshold_{k}"][j] == len(worse)
+            assert cols[f"intensity_of_drought_{SEASON}_at_threshold_{k}"][j] == (round(sum(worse) / len(worse), 3) if worse else 0.0)
+
+
+@given(day=st.integers(1, 365), season=st.sampled_from([2019, 2020, 2021, 2024]))
+def test_CC6_onset_date_text(day, season):
+    """CC6. monsoon_onset_<y> is 'Y-M-D' with no zero padding (2020-6-18), the date of the onset day of the year (day 1 is 1 January, and a
+    leap year counts 29 February, so day 170 is 18 June in 2020 and 19 June in 2021); None for an MWS without onset. Pinned: 2020 day 170, 2021 day 170, day 1."""
+    n = 2
+    rain = mws.mws_rain(season, np.array([float(day), np.nan]), np.zeros((52, n)), np.ones((52, n)), np.zeros((22, n)))
+    labels, summary = mws.mws_classes(rain, np.full((22, n), np.nan), np.full((22, n), np.nan), np.full(n, np.nan), np.ones(n, dtype=bool))
+    got = [values for name, _, values in mws.layer_columns(season, rain, labels, summary, np.zeros(n), np.full(n, np.nan))
+           if name == f"monsoon_onset_{season}"][0]
+    date = dt.date(season, 1, 1) + dt.timedelta(days=day - 1)
+    assert got == [f"{date.year}-{date.month}-{date.day}", None]
+
+
+def test_CC6_onset_date_pinned():
+    for season, day, text in ((2020, 170, "2020-6-18"), (2021, 170, "2021-6-19"), (2020, 1, "2020-1-1"), (2020, 366, "2020-12-31")):
+        rain = mws.mws_rain(season, np.array([float(day)]), np.zeros((52, 1)), np.ones((52, 1)), np.zeros((22, 1)))
+        labels, summary = mws.mws_classes(rain, np.full((22, 1), np.nan), np.full((22, 1), np.nan), np.full(1, np.nan), np.ones(1, dtype=bool))
+        got = [v for name, _, v in mws.layer_columns(season, rain, labels, summary, np.zeros(1), np.full(1, np.nan)) if name.startswith("monsoon_onset")]
+        assert got == [[text]]
+
+
 def test_CC7_window_columns_named():
-    """CC7. mws.LAYER_WINDOWS are weeks 21..40; each window column is <name>_<Y-M-D> of the window's first day (mws.window_date); weeks 19 and 20 have
-    none; the same 20 dates every year apart from the leap-year shift. window_columns raises ValueError for an MWS with onset before week 21.
-    Also covered here (by the exact comparison or a pinned example):
-    - mws.counted_windows(onset_week): True from the onset week on, none for an MWS without onset; every window column of a not-counted window is None, even the rain ones. Counted-window columns are filled except where the MWS has no cropland (class and indicator columns).
-    """
+    """CC7. mws.LAYER_WINDOWS are weeks 21..40 (weeks 19 and 20 never count and have no columns); window_columns gives the 10 kinds of column for
+    each of the 20 windows, named <name>_<Y-M-D> of the window's first day (week 21 starts 21 May, week 10 on is 5 March + 7 days a week, the same
+    dates every year, leap or not), 200 columns and no other; counted_windows(onset_week) is True for the windows starting in or after the
+    onset week, none for an MWS without onset; every window column of a window that is not counted is None, even the rain ones, and
+    window_columns raises ValueError for an MWS with onset before week 21."""
+    assert mws.LAYER_WINDOWS == list(range(21, 41))
+    for season in (2019, 2020):
+        rain = mws.mws_rain(season, np.array([170.0, np.nan]), np.zeros((52, 2)), np.ones((52, 2)), np.zeros((22, 2)))
+        labels, _ = mws.mws_classes(rain, np.zeros((22, 2)), np.zeros((22, 2)), np.zeros(2), np.ones(2, dtype=bool))
+        cols = {name: values for name, _, values in mws.window_columns(season, rain, labels, *(np.zeros((22, 2)),) * 4)}
+        dates = [f"{(d := dt.date(season, 3, 5) + dt.timedelta(days=7 * (w - 10))).year}-{d.month}-{d.day}" for w in range(21, 41)]
+        kinds = ("weekly_label", "dryspell", "monthly_rainfall_deviation", "rfdev_class", "spi", "meteorological_drought", "vci", "et", "pet", "mai")
+        assert set(cols) == {f"{kind}_{date}" for kind in kinds for date in dates} and len(cols) == 200
+        for w, date in zip(range(21, 41), dates):
+            for kind in kinds:
+                values = cols[f"{kind}_{date}"]
+                assert values[1] is None                                    # the MWS without onset
+                assert (values[0] is None) == (w < 25)                      # onset day 170 is week 25
+    counted = mws.counted_windows(np.array([25.0, np.nan, 21.0]))
+    assert counted.shape == (22, 3) and counted[:, 1].sum() == 0
+    assert [w for i, w in enumerate(mws.WINDOW_STARTS) if counted[i, 0]] == list(range(25, 41))
+    assert [w for i, w in enumerate(mws.WINDOW_STARTS) if counted[i, 2]] == list(range(21, 41))
+    rain = mws.mws_rain(2020, np.array([135.0]), np.zeros((52, 1)), np.ones((52, 1)), np.zeros((22, 1)))        # 14 May: week 20
+    assert rain["onset_week"][0] == 20
+    with pytest.raises(ValueError):
+        mws.window_columns(2020, rain, np.zeros((25, 1), dtype=np.uint8), *(np.zeros((22, 1)),) * 4)
 
 
-@to_write
 @SLOW
 @given(case=S.indicator_cases())
 def test_CC10_columns_repeat_values(case):
-    """CC10. meteorological_drought_<date> = the trigger, dryspell_<date> = the dry spell of the window, weekly_label_<date> = the label of the week
-    starting that day: the columns agree with the numbers the classes used (run layer_columns/window_columns on the result of CC1's inputs).
-    Also covered here (by the exact comparison or a pinned example):
-    - Counts are Python ints, indicators floats, text where text; missing is None (not NaN, not 0) in every column type, including the 'str' ones (drought_labels, rfdev_class, monsoon_onset).
-    """
+    """CC10. For each MWS and window that counts: meteorological_drought_<date> is the trigger (reference.rain_trigger of the window's dry spell,
+    deviation and SPI), dryspell_<date> the dry spell of the window and weekly_label_<date> the label of the week starting that day (None for 255):
+    the columns agree with the numbers the classes used. Types: a column declared 'int' holds Python ints, 'float' Python floats, 'str' strings;
+    missing is None (never NaN, and 0 only where it is a value), in every column type, the 'str' ones included (drought_labels, rfdev_class,
+    monsoon_onset)."""
+    rain, labels, summary = classes_of(case)
+    vci, mai = case[4], case[5]
+    columns = (mws.layer_columns(SEASON, rain, labels, summary, np.zeros(3), case[6])
+               + mws.window_columns(SEASON, rain, labels, vci, np.full(vci.shape, 12.34), np.full(vci.shape, 23.45), mai))
+    kinds = {"int": int, "float": float, "str": str}
+    for name, kind, values in columns:
+        for value in values:
+            assert value is None or type(value) is kinds[kind], (name, value)
+    named = {name: values for name, _, values in columns}
+    for j in range(3):
+        week = float(rain["onset_week"][j])
+        triggers = triggers_of(rain, j)
+        for w in mws.LAYER_WINDOWS:
+            date, i = mws.window_date(SEASON, w), w - 19
+            counted = not math.isnan(week) and w >= week
+            label = labels[i, j]
+            assert named[f"meteorological_drought_{date}"][j] == (int(triggers[i]) if counted else None)
+            assert named[f"dryspell_{date}"][j] == (int(rain["dry_spell"][i][j]) if counted else None)
+            assert named[f"weekly_label_{date}"][j] == (int(label) if counted and label != 255 else None)
