@@ -150,3 +150,25 @@ def top_three(entries):
 
 def is_drought_year(weeks_moderate, weeks_severe):
     return weeks_moderate + weeks_severe > 5
+
+
+# ---- the classes of one MWS, from its own numbers -------------------------------------------------------------------------------
+
+def window_classes(onset_week, triggers, vci, mai, sown):
+    """The class of each of the 22 windows (start weeks 19..40) of one MWS: 0 for a window that starts before the onset week or
+    where there is no onset, else the 2020 rule on the trigger and the three impacts (a missing indicator counts as normal).
+    triggers, vci, mai: one value per window; sown: one value."""
+    classes = []
+    for i, (trigger, v, m) in enumerate(zip(triggers, vci, mai)):
+        if math.isnan(onset_week) or SEASON_FIRST_WEEK + i < onset_week:
+            classes.append(0)
+        else:
+            classes.append(reference.window_class(trigger, (reference.vci_impact(v), reference.mai_impact(m), reference.sown_impact(sown))))
+    return classes
+
+
+def season_labels(classes, onset_week, crop):
+    """The label of each week 19..43 as the layer holds it: the worst class of the windows containing the week, and 255 (no data)
+    for a week before the onset week, and for an MWS with no onset or no cropland."""
+    weekly = reference.weekly_labels(classes)
+    return [label if crop and not math.isnan(onset_week) and SEASON_FIRST_WEEK + k >= onset_week else 255 for k, label in enumerate(weekly)]

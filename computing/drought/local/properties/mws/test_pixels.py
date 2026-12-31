@@ -9,7 +9,7 @@ Start from: S.layouts() (disjoint rectangles with edges a quarter pixel from the
 """
 import numpy as np
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import example, given, settings, strategies as st
 from rasterio.transform import Affine
 from shapely.geometry import Polygon
 
@@ -59,37 +59,87 @@ def test_PX2_others_are_outside(layout):
                         assert oracle.position(corners, c + 0.5, r + 0.5) == "outside"
 
 
-@to_write
 @given(layout=S.layouts())
 def test_PX3_pixels_unique_and_ordered(layout):
-    """PX3. No pixel appears under two MWS (and none twice under one).
-    Also covered here (by the exact comparison or a pinned example):
-    - A rectangle with edges a quarter pixel from the centres has (number of centres across) x (number down) pixels: floor/ceil of its edges. This is the 'area' of the MWS in pixels; area_km2 stays that area in the equal-area grid.
-    - Shuffle the polygons (disjoint ones): each MWS has the same pixels as before.
-    - 0 <= pixel < rows x columns, int64; mws indexes are int32 in 0..n-1.
-    """
+    """PX3. No pixel appears under two MWS and none twice under one (the watersheds do not overlap; see PX7); every pixel is on the grid, 0 <= pixel <
+    rows x columns, int64, and the MWS index is int32 in 0..n-1, the position in the list. A rectangle with edges a quarter pixel from the pixel
+    centres has (centres across) x (centres down) pixels, the floor and ceiling of its edges. Drawing the watersheds in the opposite order gives
+    each one the same pixels."""
+    index, pixel = mws.mws_pixels(placed(layout), UNIT, (SIZE, SIZE))
+    assert index.dtype == np.int32 and pixel.dtype == np.int64
+    assert len(np.unique(pixel)) == len(pixel) and ((pixel >= 0) & (pixel < SIZE * SIZE)).all()
+    assert (index >= 0).all() and (index < len(layout)).all()
+    got = assigned(layout)
+    for i, corners in enumerate(layout.values()):
+        (left, top), (right, _), (_, bottom) = corners[0], corners[1], corners[2]
+        across = sum(1 for c in range(SIZE) if left < c + 0.5 < right)
+        down = sum(1 for r in range(SIZE) if top < r + 0.5 < bottom)
+        if across * down:
+            assert len(got[i]) == across * down
+    backwards = dict(reversed(list(layout.items())))
+    back = assigned(backwards)
+    for position, uid in enumerate(backwards):
+        assert back[position] == got[list(layout).index(uid)]
 
 
-@to_write
+@example(layout={"a": rect(0.75, 0.75, 1.25, 1.25), "b": rect(10.75, 12.75, 11.25, 13.25), "c": rect(22.75, 22.75, 23.25, 23.25)})
 @given(layout=S.layouts())
 def test_PX4_thin_mws_takes_touched(layout):
-    """PX4. If oracle.centre_pixels(polygon) is empty: its pixels are exactly oracle.touched_pixels(polygon), and there is at least one
-    (unless the polygon is off the grid). An MWS with a centre inside takes only those and not the touched ones."""
+    """PX4. An MWS with no pixel centre inside it (oracle.centre_pixels is empty, a watershed thinner than a pixel) is given exactly the pixels its
+    polygon touches (oracle.touched_pixels), and there is at least one; one that has a centre inside takes only those pixels and none that it merely touches.
+    Pinned: three watersheds a quarter of a pixel wide that straddle a pixel corner, one near each end of the grid (4 pixels each).
+    The same pixels come out when the watersheds are moved with a grid whose corner is not at 0, 0 and that is wider than it is high (the flat index uses the width)."""
+    got = assigned(layout)
+    for i, corners in enumerate(layout.values()):
+        inside, _ = oracle.centre_pixels(corners)
+        if inside:
+            assert got[i] == inside
+        else:
+            assert got[i] == oracle.touched_pixels(corners) and got[i]
+    wide = SIZE + 6                                                   # the same watersheds on a wider grid whose corner is not at 0, 0
+    moved = [Polygon([(c + 5, SIZE + 3 - r) for c, r in corners]) for corners in layout.values()]
+    index, pixel = mws.mws_pixels(moved, Affine(1, 0, 5, 0, -1, SIZE + 3), (SIZE, wide))
+    shifted = {i: set() for i in range(len(layout))}
+    for i, p in zip(index.tolist(), pixel.tolist()):
+        shifted[i].add((p % wide, p // wide))
+    assert shifted == got
 
 
-@to_write
 @given(pair=S.overlapping_pair())
 def test_PX7_overlap_later_wins(pair):
-    """PX7. Finding: the polygons are drawn in order and the later one wins. Checked in a trial (a 9x9 block and a second shifted by 3):
-    the first keeps 45 pixels, the second 81, in either order of calling. Where the later polygon swallows all of the earlier one's
-    centres (a small one inside a big one), the earlier one gets nothing from the centre rule, falls back to 'every pixel it touches',
-    and those pixels are also the later one's: a pixel in two MWS. Pin as a finding, or ask whether MWS can overlap."""
+    """PX7. Finding: where two watersheds overlap the polygons are drawn in order and the later one wins the shared pixels. For two 9 x 9 pixel blocks, the
+    second shifted by 2 to 5 pixels: in either order of the list the later one keeps all its centre pixels and the earlier one keeps only those that
+    are not the later one's (so no pixel is in both); a shift of 3 leaves 45 pixels to the first and 81 to the second. And where the later polygon
+    swallows all the earlier one's centres (a small one inside a big one) the earlier one gets nothing from the centre rule and falls back to
+    'every pixel it touches', which are also the later one's, so a pixel is then in two MWS. Question for the maintainers: can MWS overlap?"""
+    for order in (("first", "second"), ("second", "first")):
+        early, late = (pair[name] for name in order)
+        got = assigned({name: pair[name] for name in order})
+        late_pixels, early_pixels = oracle.centre_pixels(late)[0], oracle.centre_pixels(early)[0]
+        assert got[1] == late_pixels and got[0] == early_pixels - late_pixels
+    if pair["second"][0][0] - pair["first"][0][0] == 3 and pair["second"][0][1] - pair["first"][0][1] == 3:
+        got = assigned(pair)
+        assert (len(got[0]), len(got[1])) == (45, 81)
+    big = [(0.25, 0.25), (9.75, 0.25), (9.75, 9.75), (0.25, 9.75), (0.25, 0.25)]
+    small = [(3.25, 3.25), (3.75, 3.25), (3.75, 3.75), (3.25, 3.75), (3.25, 3.25)]
+    got = assigned({"small": small, "big": big})
+    assert got[1] == oracle.centre_pixels(big)[0] and got[0] == oracle.touched_pixels(small) and got[0] <= got[1]
 
 
-@to_write
-def test_PX8_empty_or_off_grid():
-    """PX8. An empty geometry and a polygon outside the grid: no pixels, the other MWS are unaffected, and their indexes stay those of
-    the list (the MWS index is the position in geoms)."""
+@given(layout=S.layouts())
+def test_PX8_empty_or_off_grid(layout):
+    """PX8. An empty geometry and polygons that lie outside the grid (far beyond it, and just one pixel beyond the right and the bottom edge) get no pixels and no error, the other watersheds are unaffected (each has the
+    pixels it has without them), and the MWS index stays the position in the list of geometries."""
+    shapes = placed(layout)
+    empty, outside = Polygon(), Polygon([(SIZE + 5, 2), (SIZE + 8, 2), (SIZE + 8, 5), (SIZE + 5, 5)])
+    beside = Polygon([(SIZE + 1.25, 2), (SIZE + 3.75, 2), (SIZE + 3.75, 5), (SIZE + 1.25, 5)])         # starts one pixel beyond the right edge
+    below = Polygon([(2, -4), (5, -4), (5, -1.5), (2, -1.5)])                                         # starts one pixel beyond the bottom edge
+    index, pixel = mws.mws_pixels([empty, *shapes, outside, beside, below], UNIT, (SIZE, SIZE))
+    assert 0 not in index and not ({len(shapes) + 1, len(shapes) + 2, len(shapes) + 3} & set(index.tolist()))
+    got = {i: set() for i in range(len(shapes))}
+    for i, p in zip(index.tolist(), pixel.tolist()):
+        got[i - 1].add((p % SIZE, p // SIZE))
+    assert got == assigned(layout)
 
 
 @to_write
