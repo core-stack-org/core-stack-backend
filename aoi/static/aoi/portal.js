@@ -74,7 +74,10 @@
     took(start, end) {
       if (!start) return "";
       const seconds = Math.max(0, ((end ? new Date(end) : new Date()) - new Date(start)) / 1000);
-      return seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`;
+      const whole = Math.round(seconds), minutes = Math.floor(whole / 60);
+      if (whole < 60) return `${whole} s`;
+      if (minutes < 60) return `${minutes} min ${whole % 60} s`;
+      return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
     },
   };
 
@@ -622,7 +625,8 @@
     return el("section", { class: "card stack" },
       el("div", { class: "row spread" },
         el("h3", {}, "Computation"),
-        el("span", { class: "muted small" }, `${done} of ${total} steps · started ${fmt.when(run.started_at || run.created_at)}`)),
+        el("span", { class: "muted small" }, `${done} of ${total} steps · started ${fmt.when(run.started_at || run.created_at)}`,
+          run.started_at && run.ended_at ? [" · took ", el("strong", {}, fmt.took(run.started_at, run.ended_at))] : null)),
       el("div", { class: "progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done) },
         el("div", { style: `width: ${total ? (100 * done) / total : 0}%` })),
       run.message ? alertBox(run.state === "failed" ? "error" : "warn", run.message) : null,
