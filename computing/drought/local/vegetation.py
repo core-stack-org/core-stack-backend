@@ -20,9 +20,14 @@ Files, under drought/<region>/<version>/vegetation/:
 """
 
 import logging
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from datetime import date
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
 from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
@@ -40,20 +45,20 @@ WINDOW_STARTS = list(season_window_starts(ONSET_FIRST_WEEK))
 BLOCK_PX = 512
 
 
-def vegetation_dir(paths):
+def vegetation_dir(paths: Paths) -> Path:
     return paths.version_dir / "vegetation"
 
 
-def window_max_file(paths, year):
+def window_max_file(paths: Paths, year: int) -> Path:
     return vegetation_dir(paths) / "window_max" / f"{year}.tif"
 
 
-def vci_file(paths, season):
+def vci_file(paths: Paths, season: int) -> Path:
     return vegetation_dir(paths) / f"vci_{season}.tif"
 
 
-def window_max_names():
-    names = []
+def window_max_names() -> list[str]:
+    names: list[str] = []
     for w in WINDOW_STARTS:
         names += [f"ndvi_x10000_w{w:02d}", f"ndwi_x10000_w{w:02d}", f"cloud_fallback_w{w:02d}"]
     return names
@@ -62,7 +67,7 @@ def window_max_names():
 # ---------------------------------------------------------------- per-image values
 
 
-def clear_mask(state):
+def clear_mask(state: nptypes.ArrayLike) -> nptypes.NDArray[np.bool_]:
     """Clear: cloud state clear (0) or not set (3), no cloud shadow (bit 2), no internal cloud flag (bit 10)."""
     state = np.asarray(state).astype(np.int64)
     cloud_state = state & 3
@@ -70,7 +75,7 @@ def clear_mask(state):
         & (((state >> 2) & 1) == 0) & (((state >> 10) & 1) == 0)
 
 
-def normalized_difference(a, b):
+def normalized_difference(a: nptypes.ArrayLike, b: nptypes.ArrayLike) -> nptypes.NDArray[np.float32]:
     """(a - b) / (a + b) from scaled reflectance; NaN where either is no-data or the sum is 0."""
     a = np.asarray(a, dtype=np.float32)
     b = np.asarray(b, dtype=np.float32)
@@ -81,7 +86,9 @@ def normalized_difference(a, b):
     return out
 
 
-def window_max(values, clear):
+def window_max(
+    values: Sequence[nptypes.NDArray[Any]], clear: Iterable[nptypes.NDArray[np.bool_]]
+) -> tuple[nptypes.NDArray[Any], nptypes.NDArray[np.bool_]]:
     """values: list of arrays (one per image, NaN = no value); clear: matching boolean arrays.
     Returns the highest clear value, or the highest of all where no image is clear, and
     a flag that is True where the fallback was used."""
@@ -97,7 +104,7 @@ def window_max(values, clear):
     return out, fallback
 
 
-def vci(value, history):
+def vci(value: nptypes.ArrayLike, history: nptypes.ArrayLike) -> nptypes.NDArray[np.float32]:
     """(value - lowest) / (highest - lowest) x 100 over history (years, ...), NaN-aware."""
     history = np.asarray(history, dtype=np.float32)
     with np.errstate(invalid="ignore", divide="ignore"), np.testing.suppress_warnings() as sup:
@@ -111,7 +118,7 @@ def vci(value, history):
 # ---------------------------------------------------------------- window maxima
 
 
-def _read(paths, start, suffix, window):
+def _read(paths: Paths, start: date, suffix: str, window: Window) -> nptypes.NDArray[Any] | None:
     path = paths.modis_layer("mod09a1", start, suffix)
     if not path.is_file():
         return None
@@ -119,9 +126,9 @@ def _read(paths, start, suffix, window):
         return src.read(1, window=window)
 
 
-def block_window_max(paths, year, window):
+def block_window_max(paths: Paths, year: int, window: Window) -> nptypes.NDArray[np.int16]:
     """Window maxima for one block and year, shape (3 x windows, rows, cols), int16."""
-    images = {}
+    images: dict[date, tuple[nptypes.NDArray[np.float32], nptypes.NDArray[np.float32], nptypes.NDArray[np.bool_]] | None] = {}
     for w in WINDOW_STARTS:
         for start in vci_composites(*window_dates(year, w)):
             if start in images:
@@ -131,7 +138,7 @@ def block_window_max(paths, year, window):
                 images[start] = None  # missing at NASA
                 continue
             images[start] = (normalized_difference(nir, red), normalized_difference(nir, swir), clear_mask(state))
-    bands = []
+    bands: list[nptypes.NDArray[np.int16]] = []
     shape = (window.height, window.width)
     for w in WINDOW_STARTS:
         members = [images[s] for s in vci_composites(*window_dates(year, w)) if images.get(s) is not None]
@@ -144,12 +151,12 @@ def block_window_max(paths, year, window):
     return np.stack(bands)
 
 
-def _block_job(args):
+def _block_job(args: tuple[Path, Path, int, Window]) -> tuple[Window, nptypes.NDArray[np.int16]]:
     data_dir, lulc_dir, year, window = args
     return window, block_window_max(Paths(data_dir, lulc_dir), year, window)
 
 
-def ensure_window_max(paths, years, region, workers=8):
+def ensure_window_max(paths: Paths, years: Iterable[int], region: Window, workers: int=8) -> None:
     grid = load_grid(paths)
     block_list = list(blocks(grid, region, BLOCK_PX))
     transform = window_transform(region, grid.transform)
@@ -174,19 +181,20 @@ def ensure_window_max(paths, years, region, workers=8):
 # ---------------------------------------------------------------- VCI
 
 
-def _read_band(path, name):
+def _read_band(path: Path, name: str) -> nptypes.NDArray[np.float32]:
     with rasterio.open(path) as src:
         data = src.read(list(src.descriptions).index(name) + 1).astype(np.float32)
     data[data == INT16_NODATA] = np.nan
     return data
 
 
-def season_vci(paths, season, region):
+def season_vci(paths: Paths, season: int, region: Window) -> None:
     grid = load_grid(paths)
     years = list(vci_history_years(season))
-    bands, names = [], []
+    bands: list[nptypes.NDArray[np.int16]] = []
+    names: list[str] = []
     for w in WINDOW_STARTS:
-        per_index = []
+        per_index: list[nptypes.NDArray[np.float32]] = []
         for index in ("ndvi", "ndwi"):
             name = f"{index}_x10000_w{w:02d}"
             history = np.stack([_read_band(window_max_file(paths, y), name) for y in years])
@@ -199,7 +207,7 @@ def season_vci(paths, season, region):
                 names, INT16_NODATA, {"season": season, "history": f"{years[0]}-{years[-1]}", "region": paths.region_key})
 
 
-def run(paths, seasons, region, workers=8):
+def run(paths: Paths, seasons: Iterable[int], region: Window, workers: int=8) -> list[int]:
     """Vegetation stage for the seasons. Returns the seasons written."""
     todo = [s for s in seasons if not vci_file(paths, s).is_file()]
     if not todo:

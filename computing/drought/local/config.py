@@ -4,9 +4,11 @@ The method is the CoRE v3 writeup (section 3.2.2.1) with the thresholds and
 severity rule of the Manual for Drought Management, updated to December 2020.
 """
 
+import datetime as dt
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal
 
 from computing.config_loader import DATA_DIR, LULC_BASE_DIR, LULC_VERSION
 
@@ -34,8 +36,13 @@ MOD09A1_LAYERS = ("b01", "b02", "b06", "state")
 MOD16A2GF_LAYERS = ("ET", "PET")
 MODIS_FILE_PREFIX = {"mod09a1": "MOD09A1", "mod16a2gf": "MOD16A2GF"}
 
+# The closed sets of names the stages, the readiness checks and the downloads agree on.
+Stage = Literal["rain", "cropland", "vegetation", "mai", "classify", "mws"]  # in run order (pipeline.STAGES)
+Product = Literal["mod09a1", "mod16a2gf"]  # the MODIS products
+InputName = Literal["chirps", "boundaries", "lulc", "mod09a1", "mod16a2gf"]  # the downloaded inputs a stage can wait for
 
-def rain_normal_years(season):
+
+def rain_normal_years(season: int) -> tuple[int, int]:
     """Season Y's rainfall is compared with 1981 to Y-1, as in GEE; the season's own year is left out,
     so a finished season never changes when later years are added."""
     return RAIN_RECORD_START, season - 1
@@ -48,7 +55,8 @@ class Paths:
     region: str | None = None  # a MODIS tile such as "h25v07" for test runs
 
     @classmethod
-    def build(cls, data_dir=None, lulc_dir=None, region=None):
+    def build(cls, data_dir: str | Path | None = None, lulc_dir: str | Path | None = None,
+              region: str | None = None) -> "Paths":
         data_dir = Path(data_dir or DATA_DIR)
         if lulc_dir is None:
             try:
@@ -58,80 +66,80 @@ class Paths:
         return cls(data_dir, Path(lulc_dir), region)
 
     @property
-    def periodic(self):
+    def periodic(self) -> Path:
         return self.data_dir / "base_layers" / "periodic"
 
     @property
-    def chirps(self):
+    def chirps(self) -> Path:
         return self.periodic / "rainfall_chirps"
 
     @property
-    def modis_mask(self):
+    def modis_mask(self) -> Path:
         return self.periodic / "modis_india_mask.tif"
 
     @property
-    def india_outline(self):
+    def india_outline(self) -> Path:
         """Mainland India without islands; the download script's default boundary."""
         return self.data_dir / "base_layers" / "PanIndia_Boundaries" / "india_state_outer_no_islands.geojson"
 
     @property
-    def soi_tehsils(self):
+    def soi_tehsils(self) -> Path:
         return self.data_dir / "base_layers" / "admin-boundary" / "input" / "soi_tehsil.geojson"
 
     @property
-    def tehsil_watersheds(self):
+    def tehsil_watersheds(self) -> Path:
         """The MWS of the pan-India hydrology layers, one file per tehsil, with a manifest."""
         return self.data_dir / "base_layers" / "hydrology" / "runoff" / "commons" / "tehsil_watersheds"
 
-    def modis(self, product):
+    def modis(self, product: Product) -> Path:
         return self.periodic / product
 
     @property
-    def base(self):
+    def base(self) -> Path:
         return self.data_dir / "base_layers" / "drought"
 
     @property
-    def root(self):
+    def root(self) -> Path:
         """Outputs of this run's region: all of India, or drought/tiles/<tile>/ for a test run."""
         return self.base / "tiles" / self.region if self.region else self.base
 
     @property
-    def version_dir(self):
+    def version_dir(self) -> Path:
         return self.root / METHOD_VERSION
 
     @property
-    def shared_dir(self):
+    def shared_dir(self) -> Path:
         """Pan-India products every region uses, such as the rainfall stage on the CHIRPS grid."""
         return self.base / METHOD_VERSION
 
     @property
-    def region_key(self):
+    def region_key(self) -> str:
         return self.region or "india"
 
     @property
-    def status_file(self):
+    def status_file(self) -> Path:
         return self.base / "status.json"
 
     @property
-    def lock_file(self):
+    def lock_file(self) -> Path:
         return self.base / ".lock"
 
-    def lulc_manifest(self):
+    def lulc_manifest(self) -> dict[str, Any]:
         try:
             return json.loads((self.lulc_dir / LULC_MANIFEST).read_text())
         except (OSError, ValueError):
             return {}
 
-    def lulc_file(self, year):
+    def lulc_file(self, year: int) -> Path:
         return self.lulc_dir / f"lulc_{LULC_VERSION}_{year}_{year + 1}.tif"
 
-    def lulc_status(self, year):
+    def lulc_status(self, year: int) -> str | None:
         """"final" or "provisional" from the manifest; None when it does not list the year."""
         return self.lulc_manifest().get("years", {}).get(str(year), {}).get("status")
 
-    def chirps_day(self, day):
+    def chirps_day(self, day: dt.date) -> Path:
         return self.chirps / "daily" / str(day.year) / f"chirps_{day:%Y_%m_%d}.tif"
 
-    def modis_layer(self, product, start, suffix):
+    def modis_layer(self, product: Product, start: dt.date, suffix: str) -> Path:
         prefix = MODIS_FILE_PREFIX[product]
         return self.modis(product) / str(start.year) / f"{prefix}_{start:%Y_%m_%d}_{suffix}.tif"

@@ -43,30 +43,44 @@ import logging
 import math
 import os
 import re
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
 import fiona
 import numpy as np
+import numpy.typing as nptypes
 import shapely
 from rasterio.features import rasterize
+from rasterio.transform import Affine
 from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
 from scipy import sparse
+from scipy.sparse import csr_matrix
 from shapely.geometry import mapping, shape
+from shapely.geometry.base import BaseGeometry
 
 from computing.drought.local import classify, cropland, moisture, onset, rainfall, rules, vegetation
-from computing.drought.local.config import MANUAL_EDITION, METHOD_VERSION, RAIN_RECORD_START, rain_normal_years
-from computing.drought.local.grid import lonlat_at, lookup_index, sinusoidal_xy
+from computing.drought.local.config import MANUAL_EDITION, METHOD_VERSION, RAIN_RECORD_START, Paths, rain_normal_years
+from computing.drought.local.grid import Grid, lonlat_at, lookup_index, sinusoidal_xy
 from computing.drought.local.store import read_bands, read_tags
 from computing.drought.local.weeks import WEEKS_PER_YEAR, week_of, week_start
 
 log = logging.getLogger(__name__)
+
+# The MWS values of a season's rain (mws_rain): name -> array over the MWS (and windows).
+Rain = dict[str, nptypes.NDArray[Any]]
+# A fiona column: (name, fiona type, one value per MWS, None where missing).
+Column = tuple[str, str, list[str | None] | list[int | None] | list[float | None]]
+# A numpy integer (a code or a count from np.unique) as well as a Python int.
+IntLike = int | np.integer[Any]
 
 WINDOW_STARTS = rainfall.WINDOW_STARTS
 # The windows that get columns in the layer: those that can be counted. A window counts from the
 # MWS's onset week, and onset is never before the Kerala date, which is never before 22 May
 # (onset.KERALA_FROM, week 21); so the windows of weeks 19 and 20 (7 and 14 May) never count and
 # have no columns. 20 windows, 21 May to 1 October.
-EARLIEST_ONSET_WEEK = week_of(dt.date(2001, *onset.KERALA_FROM))
+EARLIEST_ONSET_WEEK: int = week_of(dt.date(2001, *onset.KERALA_FROM))
 LAYER_WINDOWS = [w for w in WINDOW_STARTS if w >= EARLIEST_ONSET_WEEK]
 SEASON_WEEKS = classify.SEASON_WEEKS
 NODATA = classify.UINT8_NODATA
@@ -139,13 +153,13 @@ GEOSERVER_COLUMN = re.compile("|".join([
 CAUSALITY_COLUMN = re.compile(rf"(?:severe_moderate|mild)_drought_causality_{_SEASON}")
 
 
-def geoserver_column(name):
+def geoserver_column(name: str) -> bool:
     """True for the columns the tehsil drought layers on GeoServer carry: the season columns and
     each window's rainfall deviation."""
     return bool(GEOSERVER_COLUMN.fullmatch(name))
 
 
-def causality_column(name):
+def causality_column(name: str) -> bool:
     """True for the columns the tehsil drought causality layers carry."""
     return bool(CAUSALITY_COLUMN.fullmatch(name))
 
@@ -153,26 +167,26 @@ def causality_column(name):
 # ---------------------------------------------------------------- paths
 
 
-def watersheds_file(paths):
+def watersheds_file(paths: Paths) -> Path:
     return paths.shared_dir / "mws" / "watersheds.gpkg"
 
 
-def pixels_file(paths):
+def pixels_file(paths: Paths) -> Path:
     return paths.shared_dir / "mws" / "pixels.npz"
 
 
-def layer_file(paths, season):
+def layer_file(paths: Paths, season: int) -> Path:
     return paths.version_dir / "mws" / f"drought_mws_{season}.gpkg"
 
 
-def manifest_file(paths):
+def manifest_file(paths: Paths) -> Path:
     return paths.tehsil_watersheds / "tehsil_watershed_manifest.csv"
 
 
 # ---------------------------------------------------------------- aggregation
 
 
-def group_mean(groups, values, n):
+def group_mean(groups: nptypes.NDArray[Any], values: nptypes.NDArray[Any], n: int) -> nptypes.NDArray[np.float64]:
     """Mean of values per group 0..n-1, NaN skipped; NaN for a group without values."""
     ok = ~np.isnan(values)
     total = np.bincount(groups[ok], values[ok], minlength=n)
@@ -181,7 +195,7 @@ def group_mean(groups, values, n):
         return np.where(count > 0, total / count, np.nan)
 
 
-def group_ratio(groups, num, den, n):
+def group_ratio(groups: nptypes.NDArray[Any], num: nptypes.NDArray[Any], den: nptypes.NDArray[Any], n: int) -> nptypes.NDArray[np.float64]:
     """Sum of num / sum of den per group, over the members that have both; NaN where the sum of den is 0."""
     ok = ~np.isnan(num) & ~np.isnan(den)
     a = np.bincount(groups[ok], num[ok], minlength=n)
@@ -190,7 +204,9 @@ def group_ratio(groups, num, den, n):
         return np.where(b > 0, a / b, np.nan)
 
 
-def weighted_median(groups, values, weights, n):
+def weighted_median(
+    groups: nptypes.NDArray[Any], values: nptypes.NDArray[Any], weights: nptypes.NDArray[Any], n: int
+) -> nptypes.NDArray[np.float64]:
     """Per group, the lowest value with at least half the group's weight at or below it (NaN skipped)."""
     ok = ~np.isnan(values)
     groups, values, weights = groups[ok], values[ok], np.asarray(weights, dtype=np.float64)[ok]
@@ -210,7 +226,7 @@ def weighted_median(groups, values, weights, n):
     return out
 
 
-def cell_mean(weights, values):
+def cell_mean(weights: csr_matrix, values: nptypes.NDArray[Any]) -> nptypes.NDArray[np.float64]:
     """values: (bands, rows, cols) on the CHIRPS grid; weights: sparse (MWS, cells), pixels per cell.
     The mean over each MWS's pixels, NaN skipped: (bands, MWS)."""
     flat = values.reshape(values.shape[0], -1).T
@@ -224,7 +240,9 @@ def cell_mean(weights, values):
 # ---------------------------------------------------------------- MWS and their pixels
 
 
-def mws_pixels(geoms, transform, shape):
+def mws_pixels(
+    geoms: Sequence[BaseGeometry] | nptypes.NDArray[Any], transform: Affine, shape: tuple[int, int]
+) -> tuple[nptypes.NDArray[np.int32], nptypes.NDArray[np.int64]]:
     """geoms in the grid's CRS. Returns (mws, pixel): each MWS's pixels as flat indexes into the grid,
     the pixels whose centre lies inside it, or every pixel it touches when there is none."""
     index = rasterize(((g, i + 1) for i, g in enumerate(geoms) if not g.is_empty),
@@ -246,7 +264,7 @@ def mws_pixels(geoms, transform, shape):
     return np.concatenate(extra_mws).astype(np.int32), np.concatenate(extra_pixel).astype(np.int64)
 
 
-def _bounds_window(geom, transform, shape):
+def _bounds_window(geom: BaseGeometry, transform: Affine, shape: tuple[int, int]) -> Window | None:
     """The grid window around geom, or None when geom is empty or outside the grid."""
     if geom.is_empty:
         return None
@@ -260,7 +278,7 @@ def _bounds_window(geom, transform, shape):
     return Window(c0, r0, c1 - c0, r1 - r0)
 
 
-def watersheds_current(paths, grid):
+def watersheds_current(paths: Paths, grid: Grid) -> bool:
     """watersheds.gpkg and pixels.npz exist, are newer than the hydrology manifest and fit the grid."""
     out, pix = watersheds_file(paths), pixels_file(paths)
     if not (out.is_file() and pix.is_file()) or out.stat().st_mtime < manifest_file(paths).stat().st_mtime:
@@ -269,7 +287,7 @@ def watersheds_current(paths, grid):
         return tuple(data["grid_shape"]) == (grid.height, grid.width)
 
 
-def build_watersheds(paths):
+def build_watersheds(paths: Paths) -> None:
     """Copy the hydrology MWS into one file, in manifest order, keeping the first copy of each uid.
     As in the hydrology layers, invalid geometries are repaired with buffer(0) and empty ones dropped."""
     from computing.hydrology_gpu.watershed_boundary import find_pan_india_watersheds  # needs geopandas
@@ -306,9 +324,10 @@ def build_watersheds(paths):
     log.info("MWS: %d watersheds copied from %s", len(seen), paths.tehsil_watersheds)
 
 
-def build_pixels(paths, grid):
+def build_pixels(paths: Paths, grid: Grid) -> None:
     """pixels.npz: each MWS's pixels, the MWS's area (km2, on the equal-area grid) and its uid."""
-    uids, geoms = [], []
+    uids: list[str] = []
+    geoms = []
     with fiona.open(watersheds_file(paths), layer=WATERSHED_LAYER) as src:
         for feat in src:
             uids.append(feat.properties["uid"])
@@ -332,7 +351,19 @@ def build_pixels(paths, grid):
 class Watersheds:
     """The MWS of a run's region and their pixels. Index i is row rows[i] of watersheds.gpkg."""
 
-    def __init__(self, paths, grid, region):
+    built_at: str
+    n: int
+    rows: nptypes.NDArray[Any]
+    position: nptypes.NDArray[Any]
+    uid: nptypes.NDArray[Any]
+    area_km2: nptypes.NDArray[Any]
+    mws: nptypes.NDArray[Any]
+    row: nptypes.NDArray[Any]
+    col: nptypes.NDArray[Any]
+    grid_row: nptypes.NDArray[Any]
+    grid_col: nptypes.NDArray[Any]
+
+    def __init__(self, paths: Paths, grid: Grid, region: Window) -> None:
         with np.load(pixels_file(paths)) as data:
             uid, area, mws, pixel = data["uid"], data["area_km2"], data["mws"], data["pixel"]
             self.built_at = str(data["built_at"])
@@ -354,7 +385,7 @@ class Watersheds:
         self.row, self.col = row[keep] - region.row_off, col[keep] - region.col_off  # in the region's rasters
         self.grid_row, self.grid_col = row[keep], col[keep]
 
-    def cell_weights(self, grid, chirps_transform, chirps_shape):
+    def cell_weights(self, grid: Grid, chirps_transform: Affine, chirps_shape: tuple[int, int]) -> csr_matrix:
         """Sparse (MWS, CHIRPS cells): how many of each MWS's pixels lie in each cell."""
         lon, lat = lonlat_at(grid, self.grid_row, self.grid_col)
         r, c = lookup_index(lon, lat, chirps_transform, chirps_shape)
@@ -363,7 +394,7 @@ class Watersheds:
         return sparse.csr_matrix((np.ones(ok.sum()), (self.mws[ok], r[ok] * chirps_shape[1] + c[ok])),
                                  shape=(self.n, cells))
 
-    def values(self, path, name, select=None):
+    def values(self, path: Path, name: str, select: nptypes.NDArray[Any] | None = None) -> nptypes.NDArray[Any]:
         """A band of a region raster at the MWS pixels (or at the selected ones)."""
         band = read_bands(path, [name])[0]
         if select is None:
@@ -374,7 +405,7 @@ class Watersheds:
 # ---------------------------------------------------------------- per MWS
 
 
-def mws_rain(season, onset_day, weekly, normal, spi):
+def mws_rain(season: int, onset_day: nptypes.NDArray[Any], weekly: nptypes.NDArray[Any], normal: nptypes.NDArray[Any], spi: nptypes.NDArray[Any]) -> Rain:
     """MWS rainfall. onset_day (n,) day of year; weekly rain and normal (52, n); SPI (windows, n).
     Returns onset week (NaN without rain), dry-spell weeks, the longest dry spell, and per window
     (windows, n) the trigger, the deviation, the dry spell and the SPI."""
@@ -393,7 +424,9 @@ def mws_rain(season, onset_day, weekly, normal, spi):
             "triggers": rules.rain_trigger(dry_spell, deviation, spi)}
 
 
-def mws_classes(rain, vci, mai, sown, has_crop):
+def mws_classes(
+    rain: Rain, vci: nptypes.NDArray[Any], mai: nptypes.NDArray[Any], sown: nptypes.NDArray[Any], has_crop: nptypes.NDArray[Any]
+) -> tuple[nptypes.NDArray[np.uint8], nptypes.NDArray[np.uint8]]:
     """The 2020 rules on the MWS values, with the raster's code (classify.classify_arrays) run on
     one row of MWS. Returns labels (weeks 19-43, n) and the summary (classify.SUMMARY_NAMES, n)."""
     labels, summary = classify.classify_arrays(
@@ -403,12 +436,12 @@ def mws_classes(rain, vci, mai, sown, has_crop):
     return labels[:, 0], summary[:, 0]
 
 
-def _ints(values, present):
+def _ints(values: nptypes.NDArray[Any] | list[Any], present: nptypes.NDArray[Any]) -> list[int | None]:
     values = np.where(present, values, 0).astype(np.int64).tolist()
     return [v if p else None for v, p in zip(values, present.tolist())]
 
 
-def _floats(values, digits=None):
+def _floats(values: nptypes.ArrayLike, digits: int | None = None) -> list[float | None]:
     """Floats, None where missing; rounded to digits decimals, or as computed when digits is None."""
     values = np.asarray(values, dtype=np.float64)
     if digits is not None:
@@ -423,19 +456,22 @@ def _floats(values, digits=None):
 EXACT = None
 
 
-def layer_columns(season, rain, labels, summary, kharif_km2, sown):
+def layer_columns(
+    season: int, rain: Rain, labels: nptypes.NDArray[Any], summary: nptypes.NDArray[Any], kharif_km2: nptypes.NDArray[Any], sown: nptypes.NDArray[Any]
+) -> list[Column]:
     """[(name, fiona type, values)] for the season's columns, None where a value is missing."""
     y = season
     has_rain = ~np.isnan(rain["onset_week"])
     has_class = summary[0] != NODATA
     names = classify.SUMMARY_NAMES
     in_season = labels != NODATA
-    cols = [(f"drought_labels_{y}", "str",
+    cols: list[Column] = [(f"drought_labels_{y}", "str",
              [("[" + ",".join(str(v) for v in week if v != NODATA) + "]") if ok else None
               for week, ok in zip(labels.T.tolist(), has_class.tolist())]),
             (f"dryspell_length_{y}", "int", _ints(rain["longest_dry_spell"], has_rain)),
             (f"total_dryspell_weeks_{y}", "int", _ints(rain["dry_spell_weeks"], has_rain))]
-    freq, intensity = [], []
+    freq: list[Column] = []
+    intensity: list[Column] = []
     for k in (rules.NONE, rules.MILD, rules.MODERATE, rules.SEVERE):
         at_least = in_season & (labels >= k)
         n = at_least.sum(axis=0)
@@ -457,7 +493,7 @@ def layer_columns(season, rain, labels, summary, kharif_km2, sown):
     return cols
 
 
-def rfdev_class(deviation):
+def rfdev_class(deviation: nptypes.ArrayLike) -> nptypes.NDArray[np.object_]:
     """The rainfall-deviation class of the GEE drought layer, with scanty at the 2020 trigger:
     -19% or above Normal rf, -60% or worse Scanty rf, Deficit rf between; None where missing."""
     deviation = np.asarray(deviation, dtype=np.float64)
@@ -469,19 +505,21 @@ def rfdev_class(deviation):
     return out
 
 
-def counted_windows(onset_week):
+def counted_windows(onset_week: nptypes.NDArray[Any]) -> nptypes.NDArray[np.bool_]:
     """(windows, n) True for the windows that start in or after the MWS's onset week; none for an
     MWS without onset. Window values and drought classes are only for these windows."""
     onset = np.where(np.isnan(onset_week), np.inf, onset_week)
     return np.array(WINDOW_STARTS)[:, None] >= onset[None, :]
 
 
-def window_date(season, week):
+def window_date(season: int, week: int) -> str:
     start = week_start(season, week)
     return f"{start.year}-{start.month}-{start.day}"
 
 
-def window_columns(season, rain, labels, vci, et, pet, mai):
+def window_columns(
+    season: int, rain: Rain, labels: nptypes.NDArray[Any], vci: nptypes.NDArray[Any], et: nptypes.NDArray[Any], pet: nptypes.NDArray[Any], mai: nptypes.NDArray[Any]
+) -> list[Column]:
     """[(name, fiona type, values)] of the per-window values (WINDOW_COLUMNS) of the windows in
     LAYER_WINDOWS, named <name>_<yyyy>-<m>-<d> by the window's start. labels: weeks 19-43 (n each);
     the rest (windows, n), all of WINDOW_STARTS. Every value is None for a window that starts
@@ -492,7 +530,7 @@ def window_columns(season, rain, labels, vci, et, pet, mai):
         raise ValueError(f"{int(early.sum())} MWS have onset before week {EARLIEST_ONSET_WEEK}, whose windows "
                          "have no columns (LAYER_WINDOWS): the onset rule changed, so the layout must too")
     counted = counted_windows(rain["onset_week"])
-    cols = {name: [] for name in WINDOW_COLUMNS}
+    cols: dict[str, list[Column]] = {name: [] for name in WINDOW_COLUMNS}
     for i, w in enumerate(WINDOW_STARTS):
         if w not in LAYER_WINDOWS:
             continue  # never counted: no columns
@@ -514,7 +552,7 @@ def window_columns(season, rain, labels, vci, et, pet, mai):
 # ---------------------------------------------------------------- drought causality
 
 
-def window_triggers(rain):
+def window_triggers(rain: Rain) -> nptypes.NDArray[np.bool_]:
     """(3, windows, n): which of the 2020 triggers fired in each window, in TRIGGER_NAMES order -
     the parts of rules.rain_trigger."""
     deviation = np.asarray(rain["deviation"], dtype=np.float64)
@@ -531,11 +569,11 @@ _PER_CLASS = 8 * _IMPACT_BASE ** 3  # codes per window class
 _CODES = 4 * _PER_CLASS
 
 
-def combination_class(code):
+def combination_class(code: IntLike) -> int:
     return int(code) // _PER_CLASS
 
 
-def combination_text(code):
+def combination_text(code: IntLike) -> str:
     """'moderate: scanty rain + SPI; VCI moderate, MAI severe, area sown normal' for a code."""
     code, sown = divmod(int(code), _IMPACT_BASE)
     code, mai = divmod(code, _IMPACT_BASE)
@@ -546,7 +584,7 @@ def combination_text(code):
             f"MAI {IMPACT_CLASS_NAMES[mai]}, area sown {IMPACT_CLASS_NAMES[sown]}")
 
 
-def _top(entries):
+def _top(entries: Iterable[tuple[IntLike, IntLike]]) -> dict[str, int]:
     """entries: [(code, windows)] -> {text: windows} of the CAUSALITY_TOP most frequent; ties go
     to the worse class, then by text, so the result never depends on input order."""
     ranked = sorted(((combination_text(c), n, combination_class(c)) for c, n in entries),
@@ -554,7 +592,9 @@ def _top(entries):
     return {text: int(n) for text, n, _ in ranked[:CAUSALITY_TOP]}
 
 
-def causality_columns(season, rain, vci, mai, sown, summary):
+def causality_columns(
+    season: int, rain: Rain, vci: nptypes.NDArray[Any], mai: nptypes.NDArray[Any], sown: nptypes.NDArray[Any], summary: nptypes.NDArray[Any]
+) -> list[tuple[str, str, list[str | None]]]:
     """[(name, fiona type, values)] of drought causality (CAUSALITY_COLUMNS). The windows are classed
     exactly as the drought layer classes them (classify.window_classes, the 2020 rule); vci, mai:
     (windows, n); sown: area sown, % of normal (n); summary: mws_classes' summary."""
@@ -579,7 +619,8 @@ def causality_columns(season, rain, vci, mai, sown, summary):
     for pair, n in zip(pairs.tolist(), counts.tolist()):
         per_mws.setdefault(pair // _CODES, []).append((pair % _CODES, n))
 
-    severe_moderate, mild = [None] * len(has_class), [None] * len(has_class)
+    severe_moderate: list[str | None] = [None] * len(has_class)
+    mild: list[str | None] = [None] * len(has_class)
     for j in np.flatnonzero(drought_year).tolist():
         entries = per_mws.get(j, [])
         severe_moderate[j] = json.dumps(_top([(c, n) for c, n in entries if combination_class(c) >= rules.MODERATE]))
@@ -591,21 +632,21 @@ def causality_columns(season, rain, vci, mai, sown, summary):
 # ---------------------------------------------------------------- season
 
 
-def input_files(paths, season):
+def input_files(paths: Paths, season: int) -> list[Path]:
     return classify.input_files(paths, season) + [rainfall.weekly_file(paths, season)]
 
 
-def inputs_ready(paths, season):
+def inputs_ready(paths: Paths, season: int) -> bool:
     past = [rainfall.weekly_file(paths, y) for y in range(RAIN_RECORD_START, season)]
     return all(p.is_file() for p in input_files(paths, season) + past) and moisture.is_current(paths, season)
 
 
-def inputs_stamp(paths, season, watersheds):
+def inputs_stamp(paths: Paths, season: int, watersheds: Watersheds) -> str:
     """When each input was written. A season is made again when any input is rewritten."""
     return ";".join([read_tags(p).get("written_at", "") for p in input_files(paths, season)] + [watersheds.built_at])
 
 
-def is_current(paths, season, watersheds):
+def is_current(paths: Paths, season: int, watersheds: Watersheds) -> bool:
     path = layer_file(paths, season)
     if not path.is_file():
         return False
@@ -614,7 +655,9 @@ def is_current(paths, season, watersheds):
     return tags.get("inputs_written_at") == inputs_stamp(paths, season, watersheds) and tags.get("layout") == LAYOUT
 
 
-def season_layer(paths, season, ws, weights, normals):
+def season_layer(
+    paths: Paths, season: int, ws: Watersheds, weights: csr_matrix, normals: nptypes.NDArray[Any]
+) -> None:
     """Compute and write one season's MWS layer. normals: weekly normals on the CHIRPS grid (52, r, c)."""
     rain_path = rainfall.season_file(paths, season)
     links = weights.tocoo()
@@ -664,7 +707,10 @@ def season_layer(paths, season, ws, weights, normals):
     write_layer(paths, season, ws, columns, tags)
 
 
-def write_layer(paths, season, ws, columns, tags):
+def write_layer(
+    paths: Paths, season: int, ws: Watersheds, columns: Sequence[Column | tuple[str, str, list[str | None]]],
+    tags: Mapping[str, object],
+) -> None:
     """The MWS of watersheds.gpkg (geometry and attributes) with the season's columns."""
     out = layer_file(paths, season)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -674,7 +720,7 @@ def write_layer(paths, season, ws, columns, tags):
     with fiona.open(watersheds_file(paths), layer=WATERSHED_LAYER) as src, \
             fiona.open(tmp, "w", driver="GPKG", layer=out.stem, crs="EPSG:4326", schema=schema) as dst:
         dst.update_tags({k: str(v) for k, v in tags.items()})
-        batch = []
+        batch: list[dict[str, Any]] = []
         for row, feat in enumerate(src):
             j = ws.position[row]
             if j < 0:
@@ -689,10 +735,10 @@ def write_layer(paths, season, ws, columns, tags):
     os.replace(tmp, out)
 
 
-def run(paths, seasons, grid, region):
+def run(paths: Paths, seasons: Iterable[int], grid: Grid, region: Window) -> list[int]:
     """MWS layers for the seasons whose stage outputs exist and are newer than the last layer.
     Returns the seasons written."""
-    ready = []
+    ready: list[int] = []
     for season in seasons:
         if inputs_ready(paths, season):
             ready.append(season)

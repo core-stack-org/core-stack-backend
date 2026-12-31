@@ -12,7 +12,11 @@ finish:
 import datetime as dt
 import json
 import os
+from collections.abc import Iterable
+from datetime import date
 from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
 
 from computing.drought.local.config import (
     FIRST_SEASON,
@@ -22,22 +26,31 @@ from computing.drought.local.config import (
     ONSET_FIRST_WEEK,
     SEASON_LAST_WEEK,
     SOWN_NORMAL_YEARS,
+    InputName,
+    Paths,
+    Product,
+    Stage,
     rain_normal_years,
 )
 from computing.drought.local.onset import regions_file
-from computing.drought.local.store import read_status
+from computing.drought.local.store import Status, read_status
 from computing.drought.local.weeks import season_composites, vci_history_years, week_end, week_start
 
+SeasonState = Literal["done", "outdated", "ready", "waiting"]
+DONE: SeasonState
+OUTDATED: SeasonState
+READY: SeasonState
+WAITING: SeasonState
 DONE, OUTDATED, READY, WAITING = "done", "outdated", "ready", "waiting"
-MODIS_LAYERS = {"mod09a1": MOD09A1_LAYERS, "mod16a2gf": MOD16A2GF_LAYERS}
+MODIS_LAYERS: dict[Product, tuple[str, ...]] = {"mod09a1": MOD09A1_LAYERS, "mod16a2gf": MOD16A2GF_LAYERS}
 
 # Which inputs each stage needs.
-STAGE_INPUTS = {"rain": {"chirps", "boundaries"}, "cropland": {"lulc"}, "vegetation": {"mod09a1"},
+STAGE_INPUTS: dict[Stage, set[InputName]] = {"rain": {"chirps", "boundaries"}, "cropland": {"lulc"}, "vegetation": {"mod09a1"},
                 "mai": {"mod16a2gf"}, "classify": {"chirps", "boundaries", "lulc", "mod09a1", "mod16a2gf"},
                 "mws": {"chirps", "boundaries", "lulc", "mod09a1", "mod16a2gf"}}
 
 
-def read_json(path):
+def read_json(path: Path) -> dict[str, Any]:
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
@@ -45,25 +58,25 @@ def read_json(path):
 
 
 @lru_cache(maxsize=None)
-def _listdir(path):
+def _listdir(path: str | Path) -> frozenset[str]:
     try:
         return frozenset(os.listdir(path))
     except OSError:
         return frozenset()
 
 
-def _days(first, last):
+def _days(first: date, last: date) -> list[date]:
     return [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
 
 
-def missing_chirps_days(paths, first, last):
+def missing_chirps_days(paths: Paths, first: date, last: date) -> list[date]:
     return [d for d in _days(first, last) if paths.chirps_day(d).name not in _listdir(paths.chirps_day(d).parent)]
 
 
-def missing_composites(paths, product, year):
+def missing_composites(paths: Paths, product: Product, year: int) -> list[date]:
     """Season composites of a year that are neither downloaded nor known to be missing at NASA."""
     gaps = read_json(paths.modis(product) / "manifest.json").get("missing_at_source", {})
-    missing = []
+    missing: list[date] = []
     for start in season_composites(year):
         names = _listdir(paths.modis_layer(product, start, "x").parent)
         have = all(paths.modis_layer(product, start, s).name in names for s in MODIS_LAYERS[product])
@@ -72,13 +85,13 @@ def missing_composites(paths, product, year):
     return missing
 
 
-def _plural(n, word):
+def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'s' if n != 1 else ''}"
 
 
-def baseline_gaps(paths):
+def baseline_gaps(paths: Paths) -> list[tuple[InputName, str]]:
     """[(input, reason)] for inputs every season shares."""
-    gaps = []
+    gaps: list[tuple[InputName, str]] = []
     lulc = [y for y in range(SOWN_NORMAL_YEARS[0], SOWN_NORMAL_YEARS[1] + 1) if not paths.lulc_file(y).is_file()]
     if lulc:
         gaps.append(("lulc", "area-sown normal: " + ", ".join(paths.lulc_file(y).name for y in lulc) + " not found"))
@@ -89,9 +102,9 @@ def baseline_gaps(paths):
     return gaps
 
 
-def season_gaps(paths, season):
+def season_gaps(paths: Paths, season: int) -> list[tuple[InputName, str]]:
     """[(input, reason)] for what a season still needs; empty when it can run."""
-    gaps = []
+    gaps: list[tuple[InputName, str]] = []
     first_year, last_year = rain_normal_years(season)
     record = missing_chirps_days(paths, dt.date(first_year, 1, 1), dt.date(last_year, 12, 31))
     if record:
@@ -118,13 +131,13 @@ def season_gaps(paths, season):
     return gaps
 
 
-def stage_can_run(paths, stage, season):
+def stage_can_run(paths: Paths, stage: Stage, season: int) -> bool:
     needs = STAGE_INPUTS[stage]
     return not any(inp in needs for inp, _ in baseline_gaps(paths) + season_gaps(paths, season))
 
 
-def stages_done(status, paths, season):
-    done = []
+def stages_done(status: Status, paths: Paths, season: int) -> list[Stage]:
+    done: list[Stage] = []
     if str(season) in status.get("shared", {}).get("rain", {}).get("seasons", {}):
         done.append("rain")
     region = status.get("regions", {}).get(paths.region_key, {})
@@ -134,7 +147,7 @@ def stages_done(status, paths, season):
     return done
 
 
-def cropland_outdated(paths, season):
+def cropland_outdated(paths: Paths, season: int) -> bool:
     """The season's cropland files were made from other LULC files (LULC v3, or a provisional
     year since finalised); the next run makes them, the classes and the MWS layer again."""
     from computing.drought.local import cropland  # cropland imports config and store only
@@ -145,15 +158,15 @@ def cropland_outdated(paths, season):
         return False
 
 
-def season_states(paths, seasons=None):
+def season_states(paths: Paths, seasons: Iterable[int] | None = None) -> list[tuple[int, SeasonState, str]]:
     """[(season, state, detail)] for the given seasons (default: FIRST_SEASON to this year)."""
     seasons = seasons or range(FIRST_SEASON, dt.date.today().year + 1)
-    status = read_status(paths)
+    status: Status = read_status(paths)
     if status.get("method_version", METHOD_VERSION) != METHOD_VERSION:
         status = {}  # made by another method version: nothing counts as done
     record = status.get("regions", {}).get(paths.region_key, {}).get("seasons", {})
     shared = baseline_gaps(paths)
-    rows = []
+    rows: list[tuple[int, SeasonState, str]] = []
     for season in seasons:
         done = record.get(str(season), {})
         provisional = "; LULC provisional" if paths.lulc_status(season) == "provisional" else ""
