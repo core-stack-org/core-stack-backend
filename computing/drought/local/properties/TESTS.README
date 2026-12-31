@@ -1,0 +1,56 @@
+Property-based tests for the local drought pipeline (computing/drought/local)
+==============================================================================
+
+What this is
+------------
+A property-based test states a rule that must hold for every input of some kind, and lets Hypothesis generate many inputs
+(including awkward ones: values exactly on a threshold, NaN, leap years, empty groups) to try to break it. These tests sit
+beside, and do not replace, the maintainers' unit tests (computing/drought/local/test_*.py, run with `python -m unittest`).
+
+How the code is checked
+-----------------------
+reference.py is a second, deliberately plain restatement of the method (the Manual for Drought Management, updated to
+December 2020, and the CoRE writeup, section 3.2.2.1): it walks the calendar day by day, classifies one pixel at a time,
+and fits the gamma distribution with the standard library and scipy.stats. It does not import the code under test, and it
+writes the thresholds out again, so that a test comparing the two can disagree. Tests compare the real, vectorised code
+against it, and also check properties the method promises whatever the numbers are (a class never gets better when an
+indicator gets worse; the 52 weeks tile a year once; a window's composite weights account for every day once).
+
+What is in this folder
+----------------------
+  reference.py       the independent restatement of the method
+  test_reference.py  checks of reference.py itself against the standard library and the facts in the primer
+  conftest.py        Hypothesis profile (no per-example deadline)
+  scaffold.py        the `to_write` marker: a property that is described (with its id and generators) but not yet written is
+                     skipped, and the marker is removed when the body is written
+  pytest.ini         makes this folder self-contained (see "Running")
+
+The tests of the pipeline itself arrive in later pull requests, one folder per area (calendar, severity rules, onset, rainfall
+dryness, rainfall stage, vegetation and moisture, cropland and area sown, micro-watershed layer, pipeline plumbing). Each folder's
+__init__.py lists its properties by id.
+
+Running
+-------
+From the repository root, with pytest and hypothesis installed (neither is in installation/requirements.txt):
+
+    python -m pytest computing/drought/local/properties
+
+No Django settings, GPU, Earth Engine or data files are needed: only NumPy, SciPy, rasterio, shapely and Hypothesis.
+The pytest.ini in this folder is only picked up when pytest is pointed at this folder; if a repository-root pytest.ini is
+added later, this one can be deleted.
+
+To run every test with more examples (Hypothesis's default is 100):
+
+    python -m pytest computing/drought/local/properties --hypothesis-profile=<profile with max_examples=...>
+
+The existing unit tests are unaffected:  python -m unittest computing.drought.local.test_rules
+
+What is not covered
+-------------------
+  * The Earth Engine drought code (drought.py, drought_causality.py, generate_layers.py and similar), which this pipeline
+    replaces for the local layers: not read for this work.
+  * Reading and writing of real data files (MODIS, LULC, CHIRPS downloads), geopandas/fiona layer output, and the stage
+    runners (run_*), which need data on disk. The pure functions they call are covered; the plumbing is covered only by a
+    GeoTIFF write/read round trip.
+  * Whether the method itself is right: the tests check the code against the method as the code and writeup state it, not
+    the method against the field. The primer (hardening/drought/primer/primer.md) lists the questions for the maintainers.
