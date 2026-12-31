@@ -507,3 +507,9 @@ PAN_INDIA_WIND_POWER_TRACKER_PATH = (
     DATA_DIR / "base_layers/renewable_energy/india_wind_power_tracker.geojson"
 )
 LOCAL_WIND_POWER_TRACKER_OUTPUT = DATA_DIR / "layers/wind_power_tracker"
+
+NDVI_BASE_LAYER_DIR: Path = _base_layer_path(
+    "generate_ndvi_timeseries",
+    fallback="{DATA_DIR}/base_layers/on_demand/ndvi_timeseries",
+)
+NDVI_TIMESERIES_OUTPUT_DIR: Path = _derived_output_dir("generate_ndvi_timeseries")

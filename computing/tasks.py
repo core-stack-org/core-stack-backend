@@ -27,6 +27,10 @@ from computing.hazards.rainfall_sensitivity.rainfall_rt_re_vector_local import (
 from computing.hazards.high_wind_sensitivity.high_wind_rt_re_vector_local import (  # noqa: F401
     high_wind_rt_re_vector_local,
 )
+from computing.misc.ndvi_time_series import ndvi_timeseries  # noqa: F401
+from computing.ndvi_timeseries.local import (  # noqa: F401
+    generate_tehsil_ndvi_vectors_local_task,
+)
 from computing.zoi_layers.zoi_local import sync_zoi_ndvi_gee
 
 

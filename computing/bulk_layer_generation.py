@@ -200,6 +200,9 @@ LOCAL_TASK_DATASETS = {
     ),
     "computing.drought.drought_local_compute.calculate_drought_local": ("Drought",),
     "computing.drought.drought_causality_local.drought_causality_local": ("Drought Causality",),
+    "computing.ndvi_timeseries.local.generate_tehsil_ndvi_vectors_local_task": (
+        "NDVI Timeseries",
+    ),
     # Local per-MWS yearly hazard resistance / resilience class-area pipelines.
     "computing.hazards.drought_sensitivity.drought_rt_re_vector_local.drought_rt_re_vector_local": (
         "Drought Resistance Resilience",

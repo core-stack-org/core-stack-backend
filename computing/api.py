@@ -185,6 +185,10 @@ from .misc.naturaldepression_local_compute import (
     generate_natural_depression_data_local as generate_natural_depression_data_local_task,
 )
 from .misc.ndvi_time_series import ndvi_timeseries
+from .ndvi_timeseries.local import (
+    check_local_ndvi_inputs,
+    generate_tehsil_ndvi_vectors_local_task,
+)
 from .misc.nrega import clip_nrega_district_block
 from .misc.nrega_local_compute import (
     generate_nrega_data_local as generate_nrega_data_local_task,
@@ -2856,39 +2860,128 @@ def generate_slope_percentage(request):
 
 @api_view(["POST"])
 @schema(None)
+@require_local_tehsil_boundaries()
 @sync_layer_generation_if_enabled
 def generate_ndvi_timeseries(request):
     logger.info("Inside generate_ndvi_timeseries API.")
     try:
-        state = request.data.get("state").lower()
-        district = request.data.get("district").lower()
-        block = request.data.get("block").lower()
-        start_year = request.data.get("start_year")
-        end_year = request.data.get("end_year")
-        gee_account_id = request.data.get("gee_account_id")
-        mws_count = request.data.get("mws_count") or 150
-        chunk_size = request.data.get("chunk_size") or 100
+        compute = _get_compute_mode(request)
 
-        ndvi_timeseries.apply_async(
-            kwargs={
+        raw_state = request.data.get("state")
+        raw_district = request.data.get("district")
+        raw_block = request.data.get("block") or request.data.get("tehsil")
+        state = str(raw_state).strip().lower() if raw_state else None
+        district = str(raw_district).strip().lower() if raw_district else None
+        block = str(raw_block).strip().lower() if raw_block else None
+
+        roi = request.data.get("roi")
+        roi_path = request.data.get("roi_path")
+        asset_suffix = request.data.get("asset_suffix")
+        asset_folder_list = request.data.get("asset_folder_list")
+
+        if not (state and district and block) and not (
+            (roi or roi_path) and asset_suffix
+        ):
+            raise ValueError(
+                "state, district, and block are required (or provide roi/roi_path and asset_suffix)."
+            )
+
+        raw_start_year = request.data.get("start_year")
+        raw_end_year = request.data.get("end_year")
+        if raw_start_year in (None, ""):
+            raise ValueError("start_year is required.")
+        start_year = int(raw_start_year)
+        end_year = (
+            int(raw_end_year)
+            if raw_end_year not in (None, "")
+            else start_year
+        )
+        if end_year < start_year:
+            raise ValueError("end_year must be greater than or equal to start_year.")
+
+        gee_account_id = request.data.get("gee_account_id")
+        task = _select_compute_task(
+            compute,
+            ndvi_timeseries,
+            generate_tehsil_ndvi_vectors_local_task,
+        )
+
+        if compute == "local":
+            raw_aez_nos = request.data.get("aez_nos")
+            if isinstance(raw_aez_nos, str):
+                aez_nos = [int(x.strip()) for x in raw_aez_nos.split(",") if x.strip()]
+            elif isinstance(raw_aez_nos, (list, tuple)):
+                aez_nos = [int(x) for x in raw_aez_nos]
+            elif raw_aez_nos is not None:
+                aez_nos = [int(raw_aez_nos)]
+            else:
+                aez_nos = None
+
+            raster_dir = request.data.get("raster_dir") or None
+            effective_roi_path = roi_path if roi_path is not None else roi
+
+            # Fast preflight check: ensures local LULC v4 + local AEZ NDVI
+            # GeoTIFF/shards exist before queueing a background Celery task.
+            check_local_ndvi_inputs(
+                state=state,
+                district=district,
+                block=block,
+                roi_path=effective_roi_path,
+                asset_suffix=asset_suffix,
+                start_year=start_year,
+                end_year=end_year,
+                aez_nos=aez_nos,
+                raster_dir=raster_dir,
+            )
+
+            task_kwargs = {
                 "state": state,
                 "district": district,
                 "block": block,
                 "start_year": start_year,
                 "end_year": end_year,
                 "gee_account_id": gee_account_id,
+                "roi_path": effective_roi_path,
+                "asset_suffix": asset_suffix,
+                "aez_nos": aez_nos,
+                "raster_dir": raster_dir,
+            }
+        else:
+            mws_count = int(request.data.get("mws_count") or 150)
+            chunk_size = int(request.data.get("chunk_size") or 100)
+            task_kwargs = {
+                "state": state,
+                "district": district,
+                "block": block,
+                "roi": roi,
+                "asset_suffix": asset_suffix,
+                "asset_folder_list": asset_folder_list,
+                "start_year": start_year,
+                "end_year": end_year,
+                "gee_account_id": gee_account_id,
                 "mws_count": mws_count,
                 "chunk_size": chunk_size,
-            },
-            queue="nrm",
-        )
+            }
+
+        result = task.apply_async(kwargs=task_kwargs, queue="nrm")
         return Response(
-            {"Success": "Successfully initiated generate_ndvi_timeseries"},
+            {
+                "Success": "Successfully initiated generate_ndvi_timeseries",
+                "task_id": getattr(result, "id", None),
+                "compute": compute,
+                "start_year": start_year,
+                "end_year": end_year,
+            },
             status=status.HTTP_200_OK,
         )
+    except (ValueError, FileNotFoundError) as e:
+        logger.warning("Invalid request in generate_ndvi_timeseries api: %s", e)
+        return Response({"Exception": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("Exception in generate_ndvi_timeseries api")
-        return Response({"Exception": e}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(
+            {"Exception": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
 
 
 @api_view(["POST"])

@@ -419,6 +419,13 @@ base_layers:
               local_path: "{DATA_DIR}/base_layers/on_demand/forest_additionality/"
               source: ""
               type: file
+
+            - name: generate_ndvi_timeseries
+              aliases:
+                  - ndvi_timeseries
+              local_path: "{DATA_DIR}/base_layers/on_demand/ndvi_timeseries/"
+              source: ""
+              type: directory
         gee_only:
             - name: fes_clart_layer
               local_path: "{DATA_DIR}/base_layers/on_demand/fes_clart_layer/"
@@ -427,11 +434,6 @@ base_layers:
 
             - name: generate_clart
               local_path: "{DATA_DIR}/base_layers/on_demand/clart/"
-              source: ""
-              type: file
-
-            - name: generate_ndvi_timeseries
-              local_path: "{DATA_DIR}/base_layers/on_demand/ndvi_timeseries/"
               source: ""
               type: file
 
@@ -955,4 +957,19 @@ derived_layers:
       local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/hazards/high_wind_rt_re/{filename}"
       geoserver_workspace: high_wind_rt_re
       geoserver_layer: "{district}_{block}_high_wind_rt_re"
+      layer_type: vector
+
+    - name: generate_ndvi_timeseries
+      aliases:
+          - ndvi_timeseries
+      params:
+          [
+              crop,
+              tree,
+              shrub,
+          ]
+      filename: "ndvi_timeseries_{district}_{block}_{veg_type}.gpkg"
+      local_path: "{DATA_DIR}/layers/{state}/{district}/{block}/ndvi_timeseries_local/{filename}"
+      geoserver_workspace: ndvi_timeseries
+      geoserver_layer: "ndvi_timeseries_{district}_{block}_{veg_type}"
       layer_type: vector
