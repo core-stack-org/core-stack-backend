@@ -27,25 +27,45 @@ def test_ST1_stages_in_run_order(names):
     assert pipeline.stage_list(",".join(names)) == oracle.stage_list(names)
 
 
-@to_write
 @given(names=S.stage_names(with_unknown=True))
 def test_ST2_unknown_stage_refused(names):
-    """ST2. ValueError whose message lists the unknown names (sorted, lower case) and the available stages; nothing is returned for a partly valid list.
+    """ST2. ValueError whose message lists the unknown names (sorted, lower case) and the available stages in run order; nothing is returned for a partly
+    valid list, whether the names come as a list or as one comma-separated string. (The oracle returns None for the same lists.)
     Also covered here (by the exact comparison or a pinned example):
     - ST3: stage_list([]), stage_list(''), stage_list(' , ') are []; (run_pipeline reads an empty value as 'all' because it tests `if stages`).
     """
+    unknown = sorted({n.strip().lower() for n in names if n.strip()} - set(oracle.STAGES))
+    assert unknown and oracle.stage_list(names) is None
+    for value in (names, ",".join(names)):
+        with pytest.raises(ValueError) as error:
+            pipeline.stage_list(value)
+        message = str(error.value)
+        assert all(name in message for name in unknown + oracle.STAGES)
+        assert [message.index(name) for name in unknown] == sorted(message.index(name) for name in unknown)
+    assert pipeline.stage_list([]) == pipeline.stage_list("") == pipeline.stage_list(" , ") == []
 
 
-@to_write
 def test_ST4_order_follows_inputs():
     """ST4. STAGES == [rain, cropland, vegetation, mai, classify, mws]; classify comes after the four stages whose outputs it reads (status.STAGE_INPUTS
     of classify = the inputs of all four) and mws after classify; STAGE_INPUTS has exactly the keys of STAGES."""
+    assert pipeline.STAGES == oracle.STAGES == ["rain", "cropland", "vegetation", "mai", "classify", "mws"]
+    assert set(status.STAGE_INPUTS) == set(pipeline.STAGES)
+    earlier = pipeline.STAGES[:4]
+    assert status.STAGE_INPUTS["classify"] == set().union(*(status.STAGE_INPUTS[s] for s in earlier))
+    assert status.STAGE_INPUTS["mws"] == status.STAGE_INPUTS["classify"]
+    assert all(pipeline.STAGES.index(s) < pipeline.STAGES.index("classify") < pipeline.STAGES.index("mws") for s in earlier)
 
 
-@to_write
 def test_ST5_rerun_within_stages():
     """ST5. run_pipeline(stages='rain', rerun_stages='mws') raises ValueError naming mws, before anything is deleted or locked (files of mws for the
-    seasons still exist afterwards)."""
+    seasons still exist afterwards, and there is no lock file and no status file)."""
+    with plumbing_world() as w:
+        files = [f for season in (2022, 2023) for f in w.put_season_outputs("mws", season)]
+        for rerun in ("mws", "mws,rain", "classify, mws"):
+            with pytest.raises(ValueError, match="mws"):
+                pipeline.run_pipeline(seasons=[2022, 2023], stages="rain", rerun_stages=rerun, data_dir=w.data_dir, lulc_dir=w.data_dir / "lulc")
+        assert all(f.is_file() for f in files)
+        assert not w.paths.lock_file.exists() and not w.paths.status_file.exists()
 
 
 @to_write

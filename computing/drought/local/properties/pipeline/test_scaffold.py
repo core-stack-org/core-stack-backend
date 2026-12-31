@@ -1,6 +1,5 @@
 """Checks that the scaffolding itself works, so a failing property test points at the code and not at the helpers.
 These run (they are not marked to_write)."""
-import math
 
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
