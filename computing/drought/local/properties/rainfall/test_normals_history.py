@@ -28,7 +28,7 @@ def deviation_w19(world):
 # A written example, to set the pattern: the deviation is against the mean of the years before the season, and adding a later year changes nothing.
 @SLOW
 @given(past=st.lists(st.integers(0, 60), min_size=4, max_size=4), season_rain=st.integers(0, 60), later=st.integers(0, 500))
-def test_NH1_only_earlier_years_are_normals(past, season_rain, later):
+def test_NH1_normals_use_past_years(past, season_rain, later):
     """NH1. Weekly rain is constant over the weeks of a year: past years 1981-1984 get `past`, the season `season_rain`. The deviation of window 19 is
     (season - mean(past)) / mean(past) x 100, stored rounded (within half a step), and missing where the mean is 0. Then the season file is removed, a weekly file of 1986 with
     `later` mm is put there, and run again: the season's bands are exactly the same."""
@@ -53,7 +53,7 @@ def test_NH1_only_earlier_years_are_normals(past, season_rain, later):
 
 
 @to_write
-def test_NH2_normals_are_past_weekly_means():
+def test_NH2_normals_are_means():
     """NH2. rain_normal_years(Y) == (1981, Y - 1) for every season; the file's rain_normal_years tag is '1981-<Y-1>' and its spi tag names the same years; the summary's
     normal_years agrees. rain_normal_years(1981) is the empty range (calendar YR5).
     Also covered here (by the exact comparison or a pinned example):

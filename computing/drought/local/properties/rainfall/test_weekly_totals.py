@@ -43,7 +43,7 @@ def test_WT1_week_is_sum_of_its_days(year, seed):
 
 
 @to_write
-def test_WT3_leap_year_and_partial_year_edges():
+def test_WT3_leap_partial_missing():
     """WT3. Put 1 mm on 29 Feb 2020 only: week 9 of 2020 is 1 and no other week is; put 1 mm on every day: week 9 is 8 mm in 2020 and 7 mm in 2019, week 52 is
     8 mm in both, every other week 7 mm.
     Also covered here (by the exact comparison or a pinned example):

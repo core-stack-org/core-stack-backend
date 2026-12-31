@@ -19,14 +19,14 @@ SLOW = settings(max_examples=15, deadline=None, suppress_health_check=list(Healt
 
 @SLOW
 @given(case=S.daily_year(missing=True))
-def test_daily_years_have_all_days_some_missing(case):
+def test_daily_years_have_all_days(case):
     year, daily = case
     assert daily.shape[0] == (366 if year % 4 == 0 else 365) and daily.dtype == np.float32
 
 
 @SLOW
 @given(totals=S.window_totals_by_year())
-def test_window_totals_shape_and_sign(totals):
+def test_window_totals_shape(totals):
     assert totals.ndim == 2 and (totals >= 0).all()
 
 
@@ -45,33 +45,33 @@ def test_past_weekly_has_52_weeks(past):
 
 # ---- the oracle ------------------------------------------------------------------------------------------------------------
 
-def test_oracle_weeks_cover_each_day_once():
+def test_oracle_weeks_cover_days():
     for year in (2019, 2020, 2100, 2000):
         days = [d for week in range(1, 53) for d in oracle.week_days(year, week)]
         assert len(days) == len(set(days)) == (366 if year % 4 == 0 and (year % 100 or year % 400 == 0) else 365)
     assert len(oracle.week_days(2020, 9)) == 8 and len(oracle.week_days(2019, 9)) == 7 and len(oracle.week_days(2019, 52)) == 8
 
 
-def test_oracle_missing_day_blanks_week():
+def test_oracle_missing_day():
     daily = {d: 1.0 for week in range(1, 53) for d in oracle.week_days(2019, week)}
     daily[dt.date(2019, 3, 1)] = math.nan
     totals = oracle.weekly_totals(daily, 2019)
     assert math.isnan(totals[9]) and totals[8] == 7.0 and totals[52] == 8.0
 
 
-def test_oracle_stored_forms_round_and_clip():
+def test_oracle_stored_forms():
     assert oracle.stored_percent(2.5) == 2 and oracle.stored_percent(3.5) == 4 and oracle.stored_percent(math.nan) == -32768
     assert oracle.stored_percent(1e9) == 32767 and oracle.stored_spi(-1.5004) == -150 and oracle.stored_spi(math.nan) == -32768
 
 
-def test_oracle_spi_of_median_is_zero():
+def test_oracle_median_spi_zero():
     from scipy import stats
     assert oracle.spi(float(stats.gamma.ppf(0.5, 2.0, scale=20.0)), 2.0, 20.0, 0.0) == pytest.approx(0.0, abs=1e-9)
 
 
 # ---- the world ------------------------------------------------------------------------------------------------------------
 
-def test_world_reads_back_with_fixed_onset():
+def test_world_and_fake_onset_work():
     with rain_world() as w:
         w.put_marker()
         w.put_day(dt.date(1985, 1, 1), np.full((ROWS, COLS), 2.5))

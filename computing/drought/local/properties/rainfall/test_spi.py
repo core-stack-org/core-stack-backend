@@ -9,12 +9,10 @@ import math
 
 import numpy as np
 import pytest
-from hypothesis import given, settings, strategies as st
-from scipy import stats
+from hypothesis import example, given
 
 from computing.drought.local import rainfall as rf
 from computing.drought.local.properties.rainfall import oracle, strategies as S
-from computing.drought.local.properties.scaffold import to_write
 
 
 # A written example, to set the pattern: the code agrees with the plain restatement.
@@ -26,7 +24,14 @@ def test_SP1_spi_matches_oracle(fit, total):
     assert got == pytest.approx(oracle.spi(total, alpha, beta, zero), abs=1e-9)
 
 
-@to_write
-@given(fit=S.FITS)
-def test_SP7_missing_input_gives_nan_spi(fit):
-    """SP7. spi(NaN, ...) is NaN; spi(total, NaN, NaN, z) is NaN; rules.rain_trigger with that SPI (no dry spell, deviation fine) is False."""
+@example(fit=(2.0, 20.0, 0.1), total=0.0)
+@given(fit=S.FITS, total=S.TOTALS)
+def test_SP7_missing_input_is_nan(fit, total):
+    """SP7. A missing total or a missing fit (alpha NaN, as for a pixel with no fit) gives a missing SPI, never a number: spi(NaN, alpha, beta, z) and
+    spi(total, NaN, NaN, z) are NaN, also for a total of 0 (where the zero share alone would give a number) and in the same call as a pixel that does have an SPI,
+    which stays a number. (That a missing SPI never fires the rain trigger is RT5 in the rules folder.)"""
+    alpha, beta, zero = fit
+    nan = math.nan
+    got = rf.spi(np.array([total, nan, total, nan]), np.array([alpha, alpha, nan, nan]), np.array([beta, beta, nan, nan]), np.full(4, zero))
+    assert math.isfinite(got[0])
+    assert np.isnan(got[1:]).all()

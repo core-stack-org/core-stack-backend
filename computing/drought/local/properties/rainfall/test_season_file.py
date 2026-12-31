@@ -66,7 +66,7 @@ def test_SN3_trigger_at_the_limits():
 
 
 @to_write
-def test_SN7_onset_bands_and_missing_cells():
+def test_SN7_onset_bands_off_land():
     """SN7. onset_week = the onset's week (int16) on land and 0 off land; onset_day_of_year and onset_earliest_day are to_int16 of the onset's day/earliest; onset_source, onset_region as in the onset;
     (fake_onset week=22, day=141: stored 22, 141).
     Also covered here (by the exact comparison or a pinned example):

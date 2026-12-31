@@ -20,7 +20,7 @@ from computing.drought.local.store import band_names, read_tags
 
 
 # A written example, to set the pattern: the file has what compute_weekly gives, named week_01 .. week_52, tagged with year, last week and units.
-def test_WF1_file_holds_named_tagged_weeks():
+def test_WF1_file_weeks_and_tags():
     """WF1. After ensure_weekly(paths, [1985], workers=1) on a year of 1 mm days: weekly/1985.tif has 52 bands named week_01..week_52, values 7 (8 in week 52), tags year
     1985, last_week 52, units mm; read_weekly equals compute_weekly."""
     with rain_world() as w:
@@ -37,7 +37,7 @@ def test_WF1_file_holds_named_tagged_weeks():
 
 
 @to_write
-def test_WF2_only_needed_years_are_made():
+def test_WF2_only_needed_years():
     """WF2. put_weekly(1985, array, last_week=52); ensure_weekly([1985]) leaves the file as it is (same bytes/mtime) and needs no daily files (none exist).
     Also covered here (by the exact comparison or a pinned example):
     - File with last_week 43 and ensure_weekly(..., last_week=52): rewritten with tag last_week 52; with last_week 52 on disk and 43 asked: kept.
@@ -47,7 +47,7 @@ def test_WF2_only_needed_years_are_made():
 
 
 @to_write
-def test_WF6_grid_nodata_and_readback():
+def test_WF6_grid_and_readback():
     """WF6. The file's transform and shape are those of chirps_grid(paths) (the 1 January 1981 file); NaN is its nodata; reading gives NaN where the stored value is NaN.
     Also covered here (by the exact comparison or a pinned example):
     - put_weekly(year, array) then read_weekly: equal (float32) including NaN positions.

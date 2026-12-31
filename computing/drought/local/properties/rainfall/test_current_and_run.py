@@ -43,7 +43,7 @@ def test_CR1_run_then_current_skips():
 
 @to_write
 @pytest.mark.parametrize("tag", ["rain_normal_years", "onset_rule", "onset_settings"])
-def test_CR2_changed_tag_is_not_current(tag):
+def test_CR2_changed_tag_reruns(tag):
     """CR2. Rewrite one of the three tags of a made season file (write_stack with the same bands and a changed tag): season_is_current is False and run makes it again; with all three as they should be: True.
     Also covered here (by the exact comparison or a pinned example):
     - No file: False. (Observation: a file that is not a raster raises from read_tags instead of returning False: pin or ask.)
@@ -65,5 +65,5 @@ def test_CR7_onset_inputs_made_once():
 
 
 @to_write
-def test_CR8_failure_leaves_no_half_file():
+def test_CR8_no_half_written_file():
     """CR8. The onset raises for the second of two seasons: the first season's file is complete and current, the second's file does not exist (writes go through <name>.tmp)."""
