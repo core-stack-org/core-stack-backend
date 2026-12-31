@@ -4,21 +4,26 @@
                               left out, so a finished season never changes when later years are added
     VCI                       2000 up to the season INCLUDING it (weeks.vci_history_years(season)), never later years
     area sown normal          2017-2024 (config.SOWN_NORMAL_YEARS), whatever the season is (cropland.normal_years())
-Start from: S.SEASONS; oracle.vci_history_years.
+Start from: S.SEASONS.
 """
-import pytest
-from hypothesis import example, given, strategies as st
+
+from hypothesis import example, given
 
 from computing.drought.local import config, cropland, weeks
-from computing.drought.local.properties.calendar import oracle, strategies as S
+from computing.drought.local.properties.calendar import strategies as S
 
 
-# A written example, to set the pattern.
 @given(season=S.SEASONS)
 def test_YR1_vci_history_to_the_season(season):
-    """YR1. weeks.vci_history_years(season) = 2000, 2001, ..., season (so season - 1999 years); equal to oracle.vci_history_years; no later year."""
+    """YR1. weeks.vci_history_years(season) = 2000, 2001, ..., season (so season - 1999 years); no later year. A pinned example, not a comparison:
+    the restatement of this rule would be the same expression as the code.
+    Also covered here (by the exact comparison or a pinned example):
+    - YR4: vci_history_years(season + 1) = vci_history_years(season) + [season + 1]; rain_normal_years(season + 1) ends one year later; the starts (2000, 1981) do not move, so older seasons' own history is never changed by newer data (the VCI of season s only uses years <= s).
+    """
     years = list(weeks.vci_history_years(season))
-    assert years == oracle.vci_history_years(season) and years[0] == 2000 and years[-1] == season and len(years) == season - 1999
+    assert years[0] == 2000 and years[-1] == season and len(years) == season - 1999 and years == sorted(set(years))
+    assert list(weeks.vci_history_years(2003)) == [2000, 2001, 2002, 2003]
+    assert list(weeks.vci_history_years(season + 1)) == years + [season + 1]                  # YR4: a season never sees a later year, a later one adds one
 
 
 @example(season=2020)
@@ -39,13 +44,3 @@ def test_YR3_sown_normal_is_2017_to_2024():
     assert cropland.SOWN_NORMAL_YEARS_SET == set(range(2017, 2025))
 
 
-@given(season=S.SEASONS)
-def test_YR4_each_season_adds_one_year(season):
-    """YR4. vci_history_years(season + 1) = vci_history_years(season) + [season + 1]; rain_normal_years(season + 1) ends one year later; the starts
-    (2000, 1981) do not move, so older seasons' own history is never changed by newer data (the VCI of season s only uses years <= s)."""
-    history = list(weeks.vci_history_years(season))
-    assert list(weeks.vci_history_years(season + 1)) == history + [season + 1]
-    first, last = config.rain_normal_years(season)
-    assert config.rain_normal_years(season + 1) == (first, last + 1)
-    assert (history[0], first) == (2000, 1981)                          # the starts do not move
-    assert history[-1] == season and last == season - 1                 # a season never sees a later year

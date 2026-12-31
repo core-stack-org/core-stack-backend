@@ -46,12 +46,9 @@ def test_the_oracle_knows_the_odd_weeks_and_the_century_leap_rule():
         assert oracle.week_table(year)[51] == (dt.date(year, 12, 24), dt.date(year, 12, 31))
 
 
-def test_the_oracle_windows_and_the_windows_containing_a_week():
+def test_the_oracle_windows():
     assert oracle.window_dates(2020, 19) == (dt.date(2020, 5, 7), dt.date(2020, 6, 3))
     assert oracle.window_dates(2020, 49) == (dt.date(2020, 12, 3), dt.date(2020, 12, 31))               # 29 days: week 52 has 8
-    assert [len(oracle.windows_containing(w)) for w in range(19, 44)] == [1, 2, 3] + [4] * 19 + [3, 2, 1]
-    assert oracle.season_window_starts(25) == list(range(25, 41)) and oracle.season_window_starts(41) == []
-    assert oracle.season_window_starts(10) == list(range(19, 41))
 
 
 def test_the_oracle_counts_composites_by_looking_at_the_days():
@@ -61,7 +58,6 @@ def test_the_oracle_counts_composites_by_looking_at_the_days():
     assert abs(sum(shares.values()) - 3.5) < 1e-12                                                 # 28 days / 8
     assert len(oracle.vci_composites(first, last)) in (3, 4) and len(shares) in (4, 5)
     assert len(oracle.season_composites(2020)) == 23 == len(oracle.season_composites(2019))
-    assert oracle.vci_history_years(2003) == [2000, 2001, 2002, 2003]
 
 
 @given(case=S.date_ranges())

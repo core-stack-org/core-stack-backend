@@ -22,12 +22,16 @@ YEARS_TO_CHECK = [1900, 1999, 2000, 2001, 2019, 2020, 2021, 2024, 2025, 2100]
 @pytest.mark.parametrize("year", YEARS_TO_CHECK)
 def test_WE1_the_52_weeks_tile_the_year(year):
     """WE1. Week 1 starts on 1 January, week 52 ends on 31 December, each week starts the day after the one before ends, every day of the
-    year is in exactly one week (365 or 366 days in all), and the dates are those of oracle.week_table."""
+    year is in exactly one week (365 or 366 days in all), and the dates are those of oracle.week_table; weeks.week_of equals oracle.week_of on every day of the year."""
     table = [(weeks.week_start(year, w), weeks.week_end(year, w)) for w in range(1, 53)]
     assert table == oracle.week_table(year)
     assert table[0][0] == dt.date(year, 1, 1) and table[-1][1] == dt.date(year, 12, 31)
     assert all(b[0] == a[1] + dt.timedelta(days=1) for a, b in zip(table, table[1:]))
     assert sum((last - first).days + 1 for first, last in table) == (366 if oracle.is_leap(year) else 365)
+    day = dt.date(year, 1, 1)                                  # week_of agrees with the oracle on every day of the year
+    while day.year == year:
+        assert weeks.week_of(day) == oracle.week_of(day), day
+        day += dt.timedelta(days=1)
 
 
 # (month, day, week): the days either side of each place where the week count is not simply "7 days a week". Exact dates, not random ones:

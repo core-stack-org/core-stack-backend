@@ -52,53 +52,56 @@ def test_CP2_days_inside(case, shift, length):
                 + weeks.days_inside(c_first, c_last, middle + dt.timedelta(days=1), w_last)) == inside
 
 
-@given(case=S.season_windows(), rng=S.date_ranges())
-def test_CP3_shares_match_the_day_count(case, rng):
+def near(first, last):
+    """The composites (first day, last day) of the years a date range touches."""
+    return [c for year in range(first.year, last.year + 1) for c in oracle.composites(year)]
+
+
+@given(case=S.season_windows(), rng=S.date_ranges(), year=S.YEARS)
+def test_CP3_shares_match_the_day_count(case, rng, year):
     """CP3. weeks.mai_weights(first, last) equals oracle.composite_share_in_window(first, last) (same keys, same shares), for the season's windows
-    (first, last from weeks.window_dates) and for any date range."""
-    first, last = weeks.window_dates(*case)
-    assert weeks.mai_weights(first, last) == oracle.composite_share_in_window(first, last)
-    assert weeks.mai_weights(*rng) == oracle.composite_share_in_window(*rng)
-
-
-@given(case=S.date_ranges())
-def test_CP4_shares_are_in_0_to_1(case):
-    """CP4. 0 < share <= 1; keys are composite start dates; a composite with no day in the window has no entry; one wholly inside has share 1."""
-    first, last = case
-    shares = weeks.mai_weights(first, last)
-    near = oracle.composites_near(first, last)
-    assert all(0 < share <= 1 for share in shares.values())
-    assert set(shares) <= {c_first for c_first, _ in near}
-    for c_first, c_last in near:
-        inside = oracle.days_inside(c_first, c_last, first, last)
-        assert (c_first in shares) == (inside > 0)
-        if inside == (c_last - c_first).days + 1:
-            assert shares[c_first] == 1
-
-
-@given(case=S.date_ranges())
-def test_CP5_shares_cover_every_day_once(case):
-    """CP5. The sum over composites of share x the composite's length = the number of days of the window, also for a window across 31 December.
-    For a season window (28 days): the shares add to 28 / 8 = 3.5 and there are 4 or 5 of them."""
-    first, last = case
-    length = {c_first: (c_last - c_first).days + 1 for c_first, c_last in oracle.composites_near(first, last)}
-    shares = weeks.mai_weights(first, last)
-    assert sum(share * length[c] for c, share in shares.items()) == pytest.approx((last - first).days + 1)
-
-
-@given(case=S.season_windows())
-def test_CP5b_season_window_shares_add_to_3_5(case):
-    """CP5 (season windows). 28 days / 8 = 3.5, over 4 or 5 composites."""
-    shares = weeks.mai_weights(*weeks.window_dates(*case))
+    (first, last from weeks.window_dates) and for any date range.
+    Also covered here (by the exact comparison or a pinned example):
+    - CP4: 0 < share <= 1; keys are composite start dates; a composite with no day in the window has no entry; one wholly inside has share 1.
+    - CP5: The sum over composites of share x the composite's length = the number of days of the window, also for a window across 31 December. For a season window (28 days): the shares add to 28 / 8 = 3.5 and there are 4 or 5 of them.
+    - CP5b: CP5 (season windows). 28 days / 8 = 3.5, over 4 or 5 composites.
+    - CP11: mai_weights and vci_composites of 20 December .. 10 January of the next year include composites of both years, with shares adding to the window's days / 8 (for the last composite of the year, its own length: CP12). The season's windows never need this; the function is general.
+    """
+    window = weeks.window_dates(*case)
+    for first, last in (window, rng):
+        shares = weeks.mai_weights(first, last)
+        assert shares == oracle.composite_share_in_window(first, last)
+        length = {c_first: (c_last - c_first).days + 1 for c_first, c_last in near(first, last)}
+        assert all(0 < share <= 1 for share in shares.values()) and set(shares) <= set(length)                         # CP4
+        for c_first, c_last in near(first, last):
+            inside = oracle.days_inside(c_first, c_last, first, last)
+            assert (c_first in shares) == (inside > 0)
+            if inside == length[c_first]:
+                assert shares[c_first] == 1
+        assert sum(share * length[c] for c, share in shares.items()) == pytest.approx((last - first).days + 1)         # CP5
+    shares = weeks.mai_weights(*window)                                                                                 # CP5b
     assert sum(shares.values()) == pytest.approx(3.5) and len(shares) in (4, 5)
+    first, last = dt.date(year, 12, 20), dt.date(year + 1, 1, 10)                                                       # CP11
+    shares, used = weeks.mai_weights(first, last), weeks.vci_composites(first, last)
+    assert {c.year for c in shares} == {year, year + 1} and {c.year for c in used} == {year, year + 1}
+    length = {c_first: (c_last - c_first).days + 1 for c_first, c_last in near(first, last)}
+    assert sum(share * length[c] for c, share in shares.items()) == pytest.approx(22)         # 12 days in December, 10 in January
+
 
 
 @given(case=S.season_windows())
 def test_CP6_vci_needs_four_days(case):
-    """CP6. weeks.vci_composites equals oracle.vci_composites (those with >= 4 days inside); a 28-day season window gives 3 or 4 of them."""
+    """CP6. weeks.vci_composites equals oracle.vci_composites (those with >= 4 days inside); a 28-day season window gives 3 or 4 of them.
+    Also covered here (by the exact comparison or a pinned example):
+    - CP8: set(vci_composites) <= set(mai_weights); both lists are in date order and have no duplicates. The MAI uses 0 or 2 more composites than the VCI (measured on the real code over 1981-2040: 4 shares and 4 for VCI, or 5 shares and 3 for VCI), not 1 or 2: a 5-share window has two partly-covered composites at its edges, neither of which has 4 days inside.
+    """
     first, last = weeks.window_dates(*case)
     used = weeks.vci_composites(first, last)
     assert used == oracle.vci_composites(first, last) and len(used) in (3, 4)
+    shares = list(weeks.mai_weights(first, last))                                              # CP8
+    assert set(used) <= set(shares)
+    assert shares == sorted(set(shares)) and used == sorted(set(used))
+    assert len(shares) - len(used) in (0, 2)
 
 
 @pytest.mark.parametrize("year", [2019, 2020, 2021])
@@ -112,18 +115,6 @@ def test_CP7_four_days_counts_three_does_not(year):
     assert start not in weeks.vci_composites(start + 5 * day, start + 5 * day + far)   # its last 3 days inside
     assert start in weeks.vci_composites(start - far, start + 3 * day)                 # its first 4 days inside
     assert start not in weeks.vci_composites(start - far, start + 2 * day)             # its first 3 days inside
-
-
-@given(case=S.season_windows())
-def test_CP8_vci_composites_within_mai_composites(case):
-    """CP8. set(vci_composites) <= set(mai_weights); both lists are in date order and have no duplicates. The MAI uses 0 or 2 more composites than
-    the VCI (measured on the real code over 1981-2040: 4 shares and 4 for VCI, or 5 shares and 3 for VCI), not 1 or 2: a 5-share window has two
-    partly-covered composites at its edges, neither of which has 4 days inside."""
-    first, last = weeks.window_dates(*case)
-    shares, used = list(weeks.mai_weights(first, last)), weeks.vci_composites(first, last)
-    assert set(used) <= set(shares)
-    assert shares == sorted(set(shares)) and used == sorted(set(used))
-    assert len(shares) - len(used) in (0, 2)
 
 
 @given(year=S.YEARS)
@@ -147,16 +138,6 @@ def test_CP10_window_composites_within_season_composites(case):
     needed = set(weeks.mai_weights(first, last)) | set(weeks.vci_composites(first, last))
     assert needed <= set(weeks.season_composites(year))
 
-
-@given(year=S.YEARS)
-def test_CP11_across_new_year_uses_both_years(year):
-    """CP11. mai_weights and vci_composites of 20 December .. 10 January of the next year include composites of both years, with shares adding
-    to the window's days / 8 (for the last composite of the year, its own length: CP12). The season's windows never need this; the function is general."""
-    first, last = dt.date(year, 12, 20), dt.date(year + 1, 1, 10)
-    shares, used = weeks.mai_weights(first, last), weeks.vci_composites(first, last)
-    assert {c.year for c in shares} == {year, year + 1} and {c.year for c in used} == {year, year + 1}
-    length = {c_first: (c_last - c_first).days + 1 for c_first, c_last in oracle.composites_near(first, last)}
-    assert sum(share * length[c] for c, share in shares.items()) == pytest.approx(22)         # 12 days in December, 10 in January
 
 
 @pytest.mark.parametrize("year, last_start", [(2019, dt.date(2019, 12, 27)), (2020, dt.date(2020, 12, 26)), (2021, dt.date(2021, 12, 27)),
