@@ -403,6 +403,31 @@ def mws_classes(rain, vci, mai, sown, has_crop):
     return labels[:, 0], summary[:, 0]
 
 
+def window_moisture(groups, et, pet, n):
+    """One window's MAI, ET and PET of each MWS, from the cropland pixels' window ET and PET (stored in 0.1 mm).
+    groups: the MWS of each pixel. MAI is 100 x the sum of ET / the sum of PET over the pixels that have both;
+    ET and PET are the mean over those pixels, in mm. Returns (MAI, ET, PET), each (n,)."""
+    mai = group_ratio(groups, et, pet, n) * 100
+    both = ~np.isnan(et) & ~np.isnan(pet)
+    mean_et = group_mean(groups, np.where(both, et, np.nan), n) / moisture.SUM_SCALE
+    mean_pet = group_mean(groups, np.where(both, pet, np.nan), n) / moisture.SUM_SCALE
+    return mai, mean_et, mean_pet
+
+
+def area_sown(groups, kharif, valid, normal_share, n):
+    """Area sown of each MWS from all its pixels. kharif, valid: this season's kharif and valid cells of each pixel; normal_share:
+    the pixel's average kharif share; groups: the MWS of each pixel. Only pixels with valid cells, a normal and a count are used.
+    The MWS's kharif share is the sum of kharif cells / the sum of valid cells; its usual share the same with the normal
+    (the sum of normal x valid cells / the sum of valid cells). Returns (season share, area sown in % of the usual share), each (n,);
+    area sown is NaN where the usual share is not above 0."""
+    ok = (valid > 0) & ~np.isnan(normal_share) & ~np.isnan(kharif)
+    season_share = group_ratio(groups[ok], kharif[ok], valid[ok], n)
+    usual_share = group_ratio(groups[ok], normal_share[ok] * valid[ok], valid[ok], n)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sown = np.where(usual_share > 0, season_share / usual_share * 100, np.nan)
+    return season_share, sown
+
+
 def _ints(values, present):
     values = np.where(present, values, 0).astype(np.int64).tolist()
     return [v if p else None for v, p in zip(values, present.tolist())]
@@ -632,21 +657,16 @@ def season_layer(paths, season, ws, weights, normals):
     vci = np.stack([group_mean(crop_mws, ws.values(vci_path, f"vci_w{w:02d}", crop), ws.n) for w in WINDOW_STARTS])
     mai, et, pet = [], [], []  # per window; ET and PET in mm, mean over the cropland pixels with both
     for et_name, pet_name in zip(moisture.ET_NAMES, moisture.PET_NAMES):
-        e, p = ws.values(mai_path, et_name, crop), ws.values(mai_path, pet_name, crop)
-        mai.append(group_ratio(crop_mws, e, p, ws.n) * 100)
-        both = ~np.isnan(e) & ~np.isnan(p)
-        et.append(group_mean(crop_mws, np.where(both, e, np.nan), ws.n) / moisture.SUM_SCALE)
-        pet.append(group_mean(crop_mws, np.where(both, p, np.nan), ws.n) / moisture.SUM_SCALE)
+        m, e, p = window_moisture(crop_mws, ws.values(mai_path, et_name, crop), ws.values(mai_path, pet_name, crop), ws.n)
+        mai.append(m)
+        et.append(e)
+        pet.append(p)
     mai, et, pet = np.stack(mai), np.stack(et), np.stack(pet)
 
     share_path = cropland.share_file(paths, season)
     kharif, valid = ws.values(share_path, "kharif_cells"), ws.values(share_path, "valid_cells")
     normal_share = ws.values(cropland.normal_file(paths), "kharif_share_x10000") / 10000
-    ok = (valid > 0) & ~np.isnan(normal_share) & ~np.isnan(kharif)
-    season_share = group_ratio(ws.mws[ok], kharif[ok], valid[ok], ws.n)
-    usual_share = group_ratio(ws.mws[ok], normal_share[ok] * valid[ok], valid[ok], ws.n)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        sown = np.where(usual_share > 0, season_share / usual_share * 100, np.nan)
+    season_share, sown = area_sown(ws.mws, kharif, valid, normal_share, ws.n)
 
     has_crop = np.bincount(crop_mws, minlength=ws.n) > 0
     labels, summary = mws_classes(rain, vci, mai, sown, has_crop)
