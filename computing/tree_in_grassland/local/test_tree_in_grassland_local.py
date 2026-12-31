@@ -287,6 +287,7 @@ class PanIndiaPipelineTests(unittest.TestCase):
             (16, 45),  # -> dense trees (6)
             (16, 50),  # -> dense plantation (13)
             (10, 50),  # persistent tree-in-shrub
+            (10, 15),  # -> nodata (0) in end period (must NOT be counted as tree_loss)
         ]
         for r, c in tree_coords:
             start_base[r, c] = TREE_CLASS
@@ -304,6 +305,7 @@ class PanIndiaPipelineTests(unittest.TestCase):
         end_base[13:20, 48:55] = PLANTATION_CLASS
         end_base[7:13, 47:54] = SHRUB_CLASS
         end_base[10, 50] = TREE_CLASS
+        end_base[10, 15] = 0  # nodata/snow-masked in end period
 
         lulc_dir = tmp / "lulc"
         lulc_dir.mkdir(parents=True, exist_ok=True)
@@ -381,9 +383,11 @@ class PanIndiaPipelineTests(unittest.TestCase):
 
             one_px_ha = row1["tree_in_tree_in_shrub_to_barren_area_in_ha"]
             self.assertGreater(one_px_ha, 0.0)
+            # 11 start tree-in-shrub pixels (9 valid transitions + 1 persistent + 1 end-nodata)
             self.assertAlmostEqual(
-                row1["tree_in_shrubs_trees_area_in_ha"], 10.0 * one_px_ha, places=4
+                row1["tree_in_shrubs_trees_area_in_ha"], 11.0 * one_px_ha, places=4
             )
+            # End-period nodata pixel (10, 15) must NOT be counted as observed tree_loss
             self.assertAlmostEqual(
                 row1["tree_loss_in_tree_in_shrub_area_in_ha"], 9.0 * one_px_ha, places=4
             )
@@ -685,11 +689,11 @@ class PanIndiaPipelineTests(unittest.TestCase):
             def crash_after_three(job):
                 calls["n"] += 1
                 if calls["n"] > 3:
-                    raise RuntimeError("simulated worker restart")
+                    raise KeyboardInterrupt("simulated Ctrl+C / SIGTERM")
                 return real_job(job)
 
             with patch.object(pan_india_mod, "_process_tile_job", crash_after_three):
-                with self.assertRaises(RuntimeError):
+                with self.assertRaises(KeyboardInterrupt):
                     generate_pan_india_tree_in_grassland(output_path=out, **common)
             self.assertTrue(ckpt.exists())
             self.assertFalse(out.exists())

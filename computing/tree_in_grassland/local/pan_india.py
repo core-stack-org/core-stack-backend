@@ -476,7 +476,13 @@ def _read_padded_lulc_window(
 
     data = src.read(1, window=Window(c0, r0, c1 - c0, r1 - r0))
     nodata = src.nodata
-    if np.issubdtype(data.dtype, np.floating):
+    if data.dtype == np.uint8:
+        clean = (
+            np.where(data == nodata, 0, data).astype(np.uint8, copy=False)
+            if nodata not in (None, 0)
+            else data
+        )
+    elif np.issubdtype(data.dtype, np.floating):
         missing = ~np.isfinite(data)
         if nodata is not None and not np.isnan(nodata):
             missing |= data == nodata
@@ -861,6 +867,10 @@ def generate_pan_india_tree_in_grassland(
 
     if tile_size < 16:
         raise ValueError(f"tile_size must be >= 16; got {tile_size}.")
+    if not (0.0 < float(radius_m) < float("inf")):
+        raise ValueError(f"radius_m must be positive and finite; got {radius_m}.")
+    if not (0.0 <= float(threshold) < 1.0):
+        raise ValueError(f"threshold must be in [0, 1); got {threshold}.")
     workers = max(1, int(workers))
     if workers > 1 and _is_daemonic_worker_process():
         logger.warning(
@@ -968,7 +978,7 @@ def generate_pan_india_tree_in_grassland(
         "lulc_version": str(lulc_version),
         "radius_m": float(radius_m),
         "threshold": float(threshold),
-        "geometry_model": "datum_ellipsoid_exact_boundary",
+        "geometry_model": "datum_ellipsoid_exact_boundary_v2",
         "tile_size": int(tile_size),
         "aez_nos": aez_codes,
         "num_mws": num_mws,
@@ -1093,7 +1103,7 @@ def generate_pan_india_tree_in_grassland(
                         _record_tile(*pending_futures.popleft().result())
                 while pending_futures:
                     _record_tile(*pending_futures.popleft().result())
-    except Exception:
+    except BaseException:
         if val_dst is not None:
             val_dst.close()
         if val_tmp_path is not None and val_tmp_path.exists():

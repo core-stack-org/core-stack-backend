@@ -283,11 +283,18 @@ def _group_row_kernel_bands(
 
     bands: list[tuple[int, int, np.ndarray]] = []
     for r0, r1 in zip(starts, stops):
-        kernel = build_circular_kernel(
-            m_per_px_y=float(m_per_px_y[r0]),
-            m_per_px_x=float(m_per_px_x[r0]),
-            radius_m=radius_m,
-        )
+        # Construct the symmetric binary disk directly from max_dx_per_dy[r0]
+        # so band-boundary detection and kernel construction cannot disagree by 1 ULP.
+        row_max_dx = max_dx_per_dy[r0]
+        valid_dy = np.flatnonzero(row_max_dx >= 0)
+        if len(valid_dy) == 0:
+            kernel = np.zeros((1, 1), dtype=np.uint8)
+        else:
+            ry = int(valid_dy[-1])
+            rx = int(row_max_dx[: ry + 1].max())
+            dy_abs = np.abs(np.arange(-ry, ry + 1, dtype=np.int32))
+            dx_abs = np.abs(np.arange(-rx, rx + 1, dtype=np.int32))
+            kernel = (dx_abs[None, :] <= row_max_dx[dy_abs][:, None]).astype(np.uint8)
         bands.append((r0, r1, kernel))
     return bands
 
@@ -500,6 +507,10 @@ def compute_pixel_area_grid(transform, height: int, width: int, crs) -> np.ndarr
 
     pixel_area = abs(transform.a * transform.e)
     return np.full((height, width), pixel_area, dtype=np.float64)
+
+
+def _is_valid_lulc(lulc: np.ndarray) -> np.ndarray:
+    return (lulc >= BUILT_CLASS) & (lulc <= PLANTATION_CLASS)
 
 
 def _is_crop(lulc: np.ndarray) -> np.ndarray:
@@ -726,7 +737,9 @@ def compute_mws_zonal_sums_for_tile(
             continue
 
         row_out[3] = float(weights[tree_in_shrub].sum())
-        tree_loss = tree_in_shrub & (ce == 0)
+        # Require a valid observed end-period LULC class (1..13) so nodata/snow-masked
+        # pixels (e.g. High Himalayas where lulc_end == 0) are not counted as tree loss.
+        tree_loss = tree_in_shrub & (ce == 0) & _is_valid_lulc(le)
         if not np.any(tree_loss):
             continue
 
@@ -759,7 +772,7 @@ def build_validation_bands(
         3: transition    (0 none, 1 barren, 2 built, 3 crops, 4 water, 5 shrub, 6 tree)
         4: tree_loss     (0 or 1)
     """
-    tree_loss = (context_start == 1) & (context_end == 0)
+    tree_loss = (context_start == 1) & (context_end == 0) & _is_valid_lulc(lulc_end)
     transition = np.zeros(lulc_end.shape, dtype=np.uint8)
     if np.any(tree_loss):
         transition[tree_loss & (lulc_end == BARREN_CLASS)] = 1
