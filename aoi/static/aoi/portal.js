@@ -12,7 +12,7 @@
   };
   const CATEGORY_ORDER = ["land", "terrain", "soil", "water", "forest", "climate", "socio-economic", "other"];
   const view = document.getElementById("view");
-  const state = { me: null, projects: [], aois: [], publicAois: [], datasetsPromise: null, pollTimer: null };
+  const state = { me: null, projects: [], aois: [], publicAois: [], datasetsPromise: null, guidePromise: null, pollTimer: null };
 
   // --- DOM ---------------------------------------------------------------------
   function el(tag, attrs, ...children) {
@@ -191,7 +191,7 @@
     const page = parts[0] || "home";
     setActiveNav(page === "aoi" ? "home" : page);
     if (page === "aoi" && parts[1]) return showAoi(parts[1]);
-    if (page === "api") return showApiGuide();
+    if (page === "api") return showApiGuide(parts[1]);
     if (!state.me) return showLanding();
     if (page === "keys") return showKeys();
     return showHome();
@@ -856,15 +856,15 @@
     const base = `${location.origin}${API}/aois/${aoi.uid}`;
     const lines = [
       `# This AOI's values (data=, fields=, years=, compact= as in get_tehsil_data)`,
-      `curl -H "X-API-Key: $CORESTACK_KEY" "${base}/data/?data=lulc_vector,terrain&compact=true"`,
+      `curl -H "X-API-Key: $AOI_KEY" "${base}/data/?data=lulc_vector,terrain&compact=true"`,
       ``,
       `# Files of this AOI, each with its download_url`,
-      `curl -H "X-API-Key: $CORESTACK_KEY" ${base}/layers/`,
+      `curl -H "X-API-Key: $AOI_KEY" ${base}/layers/`,
       ``,
       `# Everything as one zip`,
-      `curl -H "X-API-Key: $CORESTACK_KEY" -o ${aoi.uid}.zip ${base}/download/`,
+      `curl -H "X-API-Key: $AOI_KEY" -o ${aoi.uid}.zip ${base}/download/`,
     ];
-    if (layers.excel_url) lines.push("", "# The Excel summary", `curl -H "X-API-Key: $CORESTACK_KEY" -o ${aoi.uid}.xlsx ${layers.excel_url}`);
+    if (layers.excel_url) lines.push("", "# The Excel summary", `curl -H "X-API-Key: $AOI_KEY" -o ${aoi.uid}.xlsx ${layers.excel_url}`);
     const text = lines.join("\n");
     const snippet = el("pre", { class: "snippet" }, text);
     return el("section", { class: "card stack" },
@@ -872,7 +872,8 @@
       el("p", { class: "muted small" },
         "Every Download link above is a plain URL: it works in this browser while you are signed in",
         aoi.visibility === "public" ? ", and for anyone, since this AOI is public" : "",
-        ". Scripts send an API key (", el("a", { href: "#/keys" }, "API keys"), ") in the X-API-Key header."),
+        ". Scripts send an API key (", el("a", { href: "#/keys" }, "API keys"), ") in the X-API-Key header. All calls and their parameters are in the ",
+        el("a", { href: "#/api" }, "API guide"), "."),
       snippet);
   }
 
@@ -935,45 +936,204 @@
   }
 
   // --- API guide ---------------------------------------------------------------------------
-  function showApiGuide() {
-    const base = `${location.origin}${API}`;
-    const block = (text) => el("pre", {}, text);
-    const endpoints = [
-      ["GET", "/datasets/", "Datasets this server can compute, with their years"],
-      ["POST", "/aois/", "Register an AOI and start computing (file or geometry, name, datasets, start_year, end_year, visibility, project)"],
-      ["GET", "/aois/", "Two lists: my_aois (yours, private and public, and your projects') and public_aois (everyone else's public ones)"],
-      ["GET", "/aois/{uid}/", "One AOI: area, villages and watersheds it overlaps, geometry"],
-      ["GET", "/aois/{uid}/status/", "The latest run and each step's state"],
-      ["GET", "/aois/{uid}/data/", "The AOI's values, as get_tehsil_data gives a tehsil's (data, fields, years, compact)"],
-      ["GET", "/aois/{uid}/timeseries/", "Fortnightly precipitation, ET, runoff, ΔG and G (fields)"],
-      ["GET", "/aois/{uid}/layers/", "Output files with download links"],
-      ["POST", "/aois/{uid}/refresh/", "Compute again (optionally other datasets or years)"],
-      ["PATCH", "/aois/{uid}/", "Rename, or change visibility"],
-      ["DELETE", "/aois/{uid}/", "Delete the AOI and its files"],
-    ];
-    show(el("section", { class: "card stack" },
-      el("h1", {}, "API guide"),
-      el("p", { class: "muted" },
-        "Every response is {status, error_message, data}. Send your key in the X-API-Key header; ",
-        state.me ? el("a", { href: "#/keys" }, "create one here") : "sign in to create one", ". ",
-        "Public AOIs can be read without a key."),
-      el("h3", {}, "Register an AOI"),
-      block(`export AOI_KEY=...   # from the API keys page
+  // The text is in api-guide.json. In it `x` is code, [text](link) a link, and
+  // {base} and the limits' names in braces stand for this server's values.
+  const ACCESS = { key: "Needs an API key", public: "Public AOIs: no key. Private AOIs: needs a key", open: "No key needed" };
 
-curl -H "X-API-Key: $AOI_KEY" \\
-  -F file=@boundary.geojson -F name="My landscape" \\
-  -F datasets=lulc_vector -F datasets=dem -F start_year=2020 -F end_year=2024 \\
-  ${base}/aois/`),
-      el("p", { class: "muted small" }, "Or send JSON: {\"name\": ..., \"geometry\": <GeoJSON>, \"datasets\": [...]}. Registering the same boundary again returns the existing AOI."),
-      el("h3", {}, "Follow it and download"),
-      block(`curl -H "X-API-Key: $AOI_KEY" ${base}/aois/<uid>/status/
-curl -H "X-API-Key: $AOI_KEY" ${base}/aois/<uid>/layers/
-curl -L -OJ -H "X-API-Key: $AOI_KEY" ${base}/aois/<uid>/layers/<file id>/download/`),
-      el("h3", {}, "Endpoints"),
-      el("table", {},
-        el("thead", {}, el("tr", {}, el("th", {}, "Method"), el("th", {}, "Path"), el("th", {}, "What it does"))),
-        el("tbody", {}, endpoints.map(([method, path, what]) => el("tr", {},
-          el("td", {}, el("code", {}, method)), el("td", {}, el("code", {}, API + path)), el("td", {}, what)))))));
+  function loadGuide() {
+    if (!state.guidePromise) {
+      const known = { base: `${location.origin}${API}` };
+      for (const [key, value] of Object.entries(CONFIG.limits)) known[key] = value.toLocaleString();
+      const fill = (text) => text.replace(/\{(\w+)\}/g, (all, key) => (key in known ? known[key] : all));
+      state.guidePromise = fetch(CONFIG.guide_url).then((response) => {
+        if (!response.ok) throw new Error(`The guide could not be loaded (${response.status})`);
+        return response.text();
+      }).then((text) => JSON.parse(text, (_, value) => (typeof value === "string" ? fill(value) : value)))
+        .catch((err) => { state.guidePromise = null; throw err; });
+    }
+    return state.guidePromise;
+  }
+
+  function guideLink(id, text) {
+    const hash = id ? `#/api/${id}` : "#/api";
+    // The address does not change on a second click, so scroll here too.
+    return el("a", { href: hash, onclick: () => { if (location.hash === hash) scrollToGuide(id); } }, text);
+  }
+
+  function rich(text) {
+    return text.split(/(`[^`]+`|\[[^\]]+\]\([^)]+\))/).map((part) => {
+      if (part.startsWith("`") && part.length > 1) return el("code", {}, part.slice(1, -1));
+      const link = part.match(/^\[([^\]]+)\]\(#\/api\/?([^)]*)\)$/);
+      return link ? guideLink(link[2], link[1]) : part;
+    });
+  }
+
+  function codeBlock(lines, label) {
+    const text = lines.join("\n");
+    const node = el("pre", { class: "snippet" }, text);
+    return el("div", { class: "code" },
+      el("div", { class: "row spread" }, el("span", { class: "muted small" }, label), copyButton(text, { target: node })), node);
+  }
+
+  function guideTable(headers, rows) {
+    return el("div", { class: "scroll-x" }, el("table", {},
+      el("thead", {}, el("tr", {}, headers.map((h) => el("th", {}, h)))),
+      el("tbody", {}, rows.map((cells) => el("tr", {}, cells.map((cell) => el("td", {}, cell)))))));
+  }
+
+  const methodBadge = (method) => el("span", { class: `method ${method.toLowerCase()}` }, method);
+
+  function guideCard(id, title, ...content) {
+    return el("section", { class: "card stack guide-card", id: `guide-${id}` },
+      el("div", { class: "row spread" }, el("h2", {}, title), el("span", { class: "small" }, guideLink("", "Back to the list"))),
+      content);
+  }
+
+  function endpointCard(e) {
+    const need = (p) => (p.required ? el("span", { class: "chip required" }, p.required === true ? "required" : p.required) : "optional");
+    return guideCard(e.id, e.title,
+      el("p", { class: "endpoint" }, methodBadge(e.method), " ", el("code", {}, `${API}${e.path}`)),
+      el("p", { class: "muted small" }, ACCESS[e.access]),
+      e.about.map((text) => el("p", {}, rich(text))),
+      el("h3", {}, "Parameters"),
+      e.params.length ? guideTable(["Name", "Where", "Type", "Required", "If left out", "Details"], e.params.map((p) => [
+        el("code", {}, p.name), p.in, p.type, need(p), p.default ? rich(p.default) : "—",
+        [rich(p.details), p.values ? el("div", { class: "small" }, "Values: ", p.values.map((v, i) => [i ? ", " : "", el("code", {}, v)])) : null],
+      ])) : el("p", {}, "None."),
+      el("h3", {}, "How to call it"),
+      e.examples.map((x) => codeBlock(x.lines, x.label)),
+      el("h3", {}, `Answer (${e.success})`),
+      e.response ? codeBlock(e.response, "JSON") : null,
+      e.answer ? el("p", {}, rich(e.answer)) : null,
+      e.fields && e.fields.length ? guideTable(["In the answer", "Meaning"], e.fields.map((f) => [el("code", {}, f.name), rich(f.details)])) : null,
+      e.errors.length ? [el("h3", {}, "Errors"), guideTable(["Status", "When"], e.errors.map((x) => [String(x.status), rich(x.when)]))] : null);
+  }
+
+  function startCard() {
+    const base = `${location.origin}${API}`;
+    return guideCard("start", "Before you start",
+      el("ol", {},
+        el("li", {}, "Sign in and create a key on the ", el("a", { href: "#/keys" }, "API keys"), " page. It is shown once, so copy it. Keep it secret: a key can do what you can do."),
+        el("li", {}, "Send it with every call in the ", el("code", {}, "X-API-Key"), " header. The examples read it from ", el("code", {}, "AOI_KEY"), ":")),
+      codeBlock(["export AOI_KEY=your_key", `curl -H "X-API-Key: $AOI_KEY" ${base}/auth/me/`], "Set the key and check it"),
+      el("ul", {},
+        el("li", {}, "Addresses end with a slash. Keep it: without it the call may not go through."),
+        el("li", {}, "In the examples, replace ", el("code", {}, "AOI_UID"), " with the AOI's uid. It is in the answer when you register, and under the AOI's name on this site."),
+        el("li", {}, "Call the API from a script or a server. Browsers block calls from pages of other websites."),
+        location.protocol === "https:" ? el("li", {}, "If the call fails with a certificate error, see ", guideLink("certificate", "Certificate errors"), ".") : null));
+  }
+
+  function errorsCard() {
+    return guideCard("errors", "Answers and errors",
+      el("p", {}, "Every answer except a file is JSON with three parts. ", el("code", {}, "status"), " is ", el("code", {}, "success"), " or ", el("code", {}, "error"),
+        ", ", el("code", {}, "error_message"), " says what is wrong, and ", el("code", {}, "data"), " holds the result."),
+      codeBlock(["{\"status\": \"error\", \"error_message\": \"Unknown or unsupported datasets: lulc\", \"data\": null}"], "An error"),
+      guideTable(["Status", "Meaning"], [
+        ["200, 201, 202", "Done; created; accepted and still computing."],
+        ["400", "A parameter is wrong. The message says which."],
+        ["401", "The key is missing, wrong, revoked or expired."],
+        ["403", "You may not do this, e.g. change another user's public AOI."],
+        ["404", "It does not exist, or it is private and not yours."],
+        ["409", "Not possible right now, e.g. the AOI is still computing."],
+        ["429", ["You reached a ", guideLink("limits", "limit"), "."]],
+      ]));
+  }
+
+  function limitsCard() {
+    const l = Object.fromEntries(Object.entries(CONFIG.limits).map(([k, v]) => [k, v.toLocaleString()]));
+    return guideCard("limits", "Limits", guideTable(["What", "Limit"], [
+      ["Area of an AOI", `${l.min_area_ha} ha to ${l.max_area_sqkm} km², in India`],
+      ["Width and height of an AOI", `${l.max_bbox_deg}° each`],
+      ["Boundary", `${l.max_parts} polygons and ${l.max_vertices} points`],
+      ["File", `${l.max_upload_mb} MB`],
+      ["New AOIs", `${l.daily_quota} in 24 hours, deleted ones included`],
+      ["AOIs computing at once", `${l.active_quota} for each user`],
+      ["Calls to register an AOI", `${l.register_rate}, failed ones included`],
+      ["API keys", `${l.max_keys} for each user`],
+      ["Reading and downloading", "No limit"],
+    ]));
+  }
+
+  function datasetsCard(guide, catalog) {
+    const search = el("input", { type: "search", placeholder: "Find a dataset or field", "aria-label": "Find a dataset or field" });
+    const rows = Object.entries(guide.datasets).map(([id, d]) => {
+      const live = catalog && catalog.layers[id];
+      const years = live && live.years && live.years.length ? `${live.years[0]}–${live.years[live.years.length - 1]}` : "—";
+      const node = el("tr", {},
+        el("td", {}, el("code", {}, id)),
+        el("td", {}, d.title, live && live.available === false ? el("div", { class: "muted small" }, "Not on this server") : null,
+          guide.dataset_notes[id] ? el("div", { class: "muted small" }, rich(guide.dataset_notes[id])) : null),
+        el("td", {}, years),
+        el("td", {}, d.fields.length
+          ? el("details", {}, el("summary", {}, `${d.fields.length} field${d.fields.length > 1 ? "s" : ""}`),
+            el("ul", { class: "fields" }, d.fields.map(([name, unit]) => el("li", {}, el("code", {}, name), unit ? ` ${unit}` : ""))))
+          : el("span", { class: "muted small" }, "Files only")));
+      return { node, text: [id, d.title, ...d.fields.map((f) => f[0])].join(" ").toLowerCase() };
+    });
+    search.addEventListener("input", () => {
+      const text = search.value.trim().toLowerCase();
+      for (const row of rows) row.node.hidden = !row.text.includes(text);
+    });
+    return guideCard("datasets", "Datasets and their fields",
+      el("p", {}, "The ids to use in ", el("code", {}, "datasets"), " and ", el("code", {}, "data"), ", and the fields to use in ", el("code", {}, "fields"),
+        ", with their units. Years are for ", el("code", {}, "start_year"), ", ", el("code", {}, "end_year"), " and ", el("code", {}, "years"), "."),
+      search,
+      el("div", { class: "scroll-x" }, el("table", {},
+        el("thead", {}, el("tr", {}, ["Dataset id", "What it is", "Years", "Fields in /data/"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, rows.map((row) => row.node)))));
+  }
+
+  // The CSE web server leaves its intermediate certificate out. Remove this card once it sends it.
+  function certificateCard() {
+    return guideCard("certificate", "Certificate errors",
+      el("p", {}, "This server leaves out part of its security certificate. Browsers find that part themselves, but curl may stop with ",
+        el("code", {}, "unable to get local issuer certificate"), " and Python with ", el("code", {}, "SSLError"),
+        ". Get the missing part once from Let's Encrypt, which issued it:"),
+      codeBlock(["for c in int-yr1 int-yr2 int-yr3 root-yr; do", "  curl -s https://letsencrypt.org/certs/gen-y/$c.pem", "done > aoi-ca.pem"], "Get the certificates"),
+      el("p", {}, "Then add ", el("code", {}, "--cacert aoi-ca.pem"), " to curl, or ", el("code", {}, "session.verify = \"aoi-ca.pem\""),
+        " to the Python script. Do not turn the check off: others could then read your key."));
+  }
+
+  function scrollToGuide(id) {
+    const node = id && document.getElementById(`guide-${id}`);
+    if (node) node.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }
+
+  async function showApiGuide(id) {
+    if (document.getElementById("guide")) { scrollToGuide(id); return; }
+    show(el("section", { class: "card" }, el("p", { class: "muted" }, "Loading…")));
+    let guide, catalog;
+    try {
+      [guide, catalog] = await Promise.all([loadGuide(), datasets().catch(() => null)]);
+    } catch (err) {
+      show(el("section", { class: "card" }, alertBox("error", err.message)));
+      return;
+    }
+    if (!location.hash.startsWith("#/api")) return; // left while it loaded
+    const secure = location.protocol === "https:";
+    const base = `${location.origin}${API}`;
+    const more = [["start", "Before you start"], ["script", "A full example in Python"], ["datasets", "Datasets and their fields"],
+      ["errors", "Answers and errors"], ["limits", "Limits"], secure ? ["certificate", "Certificate errors"] : null].filter(Boolean);
+    show(el("div", { id: "guide" },
+      el("section", { class: "card stack" },
+        el("h1", {}, "API guide"),
+        el("p", {}, "Register an AOI, follow its computation and get its data from a script. Every address below starts with ", el("code", {}, base), "."),
+        guide.groups.map((group) => [
+          el("h3", {}, group.title),
+          group.note ? el("p", { class: "muted small" }, group.note) : null,
+          el("div", { class: "scroll-x" }, el("table", { class: "calls" }, el("tbody", {}, group.endpoints.map((e) => el("tr", {},
+            el("td", {}, methodBadge(e.method)), el("td", {}, el("code", {}, e.path)), el("td", {}, guideLink(e.id, e.title))))))),
+        ]),
+        el("h3", {}, "Also in this guide"),
+        el("p", {}, more.map(([key, title], i) => [i ? " · " : "", guideLink(key, title)]))),
+      startCard(),
+      guide.groups.flatMap((group) => group.endpoints.map(endpointCard)),
+      guideCard("script", "A full example in Python",
+        el("p", {}, "Registers a boundary, waits, prints the yearly water balance and saves the Excel summary. It needs ", el("code", {}, "pip install requests"), "."),
+        codeBlock(guide.script, "Python 3.8 or newer")),
+      datasetsCard(guide, catalog), errorsCard(), limitsCard(), secure ? certificateCard() : null));
+    scrollToGuide(id);
   }
 
   // --- Start ---------------------------------------------------------------------------------

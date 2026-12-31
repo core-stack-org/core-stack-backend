@@ -18,6 +18,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q, prefetch_related_objects
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
+from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -80,9 +81,15 @@ def portal(request):
             "max_upload_mb": settings.AOI_MAX_UPLOAD_MB,
             "min_area_ha": settings.AOI_MIN_AREA_HA,
             "max_area_sqkm": settings.AOI_MAX_AREA_SQKM,
+            "max_parts": settings.AOI_MAX_PARTS,
+            "max_vertices": settings.AOI_MAX_VERTICES,
+            "max_bbox_deg": settings.AOI_MAX_BBOX_DEG,
             "daily_quota": settings.AOI_DAILY_QUOTA,
             "active_quota": settings.AOI_ACTIVE_QUOTA,
+            "register_rate": settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["aoi_register"].replace("/", " an "),
+            "max_keys": MAX_KEYS_PER_USER,
         },
+        "guide_url": static("aoi/api-guide.json"),
     }
     return render(request, "aoi/portal.html", {"config": config, **config})
 

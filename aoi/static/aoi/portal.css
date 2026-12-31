@@ -176,3 +176,25 @@ pre.snippet {
 }
 .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.6rem; }
 .tabs button.active { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* --- API guide ------------------------------------------------------------------ */
+#guide code { overflow-wrap: anywhere; }
+#guide td:first-child code, #guide .calls code { white-space: nowrap; }
+.guide-card { scroll-margin-top: 0.75rem; }
+.guide-card li + li { margin-top: 0.3rem; }
+.guide-card h3 { margin-top: 1.25rem; }
+.scroll-x { overflow-x: auto; }
+@media (max-width: 900px) { .guide-card .scroll-x table { min-width: 44rem; } }
+.calls td:first-child { width: 5rem; }
+.calls td:nth-child(2) { width: 22rem; }
+.code > .row { margin-bottom: 0.25rem; }
+.endpoint code { font-size: 0.95rem; }
+.method {
+  display: inline-block; min-width: 4.2rem; text-align: center; padding: 0.1rem 0.4rem; border-radius: 5px;
+  font-size: 0.75rem; font-weight: 700; background: #e3edf9; color: var(--info);
+}
+.method.post { background: var(--accent-soft); color: var(--accent); }
+.method.patch { background: #fff1d6; color: var(--warn); }
+.method.delete { background: #fbeaea; color: var(--danger); }
+.chip.required { background: #fbeaea; color: var(--danger); text-transform: none; }
+.fields { margin: 0.4rem 0 0; padding-left: 1.1rem; max-height: 22rem; overflow-y: auto; }

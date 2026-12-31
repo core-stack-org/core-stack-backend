@@ -109,27 +109,23 @@ docker exec aoi_aoi-worker_1 python manage.py aoi_base_files | wc -l  # lists ev
 ```
 
 **6. Airflow.** The DAG has one task per dataset and is generated from
-`computing/layer_registry.yaml`, so it always matches the code. As every service on ws5, AOI
-has its own Airflow role, which may run only its own DAG. Create the role and the login
-before adding the DAG file, because the file names the role:
+`computing/layer_registry.yaml`, so it always matches the code. The services on ws5
+share one Airflow login: put it in `AIRFLOW_USERNAME` and `AIRFLOW_PASSWORD` in `.env`, as in
+the other services' `.env` files. Then:
 
 ```bash
-A=corestac-stacd-airflow
-docker exec $A airflow roles create AOI_Op
-docker exec $A airflow roles add-perms AOI_Op -a can_read -r Website
-docker exec $A airflow roles add-perms AOI_Op -a can_edit -r 'DAG Runs'  # stops a run when its AOI is deleted
-docker exec $A airflow users create --username aoi_service --role AOI_Op \
-  --firstname AOI --lastname Service --email aoi-service@localhost --password '...'
-docker exec $A airflow variables set AOI_SERVICE_TOKEN 'the AOI_SERVICE_TOKEN in .env'
-docker exec aoi_aoi_1 python manage.py aoi_build_dag --role AOI_Op \
+docker exec corestac-stacd-airflow airflow variables set AOI_SERVICE_TOKEN 'the AOI_SERVICE_TOKEN in .env'
+docker exec aoi_aoi_1 python manage.py aoi_build_dag \
   --max-active-runs 1 --max-active-tasks 2 > CoreStack_DAG_AOI_generated.py
 sudo cp CoreStack_DAG_AOI_generated.py ~/deployment/stacd/stacd_catalog_data/dags/
 ```
 
 ws5's Airflow runs 4 tasks at a time for all services together, so keep the two limits.
 Within about 5 minutes the DAG `CoreStack_DAG_AOI` (`AIRFLOW_DAG_ID`) is listed. Then set
-`AIRFLOW_API_BASE`, `AIRFLOW_USERNAME` and `AIRFLOW_PASSWORD` in `.env` and recreate the
-containers (Update, below).
+`AIRFLOW_API_BASE` in `.env` and recreate the containers (Update, below).
+
+The shared login is an Airflow admin, so the DAG needs no role. For a login that may run only
+this DAG, create a role in Airflow and build the DAG with `--role`.
 
 With `AIRFLOW_API_BASE` empty, `aoi-worker` runs the datasets itself, with the same results:
 that is also the way back if Airflow is down. `CORESTACK_API_BASE` is where Airflow reports
