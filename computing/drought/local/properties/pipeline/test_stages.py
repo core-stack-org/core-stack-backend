@@ -8,6 +8,7 @@ Start from: S.stage_names(with_unknown=...), S.SEASON_LISTS, S.TILES / S.BAD_TIL
 """
 import datetime as dt
 import os
+from unittest import mock
 
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
@@ -15,7 +16,8 @@ from hypothesis import HealthCheck, given, settings, strategies as st
 from computing.drought.local import pipeline, status
 from computing.drought.local.properties.pipeline import oracle, strategies as S
 from computing.drought.local.properties.pipeline.world import fake_stages, plumbing_world
-from computing.drought.local.properties.scaffold import to_write
+
+SLOW = settings(max_examples=15, deadline=None, suppress_health_check=list(HealthCheck))
 
 
 # A written example, to set the pattern: whatever order, case, spaces and repeats, the valid stages come back once each in run order.
@@ -68,13 +70,46 @@ def test_ST5_rerun_within_stages():
         assert not w.paths.lock_file.exists() and not w.paths.status_file.exists()
 
 
-@to_write
-@given(seasons=S.SEASON_LISTS)
-def test_ST6_default_seasons_and_summary(seasons):
+@SLOW
+@given(seasons=S.SEASON_LISTS, as_text=st.booleans(), workers=st.one_of(st.none(), st.integers(1, 5)))
+def test_ST6_default_seasons_and_summary(seasons, as_text, workers):
     """ST6. run_pipeline(seasons=...) reports sorted(set(int(s))) (strings of digits accepted); with fake_stages every stage is called with that list.
     Also covered here (by the exact comparison or a pinned example):
     - ST7: summary['seasons'] == range(FIRST_SEASON, today.year + 1); summary['stages'] == STAGES; rerun_stages [] and removed [].
     - ST9: summary['states'] is [{'season', 'state', 'detail'}] for the seasons in order; workers default min(16, cpu_count) and are what the stages get (fake stage records its extra argument).
     """
+    given_seasons = [str(s) for s in seasons] if as_text else seasons
+    with plumbing_world() as w:
+        w.put_mask()
+        with fake_stages(w) as calls:
+            summary = pipeline.run_pipeline(seasons=given_seasons, workers=workers, data_dir=w.data_dir, lulc_dir=w.data_dir / "lulc")
+        want = sorted(set(seasons))
+        assert summary["seasons"] == want and all(calls_seasons == want for _, calls_seasons in calls) and len(calls) == 6
+        assert summary["stages"] == oracle.STAGES and summary["rerun_stages"] == [] and summary["removed"] == [] and summary["region"] == "india"
+        assert [e["season"] for e in summary["states"]] == want and all(set(e) == {"season", "state", "detail"} for e in summary["states"])
+        assert {e["state"] for e in summary["states"]} <= {"done", "outdated", "ready", "waiting"}
+        w.refresh()
+        assert [(e["season"], e["state"], e["detail"]) for e in summary["states"]] == [tuple(t) for t in status.season_states(w.paths, want)]
+    expected_workers = workers or min(16, os.cpu_count() or 1)
+    assert dict(calls.args)["rain"] == (expected_workers,) and dict(calls.args)["cropland"][1] == expected_workers
 
 
+def test_ST7_default_seasons():
+    with plumbing_world() as w:
+        w.put_mask()
+        with fake_stages(w) as calls:
+            summary = pipeline.run_pipeline(data_dir=w.data_dir, lulc_dir=w.data_dir / "lulc")
+    first, last = 2017, dt.date.today().year
+    assert summary["seasons"] == list(range(first, last + 1)) and all(s == summary["seasons"] for _, s in calls)
+
+
+
+
+@pytest.mark.parametrize("cpus, want", [(64, 16), (16, 16), (8, 8), (1, 1), (None, 1)])
+def test_ST9_default_workers(cpus, want):
+    """With no workers given the stages get min(16, cpu count), and 1 when the count is unknown."""
+    with plumbing_world() as w:
+        w.put_mask()
+        with fake_stages(w) as calls, mock.patch.object(os, "cpu_count", return_value=cpus):
+            pipeline.run_pipeline(seasons=[2023], data_dir=w.data_dir, lulc_dir=w.data_dir / "lulc")
+    assert dict(calls.args)["rain"] == (want,)

@@ -132,12 +132,22 @@ def plumbing_world():
         yield PlumbingWorld(Path(folder))
 
 
+class Calls(list):
+    """The calls of fake_stages: (stage, seasons) pairs; .args holds the other arguments of each call."""
+    def __init__(self):
+        super().__init__()
+        self.args = []
+
+
 @contextlib.contextmanager
-def fake_stages(world, runnable=None, summaries=None):
+def fake_stages(world, runnable=None, summaries=None, written=True):
     """Replace the stage modules' run() and status.stage_can_run so that pipeline.run_pipeline runs without data. Each fake records
     (stage, seasons) in the list that is yielded, in the order called, writes the output files classify and mws are checked for, and returns what
-    the real one does (rain: {season: summary}; the others: the seasons written). runnable: {stage: set of seasons that can run}, default all."""
-    calls = []
+    the real one does (rain: {season: summary}; the others: the seasons written). runnable: {stage: set of seasons that can run}, default all.
+    The list that is yielded also has .args: [(stage, the arguments after paths and seasons)], rain (workers,), cropland, vegetation, mai and classify
+    (region window, workers), mws (grid, region window). written=False: every fake returns nothing written ({} for rain, [] for the others), as the real
+    ones do when all their files are current (classify and mws still leave their files in place)."""
+    calls = Calls()
 
     def can_run(paths, stage, season):
         return True if runnable is None else season in runnable.get(stage, set())
@@ -145,6 +155,7 @@ def fake_stages(world, runnable=None, summaries=None):
     def make(stage):
         def fake(paths, seasons, *args):
             calls.append((stage, list(seasons)))
+            calls.args.append((stage, args))
             if stage == "classify":
                 for s in seasons:
                     world.put_season_outputs("classify", s, paths)
@@ -152,8 +163,8 @@ def fake_stages(world, runnable=None, summaries=None):
                 for s in seasons:
                     world.put_season_outputs("mws", s, paths)
             if stage == "rain":
-                return {s: dict((summaries or {}).get(s, {})) for s in seasons}
-            return list(seasons)
+                return {s: dict((summaries or {}).get(s, {})) for s in seasons} if written else {}
+            return list(seasons) if written else []
         return fake
 
     with contextlib.ExitStack() as stack:
