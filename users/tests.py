@@ -1,6 +1,7 @@
 """Tests for GET /api/v1/auth/verify/, which other services use to check a token."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -128,3 +129,79 @@ class VerifyTokenTests(TestCase):
             with self.subTest(platform=name), self.assertLogs("users.views", "INFO") as logs:
                 self._verify(token, platform_key=PLATFORM_KEYS[name])
                 self.assertIn(f"platform {name},", logs.output[0])
+
+
+class ForgotPasswordTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.url = reverse("forgot-password")
+        self.user_with_email = User.objects.create_user(
+            username="has_email",
+            email="real@example.com",
+            password="password123",
+        )
+        self.user_without_email = User.objects.create_user(
+            username="no_email",
+            email="",
+            password="password123",
+        )
+
+    @patch("users.views.send_email")
+    def test_refuses_reset_for_account_without_email_even_when_caller_gives_email(
+        self, mock_send_email
+    ):
+        response = self.client.post(
+            self.url,
+            {"username": "no_email", "email": "attacker@evil.com"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn("email_required", response.json())
+        mock_send_email.assert_not_called()
+
+        self.user_without_email.refresh_from_db()
+        self.assertEqual(self.user_without_email.email, "")
+
+    @patch("users.views.send_email")
+    def test_no_email_and_unknown_user_return_identical_response(self, mock_send_email):
+        no_email_resp = self.client.post(
+            self.url, {"username": "no_email"}, format="json"
+        )
+        unknown_resp = self.client.post(
+            self.url, {"username": "does_not_exist"}, format="json"
+        )
+
+        self.assertEqual(no_email_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(unknown_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(no_email_resp.json(), unknown_resp.json())
+        mock_send_email.assert_not_called()
+
+    @patch("users.views.send_email")
+    def test_sends_reset_only_to_stored_email_ignoring_caller_email(
+        self, mock_send_email
+    ):
+        response = self.client.post(
+            self.url,
+            {"username": "has_email", "email": "attacker@evil.com"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_send_email.assert_called_once()
+        self.assertEqual(
+            mock_send_email.call_args.kwargs["to_emails"],
+            ["real@example.com"],
+        )
+
+    @patch("users.views.send_email")
+    def test_refuses_reset_for_inactive_account(self, mock_send_email):
+        self.user_with_email.is_active = False
+        self.user_with_email.save(update_fields=["is_active"])
+
+        response = self.client.post(
+            self.url, {"username": "has_email"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_send_email.assert_not_called()

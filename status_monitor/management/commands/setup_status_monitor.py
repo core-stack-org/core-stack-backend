@@ -4,31 +4,57 @@ from django_celery_beat.models import IntervalSchedule, PeriodicTask
 
 from status_monitor.models import Endpoint
 
-ENDPOINTS = [
-    ("Geoserver", "https://geoserver.core-stack.org:8443/geoserver/web/", {}),
-    ("Active Locations API", "https://geoserver.core-stack.org/api/v1/get_active_locations/", {"X-API-Key": settings.API_KEY}),
-    ("Django Admin", "https://geoserver.core-stack.org/admin/", {}),
-    ("Dashboard", "https://dashboard.core-stack.org/", {}),
-    ("Landscape Explorer", "https://www.explorer.core-stack.org/", {}),
-    ("ODK", "https://odk.core-stack.org/#/login", {}),
-    (
-        "ODK Form - Settlement",
-        "https://odk.core-stack.org/-/single/AOV0NchVMqkZVpCgZyWwJylCdnOIXwi"
-        "?st=TBomGhMfOetjH6thCwy$zzXyj!5bZs6Q20MejPCDCdNmX7IO9MqzRB6DkJ$PEOpl",
-        {},
-    ),
-]
+def get_endpoints():
+    endpoints = [
+        ("Geoserver", "https://geoserver.core-stack.org:8443/geoserver/web/", {}),
+        (
+            "Active Locations API",
+            "https://geoserver.core-stack.org/api/v1/get_active_locations/",
+            {"X-API-Key": settings.API_KEY},
+        ),
+        ("Django Admin", "https://geoserver.core-stack.org/admin/", {}),
+        ("Dashboard", "https://dashboard.core-stack.org/", {}),
+        ("Landscape Explorer", "https://www.explorer.core-stack.org/", {}),
+        ("ODK", "https://odk.core-stack.org/#/login", {}),
+    ]
+    odk_settlement_form_url = getattr(settings, "ODK_SETTLEMENT_FORM_URL", "").strip()
+    if odk_settlement_form_url:
+        endpoints.append(("ODK Form - Settlement", odk_settlement_form_url, {}))
+    return endpoints
 
 
 class Command(BaseCommand):
     help = "Seed status monitor endpoints and register periodic Celery Beat tasks"
 
     def handle(self, *args, **options):
-        for name, url, headers in ENDPOINTS:
-            ep, created = Endpoint.objects.get_or_create(url=url, defaults={"name": name, "headers": headers})
-            if not created and headers:
-                ep.headers = headers
-                ep.save(update_fields=["headers"])
+        endpoints = get_endpoints()
+        if not getattr(settings, "ODK_SETTLEMENT_FORM_URL", "").strip():
+            self.stdout.write(
+                self.style.WARNING(
+                    "  Skipped: ODK Form - Settlement (ODK_SETTLEMENT_FORM_URL not set)"
+                )
+            )
+
+        for name, url, headers in endpoints:
+            existing_by_name = Endpoint.objects.filter(name=name).first()
+            if existing_by_name:
+                changed_fields = []
+                if existing_by_name.url != url:
+                    existing_by_name.url = url
+                    changed_fields.append("url")
+                if headers and existing_by_name.headers != headers:
+                    existing_by_name.headers = headers
+                    changed_fields.append("headers")
+                if changed_fields:
+                    existing_by_name.save(update_fields=changed_fields)
+                created = False
+            else:
+                ep, created = Endpoint.objects.get_or_create(
+                    url=url, defaults={"name": name, "headers": headers}
+                )
+                if not created and headers:
+                    ep.headers = headers
+                    ep.save(update_fields=["headers"])
             action = "Created" if created else "Updated"
             self.stdout.write(f"  {action}: {name}")
 

@@ -1417,7 +1417,11 @@ def check_user_community_status_http(
         # Make HTTP request to the community engagement API
         url = f"{base_url}is_user_in_community/"
         payload = {"number": user_number}
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        from bot_interface.auth import get_ce_api_headers
+
+        headers = get_ce_api_headers(
+            {"Content-Type": "application/json", "Accept": "application/json"}
+        )
 
         logger.info("Making HTTP request to %s for user %s", url, user_number)
 
@@ -1462,9 +1466,12 @@ def get_community_by_lat_lon(
 ) -> Tuple[bool, Dict[str, Any]]:
     """Get community by latitude and longitude"""
     try:
+        from bot_interface.auth import get_ce_api_headers
+
         response = requests.get(
             f"{base_url}/get_communities_by_lat_lon/",
             params={"latitude": "24.8000", "longitude": "85.0000"},
+            headers=get_ce_api_headers(),
             timeout=30,
         )
         logger.info(

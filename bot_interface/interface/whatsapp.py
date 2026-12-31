@@ -33,6 +33,7 @@ from bot_interface.helper import (
 from geoadmin.models import State, District, Block
 import logging
 from nrm_app.settings import CE_API_URL, CE_BUCKET_NAME
+from bot_interface.auth import get_ce_api_headers
 
 logger = logging.getLogger(__name__)
 
@@ -858,6 +859,7 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
             response = requests.get(
                 f"{CE_API_URL}get_districts_with_community/",
                 params={"state_id": state_id},
+                headers=get_ce_api_headers(),
                 timeout=30,
             )
             response.raise_for_status()
@@ -926,6 +928,7 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
             response = requests.get(
                 f"{CE_API_URL}get_communities_by_location/",
                 params={"state_id": state_id, "district_id": district_id},
+                headers=get_ce_api_headers(),
                 timeout=30,
             )
             response.raise_for_status()
@@ -1015,6 +1018,7 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
             response = requests.post(
                 f"{CE_API_URL}add_user_to_community/",
                 data={"community_id": community_id, "number": user_session.phone},
+                headers=get_ce_api_headers(),
                 timeout=30,
             )
             response.raise_for_status()
@@ -1095,6 +1099,7 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
             response = requests.get(
                 f"{CE_API_URL}get_community_by_user/",
                 params={"number": phone_number},
+                headers=get_ce_api_headers(),
                 timeout=10,
             )
 
@@ -1781,6 +1786,7 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
                     "community_id": community_id,
                     "number": int(phone_number),
                 },
+                headers=get_ce_api_headers(),
                 timeout=30,
             )
             response.raise_for_status()
@@ -2109,7 +2115,11 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
 
             try:
                 response = requests.post(
-                    api_url, data=payload, files=files, timeout=30  # 30 second timeout
+                    api_url,
+                    data=payload,
+                    files=files,
+                    headers=get_ce_api_headers(),
+                    timeout=30,  # 30 second timeout
                 )
 
                 print(f"API Response Status: {response.status_code}")
@@ -2359,7 +2369,11 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
 
             try:
                 response = requests.post(
-                    api_url, data=payload, files=files, timeout=30  # 30 second timeout
+                    api_url,
+                    data=payload,
+                    files=files,
+                    headers=get_ce_api_headers(),
+                    timeout=30,  # 30 second timeout
                 )
 
                 print(f"API Response Status: {response.status_code}")
@@ -2504,7 +2518,9 @@ class WhatsAppInterface(bot_interface.interface.generic.GenericInterface):
             print(
                 f"Fetching work demand status for user {contact_number} in community {community_id} and bot_id {bot_instance_id}"
             )
-            response = requests.get(api_url, params=params, timeout=30)
+            response = requests.get(
+                api_url, params=params, headers=get_ce_api_headers(), timeout=30
+            )
             print("response from GET request of get_items_status/ :", response)
 
             if response.status_code == 200:
