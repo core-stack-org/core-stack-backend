@@ -1,7 +1,7 @@
-# AOI service, a Tower service on ws5. Run from the service folder that holds
-# code/ (this repo), data/ and .env:
+# AOI service, a Tower service on ws5. Copy to docker-compose-prod.yml in the service
+# folder that holds code/ (this repo), data/ and .env, and run there:
 #
-#   docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
+#   docker-compose -f docker-compose-prod.yml up -d
 #
 # Works with ws5's docker-compose 1.29.2 and with `docker compose`: no top-level
 # `name` (COMPOSE_PROJECT_NAME in .env sets it) and no `deploy:` limits.

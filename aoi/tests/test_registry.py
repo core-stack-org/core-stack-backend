@@ -99,3 +99,27 @@ class ShippedRegistryTests(SimpleTestCase):
             for spec in layer.input_specs:
                 self.assertFalse(spec["path"].startswith("/"), layer.id)
                 self.assertNotIn("..", spec["path"], layer.id)
+
+
+class AirflowDagTests(TempDataMixin, SimpleTestCase):
+    def build(self, *args):
+        out = io.StringIO()
+        call_command("aoi_build_dag", *args, stdout=out)
+        return out.getvalue()
+
+    def test_the_role_may_run_only_this_dag(self):
+        source = self.build("--role", "AOI_Op")
+        compile(source, "dag.py", "exec")
+        self.assertIn(
+            """access_control={'AOI_Op': {"DAGs": {"can_read", "can_edit", "can_delete"}, "DAG Runs": """
+            """{"can_read", "can_create", "can_delete", "menu_access"}}},""",
+            source,
+        )
+
+    def test_no_role_unless_asked(self):
+        self.assertIn("access_control=None,", self.build())
+
+    def test_limits_for_a_shared_airflow(self):
+        source = self.build("--max-active-runs", "1", "--max-active-tasks", "2")
+        self.assertIn("max_active_runs=1,", source)
+        self.assertIn("max_active_tasks=2,", source)

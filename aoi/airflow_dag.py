@@ -98,6 +98,7 @@ with DAG(
     max_active_tasks={max_tasks},
     dagrun_timeout=timedelta(hours=12),
     tags=["corestack", "aoi"],
+    access_control={access},
     default_args={{"owner": "corestack", "retries": 1, "retry_delay": timedelta(minutes=1)}},
 ) as dag:
     overlap = PythonOperator(
@@ -126,7 +127,16 @@ with DAG(
 '''
 
 
-def render(max_active_runs: int = 2, max_active_tasks: int = 4) -> str:
+# What each Tower service's Airflow role may do with its own DAG, as STACD writes it.
+ROLE_ACCESS = (
+    '{"DAGs": {"can_read", "can_edit", "can_delete"}, '
+    '"DAG Runs": {"can_read", "can_create", "can_delete", "menu_access"}}'
+)
+
+
+def render(max_active_runs: int = 2, max_active_tasks: int = 4, role: str | None = None) -> str:
+    """The DAG's source. `role` is the service's Airflow role; it must exist in
+    Airflow first. Without one, only Airflow-wide roles can start the DAG."""
     layers = {
         layer_id: (layer.title, list(layer.depends_on))
         for layer_id, layer in registry.aoi_layers().items()
@@ -139,4 +149,5 @@ def render(max_active_runs: int = 2, max_active_tasks: int = 4) -> str:
         layers=pprint.pformat(layers, indent=4, width=100, sort_dicts=False),
         max_runs=max_active_runs,
         max_tasks=max_active_tasks,
+        access=f"{{{role!r}: {ROLE_ACCESS}}}" if role else None,
     )

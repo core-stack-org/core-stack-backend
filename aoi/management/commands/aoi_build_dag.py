@@ -16,10 +16,11 @@ class Command(BaseCommand):
         parser.add_argument("--output", help="DAG file to write; default stdout")
         parser.add_argument("--max-active-runs", type=int, default=2)
         parser.add_argument("--max-active-tasks", type=int, default=4,
-                            help="Concurrent steps; match aoi-worker's threads")
+                            help="Concurrent steps; at most aoi-worker's threads")
+        parser.add_argument("--role", help="Airflow role that may run the DAG; create it in Airflow first")
 
     def handle(self, *args, **options):
-        source = render(options["max_active_runs"], options["max_active_tasks"])
+        source = render(options["max_active_runs"], options["max_active_tasks"], options["role"])
         compile(source, "CoreStack_DAG_AOI_generated.py", "exec")  # never write a broken DAG
         if not options["output"]:
             self.stdout.write(source, ending="")

@@ -51,10 +51,16 @@ Commands run from the service folder, `~/deployment/code/aoi`, beside the other 
 **1. Code and settings**
 
 ```bash
-mkdir -p ~/deployment/code/aoi/data && cd ~/deployment/code/aoi
+mkdir -p ~/deployment/code/aoi /storage/hdd20tb-01/aoi/data && cd ~/deployment/code/aoi
+chmod 700 /storage/hdd20tb-01/aoi        # private AOIs: no other login may read them
+ln -s /storage/hdd20tb-01/aoi/data data  # as TreeCrown and BioMon do
 git clone https://github.com/core-stack-org/core-stack-backend.git code
 cp code/deploy/aoi/.env.example .env && chmod 600 .env   # then fill it in
+cp code/deploy/aoi/docker-compose.yml docker-compose-prod.yml
 ```
+
+Like the other Tower services, ws5 starts from a `prod` compose file that is not in git.
+Here it is a plain copy: server settings go in `.env`, so do not edit it.
 
 Set `AOI_UID` and `AOI_GID` to the owner of `data/` (`id -u`, `id -g`). Make each
 secret with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
@@ -97,28 +103,37 @@ SQL
 **5. Start.** `aoi-init` creates and updates the tables before each start.
 
 ```bash
-docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
+docker-compose -f docker-compose-prod.yml up -d
 docker exec aoi_aoi_1 curl -fsS http://localhost:8000/healthz        # {"status": "ok"}
 docker exec aoi_aoi-worker_1 python manage.py aoi_base_files | wc -l  # lists every base file, or says what is missing
 ```
 
 **6. Airflow.** The DAG has one task per dataset and is generated from
-`computing/layer_registry.yaml`, so it always matches the code:
+`computing/layer_registry.yaml`, so it always matches the code. As every service on ws5, AOI
+has its own Airflow role, which may run only its own DAG. Create the role and the login
+before adding the DAG file, because the file names the role:
 
 ```bash
-docker exec aoi_aoi_1 python manage.py aoi_build_dag > CoreStack_DAG_AOI_generated.py
+A=corestac-stacd-airflow
+docker exec $A airflow roles create AOI_Op
+docker exec $A airflow roles add-perms AOI_Op -a can_read -r Website
+docker exec $A airflow roles add-perms AOI_Op -a can_edit -r 'DAG Runs'  # stops a run when its AOI is deleted
+docker exec $A airflow users create --username aoi_service --role AOI_Op \
+  --firstname AOI --lastname Service --email aoi-service@localhost --password '...'
+docker exec $A airflow variables set AOI_SERVICE_TOKEN 'the AOI_SERVICE_TOKEN in .env'
+docker exec aoi_aoi_1 python manage.py aoi_build_dag --role AOI_Op \
+  --max-active-runs 1 --max-active-tasks 2 > CoreStack_DAG_AOI_generated.py
+sudo cp CoreStack_DAG_AOI_generated.py ~/deployment/stacd/stacd_catalog_data/dags/
 ```
 
-Put the file in the STACD Airflow DAGs folder (`~/deployment/stacd/stacd_catalog_data/dags`,
-owned by root), then in Airflow:
-- add the Variable `AOI_SERVICE_TOKEN`, with the value in `.env`;
-- add a user for the service that may start this DAG, and put it in `AIRFLOW_USERNAME`
-  and `AIRFLOW_PASSWORD`;
-- check that the DAG `CoreStack_DAG_AOI` (`AIRFLOW_DAG_ID`) is listed and not paused.
+ws5's Airflow runs 4 tasks at a time for all services together, so keep the two limits.
+Within about 5 minutes the DAG `CoreStack_DAG_AOI` (`AIRFLOW_DAG_ID`) is listed. Then set
+`AIRFLOW_API_BASE`, `AIRFLOW_USERNAME` and `AIRFLOW_PASSWORD` in `.env` and recreate the
+containers (Update, below).
 
-Until Airflow is ready, leave `AIRFLOW_API_BASE` empty: `aoi-worker` then runs the
-datasets itself, with the same results. `CORESTACK_API_BASE` is where Airflow
-reports the end of a run, `http://aoi:8000`.
+With `AIRFLOW_API_BASE` empty, `aoi-worker` runs the datasets itself, with the same results:
+that is also the way back if Airflow is down. `CORESTACK_API_BASE` is where Airflow reports
+the end of a run, `http://aoi:8000`.
 
 **7. Nginx.** Add the route in [nginx.conf](nginx.conf) to `~/deployment/nginx/geoserver.conf`, inside
 its `server { }` block. Edit the file in place (`nano`, not `sed -i` or a copy over it): the container
@@ -148,15 +163,16 @@ If it prints 000, add `-x http://proxy21.iitd.ac.in:3128`; if that works, set
 
 ```bash
 cd ~/deployment/code/aoi/code && git pull && cd ..
-docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . rm -sf
-docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
+cp code/deploy/aoi/docker-compose.yml docker-compose-prod.yml
+docker-compose -f docker-compose-prod.yml rm -sf
+docker-compose -f docker-compose-prod.yml up -d
 ```
 
-- Use the same two commands after changing `.env`: a restart does not re-read it. Remove
+- Use the last two commands after changing `.env`: a restart does not re-read it. Remove
   before starting, because docker-compose 1.29.2 cannot recreate containers in place on newer
   Docker versions (`KeyError: 'ContainerConfig'`). The data is in `data/` and Postgres, not
   in the containers, and a run that was cut short continues.
-- After a change to `computing/layer_registry.yaml`, build the DAG again (step 6).
+- After a change to `computing/layer_registry.yaml`, build the DAG and copy it again (step 6, last two commands).
 - To change a library, edit its line in `conda-lock.txt` or `requirements.txt`, raise
   `VERSION`, build with the new number as the tag, run the tests, then set `AOI_IMAGE` in `.env`.
 
@@ -168,11 +184,13 @@ docker-compose -f code/deploy/aoi/docker-compose.yml --project-directory . up -d
   reach it through a proxy, set `AOI_GOOGLE_PROXY`. The compose file adds the internal
   hosts to `NO_PROXY` and `no_proxy`; add `aoi` and `aoi-worker` to Airflow's as well.
 - **Backups:** the database and `data/aoi/` together hold everything users made.
+  Keep the copies on another disk than `data/`.
   `docker exec corestackpostgres pg_dump -U postgres aoi | gzip > aoi_$(date +%F).sql.gz`
 
 ## Local development
 
-Add `-f code/deploy/aoi/docker-compose.local.yml` for a Postgres of its own and the
+Start with `docker compose -f code/deploy/aoi/docker-compose.yml
+-f code/deploy/aoi/docker-compose.local.yml --project-directory . up -d` for a Postgres of its own and the
 portal on http://localhost:8810. In `.env`, set `AOI_SCRIPT_NAME=`,
 `AOI_SECURE_COOKIES=False`, `DB_HOST=aoi-postgres` and `AOI_POSTGRES_DIR`;
 `AOI_DEV_LOGIN=True` allows sign-in by email. Tests: `python manage.py test aoi`.
