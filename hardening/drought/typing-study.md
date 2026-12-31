@@ -126,8 +126,46 @@ for an unknown stage or product, which is now a type error.
 - Whether a `rules` function returns an array or a NumPy scalar depends on the number of dimensions of its input (the properties test values, not return kinds).
 - Which functions accept lists, 0-d arrays and `np.bool_`: the annotations had to be widened to `ArrayLike` in `rules.py` for lists the tests pass (DW7 covers lists only for `dry_weeks`).
 
+## Pilot: deriving the properties blind, for the severity rule
+
+Question: if the properties are derived afresh from the code, does the typed code give a different list from the untyped code? This is a pilot on one area, the severity rule
+(`rules.py`: `vci_class`, `mai_class`, `sown_class`, `rain_trigger`, `window_class`, `weekly_labels`, `season_counts`; `classify.py`: `window_classes`, `classify_arrays`,
+`classify_season`, `publish`, `is_current`, `inputs_stamp` and the file-name helpers). I chose it because its functions take scalars, lists and arrays, which is where annotations should matter most.
+
+**Method.** Four agents (Claude, the same model that wrote the table), each with its own copy of `computing/drought/local` exported with `git archive`: two of the typed code (`4c69dff1`) and two of
+the untyped code (`acd58a75`). A copy has no git history, no property tests, no notes and no study files, and a stand-in settings module so that the package imports. Each agent was told to read only its
+copy and to list the properties it would want a Hypothesis suite to pin (examples, invariants, oracle, metamorphic, stateful, error cases, findings), and was not told about typing or the comparison. Four other agents then matched each list
+against the 58 `rules` rows of `property-table.csv` ("same", "partial" or none), seeing only the rows and one list, with no condition named. A last agent grouped the 128 properties that matched no row into clusters of the same claim.
+
+| Run | Code | Properties | Same | Partial | No row | Rows touched (of 58) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | typed | 87 | 30 | 23 | 34 | 47 |
+| 4 | typed | 83 | 28 | 22 | 33 | 50 |
+| 2 | untyped | 95 | 36 | 25 | 34 | 52 |
+| 3 | untyped | 92 | 47 | 18 | 27 | 51 |
+
+A row is touched when a derived property matched it as "same" or "partial". The matchers were not equally strict (the one for run 3 marked more as "same"), so the comparison uses rows touched, not the "same" counts.
+
+**What it shows**
+
+- Rows touched: typed 47 and 50, untyped 52 and 51. The two typed runs differ from each other by 3.
+- Agreement between runs (Jaccard of the rows touched): 0.80 for the two typed runs, 0.87 for the two untyped runs, 0.83 to 0.92 for the four typed-against-untyped pairs. A typed run is no further from an untyped run than two runs of the same code are from each other.
+- No row is touched only by typed runs. One row (IM9) is touched only by untyped runs. Three rows are touched by no run: IM7, IM10 and RT7.
+- The typed lists are about 9 % shorter (85 properties on average against 93.5). With two runs each, I cannot say this is more than noise.
+- 128 properties match no row (27 to 34 per run). They fall into 72 clusters: 29 were found by both conditions, 2 by both untyped runs only (class codes outside 0 to 2 are not validated; `inputs_stamp` raises on a missing file), and none by both typed runs only.
+  The rest were found by one author (typed 28, untyped 13). Most are about `classify_season`, `publish`, `is_current`, `inputs_stamp` and `classify_arrays`, which the baseline table covers thinly, in both conditions.
+- Of 12 clusters that are about types (accepted input types, dtypes, shapes, scalar or array return), typed authors wrote 9 and untyped authors 5, and only 2 were found by both conditions
+  (`classify_arrays` needs a boolean `crop` mask: all four runs; inconsistent pixel shapes raise: one typed and one untyped run). The grouping agent judged these by hand and some are borderline.
+
+**Reading.** For this area the typed code did not give a different list of properties, and no property that only typing produces was found twice. The type-level claims the agents wrote
+(lists and float32 accepted, a string raises `ValueError`, a scalar gives a 0-d array, not a NumPy scalar) are the ones in the section above on what no property covers.
+The measure of what types enforce stays the 14 of 533 in the table.
+
+**Limits.** One area, two runs per condition. The table, the derivations and the matching come from the same model, so they are not independent. The agents were told to read only their copy, which was not enforced;
+all four reported that they did. Only run 1 ran file-based checks (in temporary folders); the others read the file functions or used mocks, so those claims are unchecked against real files. The lists, the matches and the clusters are not
+committed (they are in a scratch folder); the numbers above are what they gave.
+
 ## Still to do: the rest of the comparison
 
-Derive a property list afresh from the untyped code (control) and from the typed code (treatment), in worktrees without `computing/drought/local/properties/`, and match each
-against this table. Then, once bodies are written (on the property-test branch, so both states share the tests), plant deliberate faults and count what the tests alone, Pyrefly alone
-and the tests with typeguard each catch.
+The blind derivation is done for one area (see the pilot above). Repeating it for the other eight areas, with more runs, would show whether the result holds. Then, once bodies are written
+(on the property-test branches, so both states share the tests), plant deliberate faults and count what the tests alone, Pyrefly alone and the tests with typeguard each catch.
