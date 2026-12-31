@@ -10,6 +10,7 @@ Not tests: season_vci reads a window-maximum file for every year from 2000, and 
 error) and not skip the year. ensure_window_max writes the files first, so this only matters if season_vci is called alone.
 """
 import numpy as np
+import pytest
 from hypothesis import given, strategies as st
 
 from computing.drought.local import vegetation
@@ -18,20 +19,39 @@ from computing.drought.local.properties.vegetation_moisture import oracle, strat
 from computing.drought.local.properties.vegetation_moisture.world import COLS, ROWS, WINDOW, modis_world
 
 
-@to_write
-@given(case=st.one_of(S.vci_cases(), S.vci_cases(spread=False)))
-def test_VC1_vci_matches_the_oracle(case):
+@given(case=st.one_of(S.vci_cases(), S.vci_cases(spread=False)),
+       holes=st.sets(st.tuples(st.integers(0, 11), st.integers(0, 2)), max_size=6), missing=st.booleans())
+def test_VC1_vci_matches_the_oracle(case, holes, missing):
     """VC1. Per pixel: vegetation.vci(value, history) equals oracle.vci (approx 1e-3: float32), with and without a spread in the
     history. The exact comparison also gives: results lie in 0..100 even for a value outside its history; the lowest value ever
     seen scores 0 and the highest 100; a greener value never scores lower; replacing value and history by gain * x + shift gives
     the same VCI; years with no value are left out of the lowest and the highest; the season's own value is in its history, so
     the clip never acts on it (unlike the rain normal, which leaves the season out)."""
+    value, history = case[0].copy(), case[1].copy()
+    for year, pixel in holes:                                     # years with no value, in the history only
+        if year < history.shape[0] and pixel < history.shape[1]:
+            history[year, pixel] = np.nan
+    if missing:
+        value[0] = np.nan
+    got = vegetation.vci(value, history)
+    for p in range(value.shape[0]):
+        want = oracle.vci(float(value[p]), [float(h) for h in history[:, p]])
+        assert (np.isnan(got[p]) and np.isnan(want)) or float(got[p]) == pytest.approx(want, abs=1e-3), p
 
 
-@to_write
-def test_VC2_no_spread_or_no_value_gives_nan():
+def test_VC2_nan_cases_and_exact_examples():
     """VC2. Pinned: a history of one repeated value gives NaN (not 0, not 100, not a division error); a NaN value gives NaN for
     every pixel; a pixel whose whole history is NaN gives NaN; appending all-NaN years to a history does not change a VCI."""
+    history = np.array([[0.0], [0.25], [0.5], [1.0]], dtype=np.float32)
+    nan_years = np.full((3, 1), np.nan, dtype=np.float32)
+    assert np.isnan(vegetation.vci(np.float32([0.5]), np.full((5, 1), 0.5, np.float32))).all()          # never changed
+    assert np.isnan(vegetation.vci(np.float32([0.75]), np.full((5, 1), 0.5, np.float32))).all()         # whatever the value
+    assert np.isnan(vegetation.vci(np.float32([np.nan]), history)).all()
+    assert np.isnan(vegetation.vci(np.float32([0.5]), nan_years)).all()
+    assert vegetation.vci(np.float32([0.5]), np.vstack([history, nan_years])).tolist() == [50.0]
+    assert vegetation.vci(np.float32([0.5]), history).tolist() == [50.0]
+    assert vegetation.vci(np.float32([2.0]), history).tolist() == [100.0]                                # kept within 0..100
+    assert vegetation.vci(np.float32([-1.0]), history).tolist() == [0.0]
 
 
 @to_write

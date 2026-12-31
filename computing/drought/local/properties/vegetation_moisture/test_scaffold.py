@@ -3,8 +3,7 @@ These run (they are not marked to_write)."""
 import math
 
 import numpy as np
-import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
 
 from computing.drought.local import moisture, vegetation, weeks
 from computing.drought.local.properties.vegetation_moisture import oracle, strategies as S
