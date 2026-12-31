@@ -7,16 +7,13 @@ reference.weekly_labels (oracle.weekly_labels) is the restatement.
 Start from: S.class_matrix() -> (windows, pixels) classes 0-3.
 """
 import numpy as np
-import pytest
 from hypothesis import given, strategies as st
 from hypothesis.extra.numpy import array_shapes, arrays
 
 from computing.drought.local import classify, rules
 from computing.drought.local.properties.rules import oracle, strategies as S
-from computing.drought.local.properties.scaffold import to_write
 
 
-@to_write
 @given(m=S.class_matrix())
 def test_WK1_labels_match_oracle(m):
     """WK1. For each pixel's column: rules.weekly_labels equals oracle.weekly_labels.
@@ -28,9 +25,26 @@ def test_WK1_labels_match_oracle(m):
     - WK8: Reverse or shuffle the pixels (columns): the labels are reversed or shuffled the same way; each pixel is labelled alone.
     - WK9: Reversing the windows reverses the weeks (the rule has no direction): weekly_labels(m[::-1]) == weekly_labels(m)[::-1].
     """
+    n, pixels = m.shape
+    got = rules.weekly_labels(m)
+    assert got.shape == (n + 3, pixels) and got.dtype == np.uint8
+    for j in range(pixels):
+        assert got[:, j].tolist() == oracle.weekly_labels(m[:, j].tolist())
+        assert set(got[:, j].tolist()) <= set(m[:, j].tolist()) | {0}                      # WK2
+    for week in range(n + 3):                                                              # WK3
+        for i in range(max(0, week - 3), min(n, week + 1)):
+            assert (got[week] >= m[i]).all()
+    assert (got[0] == m[0]).all() and (got[-1] == m[-1]).all()                             # WK6
+    assert rules.weekly_labels(m[:, ::-1]).tolist() == got[:, ::-1].tolist()               # WK8
+    assert rules.weekly_labels(m[::-1]).tolist() == got[::-1].tolist()                     # WK9
+    for i in range(n):                                                                     # WK7
+        raised = m.copy()
+        raised[i] = np.minimum(raised[i] + 1, 3)
+        after = rules.weekly_labels(raised)
+        assert (after >= got).all()
+        assert (after[:i] == got[:i]).all() and (after[i + 4:] == got[i + 4:]).all()
 
 
-@to_write
 @given(m=S.class_matrix(), i=st.integers(0, 21), cls=st.integers(1, 3))
 def test_WK4_window_stays_in_its_weeks(m, i, cls):
     """WK4. All windows none except window i with class c: weeks i .. i+3 are c and every other week is 0 (the class never leaks past the window's
@@ -38,12 +52,33 @@ def test_WK4_window_stays_in_its_weeks(m, i, cls):
     Also covered here (by the exact comparison or a pinned example):
     - WK5: Windows all of class c (including the first and last: weeks at the ends are in only one window): all n + 3 weeks are c.
     """
+    n, pixels = m.shape
+    i = i % n
+    alone = np.zeros((n, pixels), np.uint8)
+    alone[i] = cls
+    got = rules.weekly_labels(alone)
+    assert i + 3 < got.shape[0]
+    assert (got[i:i + 4] == cls).all()
+    assert (got[:i] == 0).all() and (got[i + 4:] == 0).all()
+    assert (rules.weekly_labels(np.full((n, pixels), cls, np.uint8)) == cls).all()         # WK5: the ends too
 
 
-@to_write
 def test_WK10_season_size_and_ends():
     """WK10. With the season's 22 windows (weeks 19-40): 25 labels, the label of week 43 coming from the window of week 40 alone, week 19 from
     the window of week 19 alone (rules.weekly_labels depends on config.WINDOW_WEEKS = 4; classify.SEASON_WEEKS = 19..43)."""
+    assert len(classify.WINDOW_STARTS) == 22 and classify.WINDOW_STARTS[0] == 19 and classify.WINDOW_STARTS[-1] == 40
+    assert classify.SEASON_WEEKS == list(range(19, 44))
+    classes = np.zeros((22, 1), np.uint8)
+    assert rules.weekly_labels(classes).shape == (len(classify.SEASON_WEEKS), 1)
+    last = classes.copy()
+    last[-1] = 3                                              # the window of week 40 alone
+    labels = rules.weekly_labels(last)[:, 0].tolist()
+    assert labels[classify.SEASON_WEEKS.index(43)] == 3 and labels[classify.SEASON_WEEKS.index(37)] == 0
+    assert labels.index(3) == classify.SEASON_WEEKS.index(40)  # weeks 40-43
+    first = classes.copy()
+    first[0] = 2                                              # the window of week 19 alone
+    labels = rules.weekly_labels(first)[:, 0].tolist()
+    assert labels[:4] == [2, 2, 2, 2] and labels[4:] == [0] * 21
 
 
 LABELS = st.sampled_from([0, 1, 2, 3, 255])
