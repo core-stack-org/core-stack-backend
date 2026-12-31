@@ -12,6 +12,7 @@ import json
 import logging
 
 from nrm_app.settings import CE_API_URL
+from bot_interface.auth import get_ce_api_headers
 
 logger = logging.getLogger(__name__)
 
@@ -843,6 +844,7 @@ def process_and_submit_work_demand(self, user_log_id):
                 api_url,
                 data=payload,
                 files=files,
+                headers=get_ce_api_headers(),
                 timeout=30,
             )
 

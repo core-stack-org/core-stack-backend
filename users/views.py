@@ -742,30 +742,20 @@ class ForgotPasswordView(APIView):
     permission_classes = [permissions.AllowAny]
     schema = None
 
-    GENERIC_MSG = "If a matching account exists and has an email on file, a password reset link has been sent."
+    GENERIC_MSG = (
+        "If a matching account exists and has an email on file, a password reset link has been sent. "
+        "If your account does not have an email on file, please contact your organization administrator or support."
+    )
 
     def post(self, request):
         serializer = ForgotPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         username = serializer.validated_data["username"]
-        provided_email = serializer.validated_data.get("email")
-
         user = User.objects.filter(username=username).first()
-        if user is None:
+        target_email = (user.email or "").strip() if user is not None else ""
+        if user is None or not user.is_active or not target_email:
             return Response({"detail": self.GENERIC_MSG}, status=status.HTTP_200_OK)
-
-        target_email = user.email
-        if not target_email:
-            if not provided_email:
-                return Response(
-                    {"detail": "No email address on file for this account. Please provide an email to receive the reset link.",
-                     "email_required": True},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            user.email = provided_email
-            user.save(update_fields=["email"])
-            target_email = provided_email
 
         token = password_reset_token_generator.make_token(user)
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))

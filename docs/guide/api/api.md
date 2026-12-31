@@ -167,35 +167,20 @@ The API uses JWT (JSON Web Tokens) for authentication. Here's how the authentica
 ### Forgot Password
 - **URL**: `/api/v1/auth/forgot-password/`
 - **Method**: POST
-- **Description**: Request a password reset link. The client sends the username; if the account has an email on file the reset link is sent immediately. If not, the API responds asking for an email, and the client re-submits with both username and email.
+- **Description**: Request a password reset link. If the account exists, is active, and already has an email address on file, a reset link is sent to that address. Accounts without an email on file cannot self-reset via a caller-supplied email and must be reset by an organization administrator or support.
 - **Authentication**: Not required
-- **Step 1 — Request Body**:
+- **Request Body**:
   ```json
   {
     "username": "user123"
   }
   ```
-- **Step 1 — Success Response** (`200 OK`): Reset link sent to the email on file.
-- **Step 1 — No email on file** (`400 Bad Request`):
-  ```json
-  {
-    "detail": "No email address on file for this account. Please provide an email to receive the reset link.",
-    "email_required": true
-  }
-  ```
-- **Step 2 (if `email_required`)** — Re-submit with email:
-  ```json
-  {
-    "username": "user123",
-    "email": "user@example.com"
-  }
-  ```
-  The provided email is saved to the user's profile and the reset link is sent to it.
+- **Response** (`200 OK`): Always returns a generic confirmation message to avoid leaking whether an account exists or has an email on file.
 - **Notes**:
   - The reset link is valid for 3 days (`PASSWORD_RESET_TIMEOUT`)
-  - `username` is always required
-  - `email` is only needed when the account has no email on file
-  - The provided email is persisted on the user profile so future resets work directly
+  - `username` is required
+  - Caller-supplied email addresses are never accepted or saved
+  - For users without an email on file, an Organization Admin or Superadmin can reset their password via `POST /api/v1/users/{user_id}/reset_password/`
 
 ### Reset Password (via link)
 - **URL**: `/api/v1/auth/reset-password/<uidb64>/<token>/`
@@ -1555,23 +1540,16 @@ Superadmins have multiple ways to access watershed plans depending on their cont
 
 ### Password Reset Flow
 
-1. Request a password reset:
+1. Request a password reset (for users with an email on file):
    ```bash
    curl -X POST http://api.example.com/api/v1/auth/forgot-password/ \
      -H "Content-Type: application/json" \
      -d '{"username": "user123"}'
    ```
 
-2. If the API responds with `"email_required": true`, re-submit with an email:
-   ```bash
-   curl -X POST http://api.example.com/api/v1/auth/forgot-password/ \
-     -H "Content-Type: application/json" \
-     -d '{"username": "user123", "email": "user@example.com"}'
-   ```
+2. The user receives an email with a reset link and opens it in their browser to set a new password.
 
-3. The user receives an email with a reset link and opens it in their browser to set a new password.
-
-3. For users without email, an admin can reset the password directly:
+3. For users without an email on file, an admin can reset the password directly:
    ```bash
    curl -X POST http://api.example.com/api/v1/users/{user_id}/reset_password/ \
      -H "Authorization: Bearer {access_token}" \

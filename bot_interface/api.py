@@ -1,3 +1,4 @@
+import hmac
 import json
 from rest_framework.decorators import api_view, schema
 from rest_framework.response import Response
@@ -67,28 +68,28 @@ def whatsapp_webhook(request):
     print("START TIME = ", datetime.now())
     if request.method == "GET":
         # Example incoming:
-        # GET /whatsapp_webhook?hub.mode=subscribe&hub.challenge=964057123&hub.verify_token=hello
+        # GET /whatsapp_webhook?hub.mode=subscribe&hub.challenge=964057123&hub.verify_token=<token>
         mode = request.GET.get("hub.mode")
         challenge = request.GET.get("hub.challenge")
-        verify_token = request.GET.get("hub.verify_token")
+        verify_token = request.GET.get("hub.verify_token") or ""
+        expected_token = getattr(settings, "WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")
 
-        print(
-            "Webhook verification attempt: mode=%s token=%s challenge=%s",
-            mode,
-            verify_token,
-            challenge,
-        )
+        print(f"Webhook verification attempt: mode={mode}")
 
-        if mode == "subscribe" and verify_token == "Hello Coretsack":
+        if (
+            mode == "subscribe"
+            and expected_token
+            and hmac.compare_digest(verify_token, expected_token)
+        ):
             # Return challenge as plain text with 200 OK
             return HttpResponse(challenge, content_type="text/plain", status=200)
         else:
-            print(
-                "Webhook verification failed: mode=%s verify_token=%s expected=%s",
-                mode,
-                verify_token,
-                "Hello Corestack",
-            )
+            if not expected_token:
+                print(
+                    "Webhook verification failed: WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured"
+                )
+            else:
+                print(f"Webhook verification failed: mode={mode}")
             return HttpResponseForbidden("Verification token mismatch")
 
     webhook_params = request.GET.dict()

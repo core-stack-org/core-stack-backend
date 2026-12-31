@@ -1,5 +1,6 @@
 import bot_interface.models
 import json
+from django.conf import settings
 from nrm_app.settings import (
     AUTH_TOKEN_360,
     ES_AUTH,
@@ -30,6 +31,14 @@ ES_HEADERS = {
 }
 
 CALL_PATCH_HEADER = {"Authorization": f"ApiKey {CALL_PATCH_API_KEY}"}
+
+
+def get_ce_api_headers(extra_headers=None):
+    headers = dict(extra_headers) if extra_headers else {}
+    api_key = getattr(settings, "CE_API_KEY", "") or getattr(settings, "API_KEY", "")
+    if api_key:
+        headers["X-API-Key"] = api_key
+    return headers
 
 
 def get_bsp_url_headers(bot_instance_id):

@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from django.http import HttpRequest
 from rest_framework import status
-from rest_framework.decorators import api_view, parser_classes, schema
+from rest_framework.decorators import parser_classes, schema
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
 
@@ -38,7 +38,6 @@ from projects.models import Project, AppType
 from users.models import User
 from bot_interface.models import Bot
 from public_api.views import get_location_info_by_lat_lon
-from utilities.auth_utils import auth_free
 from nrm_app.settings import S3_BUCKET, S3_REGION
 from utilities.auth_check_decorator import api_security_check
 from .utils import create_community_for_project
@@ -288,7 +287,7 @@ def handle_media_upload(request, item, user, source, bot_id=None):
     },
     tags=["Community Engagement APIs"],
 )
-@api_security_check(allowed_methods="POST", auth_type="Auth_free")
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
 @parser_classes([MultiPartParser, FormParser])
 def upsert_item(request):
@@ -481,9 +480,8 @@ def upsert_item(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["POST"])
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 @parser_classes([MultiPartParser, FormParser])
 def attach_media_to_item(request):
     try:
@@ -613,12 +611,20 @@ def attach_media_to_item(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_community_details(request):
     try:
-        community_id = request.data.get("community_id")
+        community_id = request.query_params.get("community_id") or request.data.get(
+            "community_id"
+        )
+        if not community_id and request.body:
+            try:
+                community_id = json.loads(request.body.decode("utf-8")).get(
+                    "community_id"
+                )
+            except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+                pass
         if not community_id:
             return Response(
                 {
@@ -729,9 +735,8 @@ def get_community_details(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_communities_by_location(request):
     try:
         print("Request query params:", request.query_params, request)
@@ -846,9 +851,8 @@ def get_communities_by_location(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_communities_by_lat_lon(request):
     try:
         lat = float(request.query_params.get("latitude"))
@@ -958,9 +962,8 @@ def get_communities_by_lat_lon(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_community_by_user(request):
     try:
         data = []
@@ -1061,9 +1064,8 @@ def get_community_by_user(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["POST"])
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 @parser_classes([MultiPartParser, FormParser])
 def map_users_to_community(request):
     try:
@@ -1213,9 +1215,8 @@ def map_users_to_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["POST"])
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 @parser_classes([MultiPartParser, FormParser])
 def add_user_to_community(request):
     try:
@@ -1362,9 +1363,8 @@ def add_user_to_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["POST"])
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def is_user_in_community(request):
     try:
         number = request.data.get("number")
@@ -1517,9 +1517,8 @@ def is_user_in_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_districts_with_community(request):
     try:
         state_id = request.query_params.get("state_id").strip()
@@ -1644,9 +1643,8 @@ def get_districts_with_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_tehsils_with_community(request):
     try:
         district_id = request.query_params.get("district_id").strip()
@@ -1740,9 +1738,8 @@ def get_tehsils_with_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["POST"])
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def update_last_accessed_community(request):
     try:
         user_id = request.data.get("user_id")
@@ -1905,9 +1902,8 @@ def update_last_accessed_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_items_by_community(request):
     try:
         community_id = request.query_params.get("community_id")
@@ -2128,9 +2124,8 @@ def get_items_by_community(request):
     },
     tags=["Community Engagement APIs"],
 )
-@api_view(["GET"])
+@api_security_check(allowed_methods="GET", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def get_items_status(request):
     try:
         contact_number = request.query_params.get("number")
@@ -2193,9 +2188,8 @@ def get_items_status(request):
         )
 
 
-@api_view(["POST"])
+@api_security_check(allowed_methods="POST", auth_type="JWT_or_API_key")
 @schema(None)
-@auth_free
 def create_community(request):
     try:
         name = request.data.get("name")

@@ -236,7 +236,6 @@ class UserProjectGroupSerializer(serializers.ModelSerializer):
 
 class ForgotPasswordSerializer(serializers.Serializer):
     username = serializers.CharField(required=True)
-    email = serializers.EmailField(required=False)
 
 
 class AdminResetPasswordSerializer(serializers.Serializer):

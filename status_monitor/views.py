@@ -66,7 +66,6 @@ class StatusPageView(TemplateView):
 
             endpoint_data.append({
                 "name": ep.name,
-                "url": ep.url,
                 "current_up": current_up,
                 "uptime_pct": uptime_pct,
                 "response_time_ms": latest.response_time_ms if latest else None,

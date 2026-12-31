@@ -75,6 +75,7 @@ TMP_LOCATION = resolve_env_path(
 ODK_USERNAME = env("ODK_USERNAME")
 AUTH_TOKEN_FB_META = env("AUTH_TOKEN_FB_META")
 ODK_PASSWORD = env("ODK_PASSWORD")
+ODK_SETTLEMENT_FORM_URL = env("ODK_SETTLEMENT_FORM_URL", default="")
 DEPLOYMENT_DIR = resolve_env_path("DEPLOYMENT_DIR", default="$BACKEND_DIR")
 # MARK: ODK Sync Creds
 ODK_USER_EMAIL_SYNC = env("ODK_USER_EMAIL_SYNC")
@@ -533,6 +534,7 @@ DPR_S3_FOLDER = env("DPR_S3_FOLDER", default="")
 AUTH_TOKEN_360 = env("AUTH_TOKEN_360")
 ES_AUTH = env("ES_AUTH")
 CALL_PATCH_API_KEY = env("CALL_PATCH_API_KEY")
+WHATSAPP_WEBHOOK_VERIFY_TOKEN = env("WHATSAPP_WEBHOOK_VERIFY_TOKEN", default="")
 
 # Community Engagement API Configuration
 WHATSAPP_MEDIA_PATH = resolve_env_path(
@@ -549,6 +551,7 @@ PLAN_REPORT_RECIPIENTS = env.list("PLAN_REPORT_RECIPIENTS", default=[])
 FERNET_KEY = env("FERNET_KEY")
 
 API_KEY = env("API_KEY", default="")
+CE_API_KEY = env("CE_API_KEY", default="")
 RECAPTCHA_SECRET_KEY = env("RECAPTCHA_SECRET_KEY", default="")
 
 
