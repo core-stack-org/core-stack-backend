@@ -31,22 +31,26 @@ import shutil
 import sys
 import time
 import warnings
+from collections.abc import Generator, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Protocol, TypedDict
 from urllib.parse import urlparse
 
-
 import numpy as np
+import numpy.typing as nptypes
 import rasterio
 import requests
 import shapely
 from rasterio.crs import CRS
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.features import rasterize
+from rasterio.io import DatasetReader, DatasetWriter
 from rasterio.transform import Affine
 from rasterio.windows import Window
+from requests import PreparedRequest, Response, Session
 from requests.adapters import HTTPAdapter
 from shapely.geometry import shape
 from urllib3.util.retry import Retry
@@ -77,14 +81,16 @@ CHIRPS_WINDOW = Window(
     round((CHIRPS_BOUNDS[2] - CHIRPS_BOUNDS[0]) / CHIRPS_RES),
     round((CHIRPS_BOUNDS[3] - CHIRPS_BOUNDS[1]) / CHIRPS_RES),
 )
-CHIRPS_TRANSFORM = Affine(
+CHIRPS_TRANSFORM: Affine = Affine(
     CHIRPS_RES, 0, -180 + CHIRPS_WINDOW.col_off * CHIRPS_RES,
     0, -CHIRPS_RES, 50 - CHIRPS_WINDOW.row_off * CHIRPS_RES,
 )
 
 # MODIS sinusoidal grid: 2400 x 2400 pixel tiles, numbered h (columns) and v (rows).
-SINUSOIDAL = CRS.from_proj4("+proj=sinu +lon_0=0 +x_0=0 +y_0=0 +R=6371007.181 +units=m +no_defs")
+SINUSOIDAL: CRS = CRS.from_proj4("+proj=sinu +lon_0=0 +x_0=0 +y_0=0 +R=6371007.181 +units=m +no_defs")
 EARTH_RADIUS = 6371007.181
+GRID_X0: float
+GRID_Y0: float
 GRID_X0, GRID_Y0 = -20015109.354, 10007554.677
 TILE_PX = 2400
 PIXEL = 1111950.5196666666 / TILE_PX
@@ -98,7 +104,16 @@ MODIS_DAYS = list(range(121, 338, 8))  # composite start days kept: 1 May - 3 De
 WAIT_FOR_TILES_DAYS = 45  # after this, a composite with missing tiles is written without them
 DOWNLOAD_ATTEMPTS = 5
 
-MODIS_PRODUCTS = {
+
+
+class ModisProduct(TypedDict):
+    short_name: str
+    version: str
+    first_year: int
+    layers: dict[str, tuple[str, str, int]]  # file suffix: (HDF layer, dtype, no-data)
+
+
+MODIS_PRODUCTS: dict[str, ModisProduct] = {
     "mod09a1": {
         "short_name": "MOD09A1",
         "version": "061",
@@ -149,7 +164,7 @@ class DownloadError(RuntimeError):
 
 
 @contextmanager
-def gdal_settings():
+def gdal_settings() -> Generator[None, None, None]:
     """GDAL settings for the download, set only while it runs and only where not set already:
     the backend process shares its environment with every other layer."""
     share = Path(sys.prefix) / "share"
@@ -177,14 +192,14 @@ def gdal_settings():
 # ---------------------------------------------------------------- shared helpers
 
 
-def http_session():
+def http_session() -> Session:
     session = requests.Session()
     retry = Retry(total=5, backoff_factor=5, status_forcelist=(429, 500, 502, 503, 504))
     session.mount("https://", HTTPAdapter(max_retries=retry))
     return session
 
 
-def chirps_session():
+def chirps_session() -> Session:
     """As http_session, but a refused request (403) is retried too, after 30 s, 1 and 2 minutes:
     the CHIRPS server refuses bursts of requests for a while. At NASA a 403 means no access."""
     session = requests.Session()
@@ -193,21 +208,21 @@ def chirps_session():
     return session
 
 
-def read_json(path):
+def read_json(path: Path) -> dict[str, Any]:
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
 
 
-def write_json(path, data):
+def write_json(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
     os.replace(tmp, path)
 
 
 @contextmanager
-def folder_lock(folder, name=".lock", wait=False):
+def folder_lock(folder: Path, name: str = ".lock", wait: bool = False) -> Generator[None, None, None]:
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / name, "w") as handle:
         try:
@@ -218,23 +233,24 @@ def folder_lock(folder, name=".lock", wait=False):
 
 
 @contextmanager
-def no_lock():
+def no_lock() -> Generator[None, None, None]:
     yield
 
 
-def same_crs(written, expected):
+def same_crs(written: CRS | None, expected: CRS) -> bool:
     if written is None:
         return False
     if expected.to_epsg():
         return written.to_epsg() == expected.to_epsg()
 
-    def params(crs):
+    def params(crs: CRS) -> set[str]:
         return {p for p in crs.to_proj4().split() if not p.startswith(("+no_defs", "+type"))}
 
     return params(written) == params(expected)
 
 
-def write_geotiff(path, data, transform, crs, nodata, predictor, tags):
+def write_geotiff(path: Path, data: nptypes.NDArray[Any], transform: Affine, crs: CRS, nodata: float | None,
+                  predictor: int, tags: Mapping[str, object]) -> Path:
     """Write to <path>.tmp and check the CRS; the caller moves it into place."""
     tmp = path.with_name(path.name + ".tmp")
     profile = {
@@ -273,7 +289,7 @@ class EarthdataSession(requests.Session):
     """Sends the login to urs.earthdata.nasa.gov but drops it on the final redirect to
     the file store, which refuses requests that carry two kinds of credentials."""
 
-    def rebuild_auth(self, prepared_request, response):
+    def rebuild_auth(self, prepared_request: PreparedRequest, response: Response) -> None:
         headers = prepared_request.headers
         if "Authorization" in headers:
             old = urlparse(response.request.url).hostname
@@ -282,7 +298,7 @@ class EarthdataSession(requests.Session):
                 del headers["Authorization"]
 
 
-def read_env_file(path):
+def read_env_file(path: Path) -> dict[str, str]:
     values = {}
     for line in path.read_text().splitlines():
         line = line.strip()
@@ -298,7 +314,7 @@ def read_env_file(path):
     return values
 
 
-def earthdata_login():
+def earthdata_login() -> tuple[str, str] | None:
     user = os.environ.get("USERNAME_GESDISC", "").strip()
     password = os.environ.get("PASSWORD_GESDISC", "")
     if (not user or not password) and ENV_FILE.is_file():
@@ -306,13 +322,13 @@ def earthdata_login():
             values = read_env_file(ENV_FILE)
         except OSError as exc:
             log.warning("Could not read %s: %s", ENV_FILE, exc)
-            values = {}
+            values: dict[str, str] = {}
         user = user or values.get("USERNAME_GESDISC", "").strip()
         password = password or values.get("PASSWORD_GESDISC", "")
     return (user, password) if user and password else None
 
 
-def raise_for_login(response, first_chunk):
+def raise_for_login(response: Response, first_chunk: bytes) -> None:
     if response.status_code == 401:
         raise LoginError(
             "Earthdata rejected the username or password (USERNAME_GESDISC / "
@@ -329,7 +345,7 @@ def raise_for_login(response, first_chunk):
         )
 
 
-def check_login(http, auth):
+def check_login(http: Session, auth: tuple[str, str]) -> None:
     """Fetch the start of one small MODIS file to prove the login works."""
     entries = cmr_search(http, "MOD16A2GF", "061", dt.date(2024, 7, 11), dt.date(2024, 7, 11),
                          page_size=1, all_pages=False)
@@ -345,7 +361,7 @@ def check_login(http, auth):
         session.close()
 
 
-def hdf4_supported():
+def hdf4_supported() -> bool:
     with rasterio.Env() as env:
         return "HDF4" in env.drivers()
 
@@ -353,11 +369,11 @@ def hdf4_supported():
 # ---------------------------------------------------------------- CHIRPS
 
 
-def chirps_path(root, day):
+def chirps_path(root: Path, day: dt.date) -> Path:
     return root / "daily" / str(day.year) / f"chirps_{day:%Y_%m_%d}.tif"
 
 
-def chirps_days_on_server(http, year):
+def chirps_days_on_server(http: Session, year: int) -> dict[dt.date, str]:
     """Day -> URL. The COG folder lags months behind the .tif.gz folder, so days it does
     not have yet come from the .tif.gz files (same values, but the whole globe)."""
     days = {}
@@ -373,7 +389,7 @@ def chirps_days_on_server(http, year):
     return days
 
 
-def read_chirps_window(src, url):
+def read_chirps_window(src: DatasetReader | DatasetWriter, url: str) -> nptypes.NDArray[Any]:
     t = src.transform
     if (src.width, src.height) != (7200, 2000) or max(
         abs(t.a - CHIRPS_RES), abs(t.e + CHIRPS_RES), abs(t.c + 180), abs(t.f - 50)
@@ -382,7 +398,7 @@ def read_chirps_window(src, url):
     return src.read(1, window=CHIRPS_WINDOW)
 
 
-def chirps_fetch_day(day, url, out_path):
+def chirps_fetch_day(day: dt.date, url: str, out_path: Path) -> None:
     if url.endswith(".cog"):
         with rasterio.open(f"/vsicurl/{url}") as src:
             data = read_chirps_window(src, url)
@@ -397,7 +413,7 @@ def chirps_fetch_day(day, url, out_path):
     os.replace(tmp, out_path)
 
 
-def chirps_fetch_with_retries(day, url, out_path, attempts=3):
+def chirps_fetch_with_retries(day: dt.date, url: str, out_path: Path, attempts: int = 3) -> None:
     for attempt in range(1, attempts + 1):
         try:
             return chirps_fetch_day(day, url, out_path)
@@ -407,7 +423,7 @@ def chirps_fetch_with_retries(day, url, out_path, attempts=3):
             time.sleep(10 * attempt)
 
 
-def run_chirps(periodic_dir, http, args):
+def run_chirps(periodic_dir: Path, http: Session, args: SimpleNamespace) -> int:
     root = periodic_dir / "rainfall_chirps"
     manifest_path = root / "manifest.json"
     manifest = read_json(manifest_path)
@@ -482,12 +498,12 @@ def run_chirps(periodic_dir, http, args):
 # ---------------------------------------------------------------- MODIS
 
 
-def to_sinusoidal(coords):
+def to_sinusoidal(coords: nptypes.NDArray[np.float64]) -> nptypes.NDArray[np.float64]:
     lon, lat = np.radians(coords[:, 0]), np.radians(coords[:, 1])
     return np.column_stack((EARTH_RADIUS * lon * np.cos(lat), EARTH_RADIUS * lat))
 
 
-def build_mask(boundary_path):
+def build_mask(boundary_path: str | Path) -> tuple[nptypes.NDArray[np.uint8], Affine]:
     """India boundary + 10 km, rasterised on the MODIS grid."""
     collection = json.loads(Path(boundary_path).read_text())
     crs_name = str(((collection.get("crs") or {}).get("properties") or {}).get("name", "CRS84"))
@@ -505,7 +521,18 @@ def build_mask(boundary_path):
     return mask, transform
 
 
-def load_modis_grid(periodic_dir, boundary_path, save):
+class ModisGrid(Protocol):
+    """What load_modis_grid builds (a SimpleNamespace): the India mask on the MODIS grid."""
+    mask: nptypes.NDArray[np.bool_]
+    transform: Affine
+    col0: int  # grid column and row of the mask's top-left pixel
+    row0: int
+    height: int
+    width: int
+    tiles: list[tuple[int, int]]  # (h, v) of the tiles that touch the mask
+
+
+def load_modis_grid(periodic_dir: Path, boundary_path: str | Path, save: bool) -> ModisGrid:
     """Grid and India mask shared by both MODIS products. Built once and kept, so every
     file stays on the same grid; delete the mask only together with the MODIS folders."""
     path = periodic_dir / MASK_FILE
@@ -536,7 +563,8 @@ def load_modis_grid(periodic_dir, boundary_path, save):
                            height=height, width=width, tiles=tiles)
 
 
-def cmr_search(http, short_name, version, first_day, last_day, page_size=2000, all_pages=True):
+def cmr_search(http: Session, short_name: str, version: str, first_day: dt.date, last_day: dt.date,
+               page_size: int = 2000, all_pages: bool = True) -> list[dict[str, Any]]:
     params = {
         "short_name": short_name,
         "version": version,
@@ -544,7 +572,8 @@ def cmr_search(http, short_name, version, first_day, last_day, page_size=2000, a
         "bounding_box": CMR_BBOX,
         "page_size": page_size,
     }
-    headers, entries = {}, []
+    headers: dict[str, str] = {}
+    entries: list[dict[str, Any]] = []
     while True:
         response = http.get(CMR_URL, params=params, headers=headers, timeout=120)
         response.raise_for_status()
@@ -556,10 +585,21 @@ def cmr_search(http, short_name, version, first_day, last_day, page_size=2000, a
         headers["CMR-Search-After"] = token
 
 
+class Granule(Protocol):
+    """What parse_granule builds (a SimpleNamespace): one tile of one composite in CMR."""
+    title: str
+    year: int
+    doy: int
+    tile: tuple[int, int]  # (h, v)
+    made: str  # production time, 13 digits
+    url: str
+    size_mb: float
+
+
 GRANULE_RE = re.compile(r"\.A(\d{4})(\d{3})\.h(\d\d)v(\d\d)\.\d{3}\.(\d{13})$")
 
 
-def parse_granule(entry):
+def parse_granule(entry: Mapping[str, Any]) -> Granule | None:
     match = GRANULE_RE.search(entry.get("title", ""))
     url = next(
         (link["href"] for link in entry.get("links", [])
@@ -573,19 +613,19 @@ def parse_granule(entry):
                            made=made, url=url, size_mb=float(entry.get("granule_size") or 0))
 
 
-def composite_day(year, doy):
+def composite_day(year: int, doy: int) -> dt.date:
     return dt.date(year, 1, 1) + dt.timedelta(days=doy - 1)
 
 
-def layer_path(product_dir, short_name, day, suffix):
+def layer_path(product_dir: Path, short_name: str, day: dt.date, suffix: str) -> Path:
     return product_dir / str(day.year) / f"{short_name}_{day:%Y_%m_%d}_{suffix}.tif"
 
 
-def composite_done(product_dir, spec, day):
+def composite_done(product_dir: Path, spec: ModisProduct, day: dt.date) -> bool:
     return all(layer_path(product_dir, spec["short_name"], day, s).exists() for s in spec["layers"])
 
 
-def download_granule(granule, raw_dir, auth):
+def download_granule(granule: Granule, raw_dir: Path, auth: tuple[str, str] | None) -> Path:
     path = raw_dir / Path(urlparse(granule.url).path).name
     if path.exists():
         return path
@@ -621,7 +661,7 @@ def download_granule(granule, raw_dir, auth):
             session.close()
 
 
-def read_tile(hdf_path, layer, tile, dtype):
+def read_tile(hdf_path: Path, layer: str, tile: tuple[int, int], dtype: str) -> tuple[nptypes.NDArray[Any], dict[str, str]]:
     # The HDF file itself has no grid; only its layers do.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NotGeoreferencedWarning)
@@ -646,7 +686,9 @@ def read_tile(hdf_path, layer, tile, dtype):
     return data, tags
 
 
-def process_composite(spec, day, granules, missing, grid, product_dir, auth, workers, keep_raw):
+def process_composite(spec: ModisProduct, day: dt.date, granules: dict[tuple[int, int], Granule],
+                      missing: list[tuple[int, int]], grid: ModisGrid, product_dir: Path,
+                      auth: tuple[str, str] | None, workers: int, keep_raw: bool) -> None:
     """Download the tiles of one composite, merge each layer for India and write it."""
     raw_dir = product_dir / "_raw" / f"{day:%Y_%m_%d}"
     with ThreadPoolExecutor(workers) as pool:
@@ -657,7 +699,7 @@ def process_composite(spec, day, granules, missing, grid, product_dir, auth, wor
     written = {}
     for suffix, (layer, dtype, nodata) in spec["layers"].items():
         out = np.full((grid.height, grid.width), nodata, dtype=dtype)
-        layer_tags = {}
+        layer_tags: dict[str, str] = {}
         for tile, path in paths.items():
             data, layer_tags = read_tile(path, layer, tile, dtype)
             r, c = tile[1] * TILE_PX - grid.row0, tile[0] * TILE_PX - grid.col0
@@ -685,7 +727,7 @@ def process_composite(spec, day, granules, missing, grid, product_dir, auth, wor
         shutil.rmtree(raw_dir, ignore_errors=True)
 
 
-def run_modis(key, periodic_dir, http, auth, args):
+def run_modis(key: str, periodic_dir: Path, http: Session, auth: tuple[str, str] | None, args: SimpleNamespace) -> int:
     spec = MODIS_PRODUCTS[key]
     product_dir = periodic_dir / key
     start_year = getattr(args, f"{key}_start_year")
@@ -718,7 +760,7 @@ def run_modis(key, periodic_dir, http, auth, args):
                 todo = [d for d in days if not composite_done(product_dir, spec, d)]
                 if not todo or todo[0] > today:
                     continue
-                found = {}
+                found: dict[int, dict[tuple[int, int], Granule]] = {}
                 for entry in cmr_search(http, spec["short_name"], spec["version"], days[0], days[-1]):
                     g = parse_granule(entry)
                     if g and g.year == year and g.doy in MODIS_DAYS and g.tile in grid.tiles:
@@ -785,7 +827,7 @@ def run_modis(key, periodic_dir, http, auth, args):
 # ---------------------------------------------------------------- run
 
 
-def download_in_progress(data_dir=None):
+def download_in_progress(data_dir: str | Path | None = None) -> bool:
     """True while another download holds one of the product folders' locks."""
     periodic_dir = Path(data_dir or DATA_DIR) / "base_layers" / "periodic"
     for folder in (periodic_dir / "rainfall_chirps", *(periodic_dir / key for key in MODIS_PRODUCTS)):
@@ -801,12 +843,12 @@ def download_in_progress(data_dir=None):
     return False
 
 
-def folders_not_writable(data_dir=None):
+def folders_not_writable(data_dir: str | Path | None = None) -> str | None:
     """A message naming what under base_layers/periodic this process cannot write, or None."""
     return not_writable(Path(data_dir or DATA_DIR) / "base_layers" / "periodic")
 
 
-def latest_dates(periodic_dir):
+def latest_dates(periodic_dir: Path) -> dict[str, str | None]:
     """The latest day or composite on disk per product, from the manifests."""
     latest = {"chirps": read_json(periodic_dir / "rainfall_chirps" / "manifest.json").get("latest_day")}
     for key in MODIS_PRODUCTS:
@@ -814,19 +856,27 @@ def latest_dates(periodic_dir):
     return latest
 
 
+class DownloadSummary(TypedDict):
+    products: list[str]
+    end_year: int
+    dry_run: bool
+    failed: int
+    latest: dict[str, str | None]
+
+
 def run_download(
-    products=None,
-    data_dir=None,
-    boundary=None,
-    chirps_start_year=CHIRPS_FIRST_YEAR,
-    mod09a1_start_year=None,
-    mod16a2gf_start_year=None,
-    end_year=None,
-    workers=4,
-    chirps_workers=8,
-    keep_raw=False,
-    dry_run=False,
-):
+    products: Iterable[str] | None = None,
+    data_dir: str | Path | None = None,
+    boundary: str | Path | None = None,
+    chirps_start_year: int = CHIRPS_FIRST_YEAR,
+    mod09a1_start_year: int | None = None,
+    mod16a2gf_start_year: int | None = None,
+    end_year: int | None = None,
+    workers: int = 4,
+    chirps_workers: int = 8,
+    keep_raw: bool = False,
+    dry_run: bool = False,
+) -> DownloadSummary:
     """Fetch what is missing up to end_year (default: this year). Raises DownloadError or LoginError when
     it cannot start; otherwise returns a summary with the number of days and composites that failed."""
     products = list(products or PRODUCTS)
