@@ -1,0 +1,12 @@
+# LaTeX build files, and the PDF itself: PDFs are not committed; build one locally (see README.md)
+*.pdf
+*.aux
+*.log
+*.out
+*.toc
+*.idx
+*.ind
+*.ilg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
