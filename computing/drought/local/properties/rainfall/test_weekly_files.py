@@ -6,17 +6,15 @@ so the data and LULC folders are passed, not the Paths. read_weekly(paths, year)
 Use world.py: put_year_days, put_marker, put_weekly(year, array, last_week). Start from: oracle.weekly_totals.
 Processes are spawned (about 1 s): few examples.
 """
-import datetime as dt
-
 import numpy as np
-import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
+from hypothesis.extra.numpy import arrays
 
 from computing.drought.local import rainfall as rf
-from computing.drought.local.properties.rainfall import oracle, strategies as S
-from computing.drought.local.properties.rainfall.world import COLS, ROWS, rain_world
-from computing.drought.local.properties.scaffold import to_write
-from computing.drought.local.store import band_names, read_tags
+from computing.drought.local.properties.rainfall.world import COLS, CRS, ROWS, TRANSFORM, WEEK_NAMES, rain_world
+from computing.drought.local.store import band_names, read_tags, write_stack
+
+SLOW = settings(max_examples=6, deadline=None, suppress_health_check=list(HealthCheck), database=None)
 
 
 # A written example, to set the pattern: the file has what compute_weekly gives, named week_01 .. week_52, tagged with year, last week and units.
@@ -36,20 +34,61 @@ def test_WF1_file_weeks_and_tags():
         assert set(np.unique(weekly[:51])) == {7.0} and set(np.unique(weekly[51])) == {8.0}
 
 
-@to_write
-def test_WF2_only_needed_years():
-    """WF2. put_weekly(1985, array, last_week=52); ensure_weekly([1985]) leaves the file as it is (same bytes/mtime) and needs no daily files (none exist).
-    Also covered here (by the exact comparison or a pinned example):
-    - File with last_week 43 and ensure_weekly(..., last_week=52): rewritten with tag last_week 52; with last_week 52 on disk and 43 asked: kept.
-    - years [1984, 1985] with 1984 present: only 1985's daily files are read (1984 has no daily files); ensure_weekly(paths, []) returns with no pool started.
-    - ensure_weekly(paths, [Y], last_week=43): bands week_44..week_52 all NaN, last_week tag 43; a later ensure_weekly(..., last_week=52) completes it.
-    """
+def test_WF2_only_needed_years_are_made():
+    """WF2. ensure_weekly(paths, years, last_week) makes the weekly file of a year only when it is missing or was made with fewer weeks than asked (a file with no
+    last_week tag counts as 0 weeks). On one world, in turn:
+    - 1984 is in place with 52 weeks and has no daily files at all, 1985 is not: ensure_weekly([1984, 1985]) leaves the 1984 file byte for byte as it was (rebuilding it
+      would raise) and makes 1985 with last_week 52;
+    - ensure_weekly(paths, []) does nothing and needs no CHIRPS file;
+    - 1986 asked up to week 43 is made with weeks 44-52 NaN and the tag 43; asked again up to week 43 it is left alone; asked up to 52 it is made again complete, tag 52;
+    - a file made with 52 weeks stays when only 43 are asked;
+    - a file with no last_week tag is made again, even when only one week is asked."""
+    with rain_world() as w:
+        w.put_marker()
+        w.put_weekly(1984, np.full((52, ROWS, COLS), 5.0), last_week=52)
+        for year in (1985, 1986, 1987):
+            w.put_year_days(year, lambda day: 1.0)
+        kept = rf.weekly_file(w.paths, 1984).read_bytes()
+        rf.ensure_weekly(w.paths, [1984, 1985], workers=1)
+        assert rf.weekly_file(w.paths, 1984).read_bytes() == kept
+        assert read_tags(rf.weekly_file(w.paths, 1985))["last_week"] == "52"
+
+        rf.ensure_weekly(w.paths, [], workers=1)
+
+        rf.ensure_weekly(w.paths, [1986], last_week=43, workers=1)
+        path = rf.weekly_file(w.paths, 1986)
+        assert read_tags(path)["last_week"] == "43" and np.isnan(rf.read_weekly(w.paths, 1986)[43:]).all()
+        assert not np.isnan(rf.read_weekly(w.paths, 1986)[:43]).any()
+        made = path.read_bytes()
+        rf.ensure_weekly(w.paths, [1986], last_week=43, workers=1)
+        assert path.read_bytes() == made
+        rf.ensure_weekly(w.paths, [1986], last_week=52, workers=1)
+        assert read_tags(path)["last_week"] == "52" and not np.isnan(rf.read_weekly(w.paths, 1986)).any()
+        full = path.read_bytes()
+        rf.ensure_weekly(w.paths, [1986], last_week=43, workers=1)
+        assert path.read_bytes() == full
+
+        write_stack(rf.weekly_file(w.paths, 1987), np.full((52, ROWS, COLS), 99.0, np.float32), TRANSFORM, CRS, WEEK_NAMES, np.nan)
+        rf.ensure_weekly(w.paths, [1987], last_week=43, workers=1)
+        assert read_tags(rf.weekly_file(w.paths, 1987))["last_week"] == "43"
+        assert (rf.read_weekly(w.paths, 1987)[0] == 7.0).all()
+        write_stack(rf.weekly_file(w.paths, 1987), np.full((52, ROWS, COLS), 99.0, np.float32), TRANSFORM, CRS, WEEK_NAMES, np.nan)
+        rf.ensure_weekly(w.paths, [1987], last_week=1, workers=1)           # no tag counts as no weeks, so even one week is made again
+        assert read_tags(rf.weekly_file(w.paths, 1987))["last_week"] == "1" and (rf.read_weekly(w.paths, 1987)[0] == 7.0).all()
 
 
-@to_write
-def test_WF6_grid_and_readback():
-    """WF6. The file's transform and shape are those of chirps_grid(paths) (the 1 January 1981 file); NaN is its nodata; reading gives NaN where the stored value is NaN.
-    Also covered here (by the exact comparison or a pinned example):
-    - put_weekly(year, array) then read_weekly: equal (float32) including NaN positions.
-    - weekly_file(paths, y) = <drought>/<version>/rain/weekly/<y>.tif (shared by every region); making 1985 does not change the files of other years.
-    """
+@SLOW
+@given(weekly=arrays(np.float32, (52, ROWS, COLS), elements=st.one_of(st.floats(0, 600, width=32), st.just(np.nan))), year=st.sampled_from([1984, 1999, 2024]))
+def test_WF6_grid_and_readback(weekly, year):
+    """WF6. read_weekly returns exactly what the file holds, float32, with the NaN where the file has NaN (the nodata), and the file of a year is at
+    weekly_file(paths, year) = <data>/drought/<version>/rain/weekly/<year>.tif; another year's file is not touched and is not found there. The grid and the nodata
+    of a file the code itself wrote are CG3."""
+    with rain_world() as w:
+        w.put_weekly(1980, np.full((52, ROWS, COLS), 3.0))
+        other = rf.weekly_file(w.paths, 1980).read_bytes()
+        w.put_weekly(year, weekly)
+        path = rf.weekly_file(w.paths, year)
+        assert path.parent == w.paths.shared_dir / "rain" / "weekly" and path.name == f"{year}.tif"
+        got = rf.read_weekly(w.paths, year)
+        assert got.dtype == np.float32 and np.array_equal(got, weekly, equal_nan=True)
+        assert rf.weekly_file(w.paths, 1980).read_bytes() == other

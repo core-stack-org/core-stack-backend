@@ -28,6 +28,7 @@ from computing.drought.local.store import write_stack
 ROWS, COLS = 3, 4
 TRANSFORM = from_origin(78.0, 21.0, 0.05, 0.05)
 CRS = "EPSG:4326"
+CHIRPS_NODATA = -9999.0           # written here as a number of its own, not read from rainfall.py, so that a change there is seen
 WEEK_NAMES = [f"week_{w:02d}" for w in range(1, 53)]
 
 
@@ -37,8 +38,8 @@ class RainWorld:
 
     def put_day(self, day, value=0.0):
         data = np.broadcast_to(np.asarray(value, dtype=np.float32), (ROWS, COLS)).copy()
-        data[np.isnan(data)] = rainfall.CHIRPS_NODATA
-        write_stack(self.paths.chirps_day(day), data, TRANSFORM, CRS, ["rain"], rainfall.CHIRPS_NODATA)
+        data[np.isnan(data)] = CHIRPS_NODATA
+        write_stack(self.paths.chirps_day(day), data, TRANSFORM, CRS, ["rain"], CHIRPS_NODATA)
 
     def put_year_days(self, year, value=lambda day: 0.0):
         day = dt.date(year, 1, 1)

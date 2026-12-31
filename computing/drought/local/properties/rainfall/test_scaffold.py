@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 
-from computing.drought.local import onset, rainfall as rf
+from computing.drought.local import rainfall as rf
 from computing.drought.local.properties.rainfall import oracle, strategies as S
 from computing.drought.local.properties.rainfall.world import COLS, ROWS, fake_onset, fixed_onset, rain_world
 from computing.drought.local.store import read_bands
