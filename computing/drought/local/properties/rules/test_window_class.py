@@ -31,18 +31,6 @@ def test_WC1_every_combination(trigger, vci, mai, sown):
 
 
 @to_write
-@given(case=S.window_inputs())
-def test_WC2_no_trigger_no_drought(case):
-    """WC2. trigger all False: every class 0, even with three severe impacts."""
-
-
-@to_write
-@given(case=S.window_inputs())
-def test_WC3_a_trigger_is_at_least_mild(case):
-    """WC3. trigger all True: every class >= 1, even with three normal impacts."""
-
-
-@to_write
 @pytest.mark.parametrize("impacts, expected", [((2, 2, 2), 3), ((2, 2, 1), 3), ((2, 2, 0), 2), ((2, 1, 1), 2), ((2, 1, 0), 2), ((2, 0, 0), 1),
                                                ((1, 1, 1), 2), ((1, 1, 0), 2), ((1, 0, 0), 1), ((0, 0, 0), 1)])
 def test_WC4_pinned_table(impacts, expected):
@@ -53,30 +41,19 @@ def test_WC4_pinned_table(impacts, expected):
 
 @to_write
 @given(case=S.window_inputs())
-def test_WC5_indicator_order_does_not_matter(case):
-    """WC5. Permute (vci, mai, sown) in any of the 6 ways: the same class. The rule treats them alike."""
-
-
-@to_write
-@given(case=S.window_inputs(), which=st.integers(0, 2))
-def test_WC6_worse_is_never_milder(case, which):
-    """WC6. Raise one impact class (up to 2), or turn the trigger on: the class never falls."""
-
-
-@to_write
-@given(case=S.window_inputs())
-def test_WC7_one_indicator_is_at_most_mild(case):
-    """WC7. Set two impacts to normal: with a trigger the class is mild whatever the third is (two indicators are needed for moderate)."""
-
-
-@to_write
-@given(case=S.window_inputs())
-def test_WC8_uint8_broadcast_shape_0_to_3(case):
-    """WC8. dtype uint8; a scalar trigger with array impacts, and arrays of different shapes that broadcast, give the broadcast shape; values 0-3."""
+def test_WC8_dtype_and_broadcast(case):
+    """WC8. dtype uint8; a scalar trigger with array impacts, and arrays of different shapes that broadcast, give the broadcast shape; values 0-3.
+    Also covered here (by the exact comparison or a pinned example):
+    - WC2: trigger all False: every class 0, even with three severe impacts.
+    - WC3: trigger all True: every class >= 1, even with three normal impacts.
+    - WC5: Permute (vci, mai, sown) in any of the 6 ways: the same class. The rule treats them alike.
+    - WC6: Raise one impact class (up to 2), or turn the trigger on: the class never falls.
+    - WC7: Set two impacts to normal: with a trigger the class is mild whatever the third is (two indicators are needed for moderate).
+    """
 
 
 @to_write
 @given(value=st.floats(-50, 250))
-def test_WC9_missing_is_normal(value):
+def test_WC9_two_missing_is_mild(value):
     """WC9. End to end from numbers: vci_class(NaN), mai_class(NaN), sown_class(NaN) are 0, so a window with two missing indicators and one severe
     one, with a trigger, is mild; same class as with those two set to normal values (decided rule A). Cannot make a drought worse."""

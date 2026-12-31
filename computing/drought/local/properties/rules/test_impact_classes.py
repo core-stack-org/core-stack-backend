@@ -34,53 +34,26 @@ def test_IM1_each_limit_exactly(name, value, expected):
 @to_write
 @pytest.mark.parametrize("name", ["vci", "mai", "sown"])
 @given(data=st.data())
-def test_IM2_matches_the_oracle(name, data):
-    """IM2. For values from VALUES[name]: the code equals oracle.impact(name, value), for a list of values at once as an array."""
+def test_IM2_code_matches_oracle(name, data):
+    """IM2. For values from VALUES[name]: the code equals oracle.impact(name, value), for a list of values at once as an array.
+    Also covered here (by the exact comparison or a pinned example):
+    - IM3: dtype uint8, shape of the input kept (0-d, 1-d, 2-d), values only 0, 1, 2.
+    - IM4: For a <= b (neither missing): class(a) >= class(b). Lower VCI, lower MAI and a smaller area sown are all worse.
+    - IM6: Classing an array equals classing each element alone and putting the results back (no value is affected by its neighbours; reverse or shuffle the array and the classes follow).
+    - IM7: For every value from VALUES[name]: severe implies the moderate condition holds too (oracle.LIMITS[name][0](v) -> [1](v)); the limits are ordered 40 < 60, 50 < 75, 75 < 85.
+    """
 
 
 @to_write
 @pytest.mark.parametrize("name", ["vci", "mai", "sown"])
-@given(data=st.data())
-def test_IM3_uint8_same_shape_0_to_2(name, data):
-    """IM3. dtype uint8, shape of the input kept (0-d, 1-d, 2-d), values only 0, 1, 2."""
+def test_IM5_extremes_and_missing(name):
+    """IM5. NaN gives 0 (decided rule A), alone and inside an array; -inf is severe and +inf is normal (the extremes are not errors).
+    Also covered here (by the exact comparison or a pinned example):
+    - IM8: VCI above 100 or below 0, MAI above 100 (ET above PET), area sown above 100 or negative: no error; above the limits normal, below them severe. Nothing clips or rejects them (the stored layers clip, the rule does not).
+    """
 
 
 @to_write
-@pytest.mark.parametrize("name", ["vci", "mai", "sown"])
-@given(data=st.data())
-def test_IM4_lower_is_never_milder(name, data):
-    """IM4. For a <= b (neither missing): class(a) >= class(b). Lower VCI, lower MAI and a smaller area sown are all worse."""
-
-
-@to_write
-@pytest.mark.parametrize("name", ["vci", "mai", "sown"])
-def test_IM5_missing_is_normal(name):
-    """IM5. NaN gives 0 (decided rule A), alone and inside an array; -inf is severe and +inf is normal (the extremes are not errors)."""
-
-
-@to_write
-@pytest.mark.parametrize("name", ["vci", "mai", "sown"])
-@given(data=st.data())
-def test_IM6_elements_are_independent(name, data):
-    """IM6. Classing an array equals classing each element alone and putting the results back (no value is affected by its neighbours;
-    reverse or shuffle the array and the classes follow)."""
-
-
-@to_write
-@pytest.mark.parametrize("name", ["vci", "mai", "sown"])
-def test_IM7_severe_limit_is_inside_moderate(name):
-    """IM7. For every value from VALUES[name]: severe implies the moderate condition holds too (oracle.LIMITS[name][0](v) -> [1](v)); the
-    limits are ordered 40 < 60, 50 < 75, 75 < 85."""
-
-
-@to_write
-@given(value=st.floats(-1000, 1000))
-def test_IM8_values_outside_0_100(value):
-    """IM8. VCI above 100 or below 0, MAI above 100 (ET above PET), area sown above 100 or negative: no error; above the limits normal, below
-    them severe. Nothing clips or rejects them (the stored layers clip, the rule does not)."""
-
-
-@to_write
-def test_IM9_indicators_have_different_limits():
+def test_IM9_same_number_three_classes():
     """IM9. The same number gets different classes from the three indicators: 45 is moderate as a VCI (40 or more, below 60), severe as a MAI
     (50 or less) and severe as an area sown (75 or less). Pin it, so that mixing the three functions up shows."""

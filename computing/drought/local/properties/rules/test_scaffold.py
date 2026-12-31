@@ -93,7 +93,7 @@ def test_the_oracle_season_covers_the_late_onset_case_and_the_cropland_mask():
 @SLOW
 @given(case=S.season_cases())
 def test_the_oracle_season_agrees_with_the_code_on_random_seasons(case):
-    """A check on the oracle (and a first look at CS1/CS2): one pixel at a time against classify.classify_arrays."""
+    """A check on the oracle (and a first look at CS1): one pixel at a time against classify.classify_arrays."""
     labels, summary = classify.classify_arrays(**case)
     for j in range(case["onset"].shape[1]):
         want_labels, want_summary = oracle.season(**S.pixel(case, j))
