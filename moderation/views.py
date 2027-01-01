@@ -3,6 +3,7 @@ from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.forms.models import model_to_dict
 import requests
 from django.http import JsonResponse
+from django.utils import timezone
 import requests
 from moderation.utils.update_csdb import *
 from moderation.utils.get_submissions import ODKSubmissionsChecker
@@ -11,6 +12,7 @@ from moderation.models import SyncMetadata
 import ee
 import math
 import json
+import logging
 import os
 from moderation.utils.demand_validator_lulc import (
     compute_lulc_auto,
@@ -27,6 +29,8 @@ from utilities.constants import (
     STREAM_ORDER_ASSET,
 )
 from utilities.gee_utils import ee_initialize
+
+logger = logging.getLogger(__name__)
 
 FETCH_FIELD_MAP = {
     ODK_settlement: "data_settlement",
@@ -233,6 +237,7 @@ class SubmissionsOfPlan:
 
 
 def sync_odk_to_csdb():
+    sync_started_at = timezone.now()
     (
         settlement_submissions,
         well_submissions,
@@ -249,9 +254,13 @@ def sync_odk_to_csdb():
     ) = sync_odk_data(get_edited_updated_all_submissions)
     checker = ODKSubmissionsChecker()
     res = checker.process("updated")
+    failed_forms = []
     for form_name, status in res.items():
         if form_name in feedback_form:
             print("passed feedback form")
+            continue
+        if "error" in status:
+            failed_forms.append(form_name)
             continue
         if status.get("is_updated"):
             if form_name == "Settlement Form":
@@ -284,8 +293,13 @@ def sync_odk_to_csdb():
             else:
                 print("passed wrong form name")
 
-    metadata = SyncMetadata.get_odk_sync_metadata()
-    metadata.update_last_synced()
+    if failed_forms:
+        # These forms were skipped, so advancing the cursor would lose their
+        # submissions. Leave it for the next run to retry.
+        logger.error("ODK sync cursor not advanced; forms failed: %s", failed_forms)
+    else:
+        metadata = SyncMetadata.get_odk_sync_metadata()
+        metadata.update_last_synced(sync_started_at)
     return JsonResponse({"status": "Sync complete", "result": res})
 
 
