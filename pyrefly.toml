@@ -1,0 +1,14 @@
+# Pyrefly configuration for type checking the backend (used for computing/hydrology_gpu so far).
+# `default` checks function bodies. `legacy` and `basic` are looser, `strict` is much stricter;
+# compare them with: pyrefly check --preset <name> --output-format omit-errors
+preset = "default"
+# cupy and cucim need CUDA and cannot be installed on macOS. Treat them as unknown (type Any) instead of
+# excluding the modules that import them, so the rest of those modules is still checked.
+ignore-missing-imports = ["cupy", "cupy.*", "cupyx", "cupyx.*", "cucim", "cucim.*"]
+project-includes = ["**/*.py"]
+project-excludes = [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/migrations/**",            # generated, and gitignored
+    "computing/mws/runoff_gpu.py",
+]

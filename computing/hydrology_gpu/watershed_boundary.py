@@ -5,6 +5,7 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 from shapely.geometry import GeometryCollection, MultiPolygon, Polygon
+from shapely.geometry.base import BaseGeometry
 
 from computing.config_loader import DATA_DIR, PRECOMPUTED_TEHSIL_WATERSHED_DIR
 
@@ -236,7 +237,9 @@ def find_pan_india_watersheds(root: Path) -> list[tuple[Path, dict]]:
     return matches
 
 
-def prepare_boundary_gdf(gdf, state: str, district: str, tehsil: str | None, source_path: Path):
+def prepare_boundary_gdf(
+    gdf: gpd.GeoDataFrame, state: str, district: str, tehsil: str | None, source_path: Path
+) -> gpd.GeoDataFrame:
     if gdf.empty:
         raise ValueError(f"Watershed file has no features: {source_path}")
 
@@ -264,7 +267,7 @@ def prepare_boundary_gdf(gdf, state: str, district: str, tehsil: str | None, sou
     return gdf
 
 
-def polygon_parts(geometry):
+def polygon_parts(geometry: BaseGeometry) -> list[Polygon]:
     if isinstance(geometry, Polygon):
         return [geometry]
     if isinstance(geometry, MultiPolygon):
@@ -277,7 +280,7 @@ def polygon_parts(geometry):
     return []
 
 
-def strip_inner_rings(geometry):
+def strip_inner_rings(geometry: BaseGeometry) -> Polygon | MultiPolygon:
     polygons = []
     for polygon in polygon_parts(geometry):
         if not polygon.is_empty:
@@ -290,7 +293,9 @@ def strip_inner_rings(geometry):
     return MultiPolygon(polygons)
 
 
-def write_download_boundary(gdf, destination: str | Path, state: str, district: str | None = None) -> Path:
+def write_download_boundary(
+    gdf: gpd.GeoDataFrame, destination: str | Path, state: str, district: str | None = None
+) -> Path:
     destination = Path(destination)
     union_geometry = gdf.geometry.unary_union
     outer_geometry = strip_inner_rings(union_geometry)

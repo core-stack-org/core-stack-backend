@@ -2,6 +2,7 @@
 Currently, this calculates Slope (gradient) on GEE Servers.
 DEM is not downloaded.
 """
+import logging
 from pathlib import Path
 
 import geopandas as gpd
@@ -13,7 +14,13 @@ from . import GenericDownloader, ee
 import geemap
 
 
-def clip_local_raster(source_path, boundary_path, output_path=None, logger=None, fill_value=0):
+def clip_local_raster(
+    source_path: str | Path,
+    boundary_path: str | Path,
+    output_path: str | Path | None = None,
+    logger: logging.Logger | None = None,
+    fill_value: float = 0,
+) -> Path:
     source_path = Path(source_path)
     boundary_path = Path(boundary_path)
     output_path = Path(output_path or cfg.DEMFILE_PATH)
@@ -68,14 +75,14 @@ def clip_local_raster(source_path, boundary_path, output_path=None, logger=None,
 
 
 class Downloader(GenericDownloader):
-    def __init__(self):
+    def __init__(self) -> None:
         """
         Override parent class's init. As GeoTiff handler needs one tif file for CRS reference
         We download DEM as this reference
         """
         pass
 
-    def main(self):
+    def main(self) -> None:
         dataset = ee.Image('USGS/SRTMGL1_003')
         elevation = dataset.select('elevation')
 

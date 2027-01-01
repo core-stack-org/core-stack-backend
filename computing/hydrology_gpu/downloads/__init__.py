@@ -1,22 +1,22 @@
-import os
-import shutil
-from pathlib import Path
-from logging import Logger
-from dataclasses import dataclass
 import ee
 import geedim
 import geopandas as gpd
 import requests
+import os
+import shutil
 
+from .. import utils
+from ..utils import GeoTIFFHandler
+from pathlib import Path
+from logging import Logger
+from dataclasses import dataclass
+from typing import Any
 from .. import config as cfg
 from pydrive2.auth import GoogleAuth
 from pydrive2.drive import GoogleDrive
 
-from .. import utils
-from ..utils import GeoTIFFHandler
 
-
-def _initialize_earth_engine():
+def _initialize_earth_engine() -> None:
     project = getattr(cfg, "GEE_PROJECT_NAME", "")
     try:
         if project:
@@ -51,7 +51,7 @@ class GenericDownloader:
         drive: GoogleDrive = None
     _init_structs = None
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = utils.tif_handler.logger
         self.tif_loader = utils.tif_handler
 
@@ -61,7 +61,7 @@ class GenericDownloader:
         self.gauth = GenericDownloader._init_structs.gauth
         self.drive = GenericDownloader._init_structs.drive
 
-    def download_gdrive_file(self, file_id, path):
+    def download_gdrive_file(self, file_id: str, path: str) -> str:
         if GenericDownloader._init_structs.gauth is None:
             settings_path = Path(__file__).resolve().parents[1] / "pydrive_settings.yaml"
             GenericDownloader._init_structs.gauth = GoogleAuth(settings_file=str(settings_path))
@@ -78,11 +78,11 @@ class GenericDownloader:
 
 
     @staticmethod
-    def empty_folder(folder):
+    def empty_folder(folder: str) -> None:
         shutil.rmtree(folder)
         os.mkdir(folder)
 
-    def load_region(self):
+    def load_region(self) -> ee.Geometry:
         # Load the file - GeoPandas handles FeatureCollection vs Feature automatically
         gdf = gpd.read_file(cfg.BOUNDARY_GEOJSON_PATH)
 
@@ -97,7 +97,8 @@ class GenericDownloader:
         return region
 
     @staticmethod
-    def save_from_gee(collection, region, tif_file_path):
+    # `image` is an ee.Image; geedim adds its `.gd` accessor at runtime
+    def save_from_gee(image: ee.Image, region: ee.Geometry, tif_file_path: str) -> None:
         logger = utils.tif_handler.logger if utils.tif_handler else None
         os.makedirs(os.path.dirname(tif_file_path) or ".", exist_ok=True)
 
@@ -106,7 +107,7 @@ class GenericDownloader:
             if logger:
                 logger.info(f"Requesting Earth Engine download URL for {tif_file_path}")
 
-            url = collection.getDownloadURL({
+            url = image.getDownloadURL({
                 'format': 'GEO_TIFF',
                 'scale': cfg.GEE_SCALE,
                 'region': region
@@ -144,7 +145,7 @@ class GenericDownloader:
             # fails for district-scale rasters over the 50 MB limit. geedim
             # splits the same image into smaller computePixels requests and
             # stitches them into one local GeoTIFF.
-            prepared_image = collection.gd.prepareForExport(
+            prepared_image = image.gd.prepareForExport(  # pyrefly: ignore[missing-attribute]  (geedim adds `.gd`)
                 scale=cfg.GEE_SCALE,
                 region=region,
                 resampling="near",
@@ -162,5 +163,5 @@ class GenericDownloader:
             else:
                 print(f"Downloaded {tif_file_path} with tiled Earth Engine download")
 
-    def main(self):
+    def main(self) -> Any:
         pass

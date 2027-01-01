@@ -10,7 +10,7 @@ class Downloader(GenericDownloader):
     """
     Currently, the LULC is mode of lulc's from start date to end date. Static
     """
-    def main(self):
+    def main(self) -> None:
         region = self.load_region()
 
         end_date = ee.Date(cfg.ARG_END_DATE)
