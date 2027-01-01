@@ -1,0 +1,1421 @@
+{
+ "groups": [
+  {
+   "title": "AOIs",
+   "endpoints": [
+    {
+     "id": "register-aoi",
+     "method": "POST",
+     "path": "/aois/",
+     "access": "key",
+     "title": "Register an AOI and start computing",
+     "about": [
+      "Send a boundary as a file, or as GeoJSON in a JSON body. The AOI is checked, saved and computing starts at once; the answer comes back before the results do. Keep `aoi.uid` from it: every other call needs it.",
+      "If you already have an AOI with exactly this boundary, you get that one back with `duplicate: true` and status 200. Nothing is computed and the other parameters are ignored; use [Compute again](#/api/refresh-aoi) for that."
+     ],
+     "params": [
+      {
+       "name": "file",
+       "in": "body",
+       "type": "file",
+       "required": "file or geometry",
+       "details": "The boundary as `.geojson`, `.json`, `.kml`, `.kmz`, `.zip` (one shapefile with its .shp, .shx, .dbf and .prj) or `.gpkg`. Up to {max_upload_mb} MB. Send the request as multipart/form-data."
+      },
+      {
+       "name": "geometry",
+       "in": "body",
+       "type": "GeoJSON",
+       "required": "file or geometry",
+       "details": "A GeoJSON Polygon, MultiPolygon, Feature or FeatureCollection, with coordinates as longitude, latitude (EPSG:4326). If you send both, `file` is used."
+      },
+      {"name": "name", "in": "body", "type": "text", "default": "the file's name, or `Untitled AOI`", "details": "Up to 200 characters."},
+      {
+       "name": "datasets",
+       "in": "body",
+       "type": "list of text",
+       "default": "every available dataset",
+       "details": "Which datasets to compute, by their id from the [list of datasets](#/api/datasets). In a form, repeat the parameter or separate ids with commas. In JSON, send a list."
+      },
+      {
+       "name": "start_year",
+       "in": "body",
+       "type": "year",
+       "default": "the first year there is",
+       "details": "First year of the yearly datasets, e.g. `2020`. Other datasets ignore it. For most datasets a year is an agricultural year: 2020 runs from July 2020 to June 2021."
+      },
+      {
+       "name": "end_year",
+       "in": "body",
+       "type": "year",
+       "default": "the last year there is",
+       "details": "Last year of the yearly datasets. It is included."
+      },
+      {
+       "name": "visibility",
+       "in": "body",
+       "type": "text",
+       "default": "`private`",
+       "values": ["private", "public"],
+       "details": "`private`: you and the members of its project. `public`: listed for everyone who signs in, and anyone who has its uid can read and download it without a key. (The form on this site starts on public; the API on private.)"
+      },
+      {
+       "name": "project",
+       "in": "body",
+       "type": "text",
+       "default": "no project",
+       "details": "The `uid` of a project you own or can edit. It cannot be changed later."
+      }
+     ],
+     "examples": [
+      {
+       "label": "Upload a file",
+       "lines": [
+        "curl -H \"X-API-Key: $AOI_KEY\" \\",
+        "  -F file=@boundary.geojson \\",
+        "  -F name=\"My landscape\" \\",
+        "  -F datasets=lulc_vector,terrain,hydrological_annual \\",
+        "  -F start_year=2020 -F end_year=2024 \\",
+        "  -F visibility=private \\",
+        "  {base}/aois/"
+       ]
+      },
+      {
+       "label": "Send GeoJSON",
+       "lines": [
+        "curl -H \"X-API-Key: $AOI_KEY\" -H \"Content-Type: application/json\" \\",
+        "  -d '{\"name\": \"My landscape\",",
+        "       \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[75.21, 25.11], [75.26, 25.11], [75.26, 25.16], [75.21, 25.16], [75.21, 25.11]]]},",
+        "       \"datasets\": [\"lulc_vector\", \"terrain\"]}' \\",
+        "  {base}/aois/"
+       ]
+      }
+     ],
+     "success": 201,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"aoi\": {\"uid\": \"tVoiTU-EPODn8f9B\", \"name\": \"My landscape\", \"status\": \"queued\", \"area_sqkm\": 27.9262, ...},",
+      "    \"run\": {\"uid\": \"sHTC2m3w8LupcLxa\", \"state\": \"queued\", \"progress\": {\"done\": 0, \"total\": 5}, ...},",
+      "    \"repaired\": false,",
+      "    \"ignored_features\": 0,",
+      "    \"duplicate\": false",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {"name": "aoi", "details": "The AOI, as in [One AOI](#/api/get-aoi) without `details` and `geometry`."},
+      {"name": "run", "details": "The computation, as in [Follow the computation](#/api/aoi-status). Not given for a duplicate."},
+      {"name": "repaired", "details": "`true` if the boundary crossed itself and was repaired before use."},
+      {"name": "ignored_features", "details": "How many pins and open lines in the file were left out. Closed lines count as polygons."},
+      {"name": "duplicate", "details": "`true` if you already had this boundary and got the existing AOI."}
+     ],
+     "errors": [
+      {
+       "status": 400,
+       "when": "The boundary or a parameter is not usable. `error_message` says why, e.g. `The AOI is smaller than 1 ha` or `Unknown or unsupported datasets: lulc`."
+      },
+      {"status": 404, "when": "There is no such project, or you are not in it."},
+      {"status": 403, "when": "You can view the project but not change it."},
+      {"status": 429, "when": "You reached a [limit](#/api/limits): new AOIs a day, AOIs computing at once, or requests an hour."}
+     ]
+    },
+    {
+     "id": "aoi-status",
+     "method": "GET",
+     "path": "/aois/{uid}/status/",
+     "access": "public",
+     "title": "Follow the computation",
+     "about": ["The latest run and the state of each of its steps. Call it every 10 seconds or so until `status` is no longer `queued` or `running`."],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/status/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"uid\": \"tVoiTU-EPODn8f9B\",",
+      "    \"status\": \"running\",",
+      "    \"run\": {",
+      "      \"uid\": \"sHTC2m3w8LupcLxa\",",
+      "      \"state\": \"running\",",
+      "      \"datasets\": [\"lulc_vector\", \"terrain\", \"mining\"],",
+      "      \"start_year\": 2020, \"end_year\": 2024,",
+      "      \"executor\": \"airflow\", \"message\": \"\",",
+      "      \"created_at\": \"2026-12-31T08:06:10+00:00\", \"started_at\": \"2026-12-31T08:06:13+00:00\", \"ended_at\": null,",
+      "      \"steps\": [",
+      "        {\"dataset\": \"aoi_overlap\", \"state\": \"success\", \"message\": \"\", \"attempts\": 1, \"started_at\": \"...\", \"ended_at\": \"...\"},",
+      "        {\"dataset\": \"mining\", \"state\": \"skipped\", \"message\": \"no data over the AOI: mining\", ...},",
+      "        {\"dataset\": \"lulc_vector\", \"state\": \"running\", ...}",
+      "      ],",
+      "      \"progress\": {\"done\": 2, \"total\": 5}",
+      "    }",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {
+       "name": "status",
+       "details": "`queued`: waiting to start. `running`: computing. `completed`: every dataset is done. `partial`: some datasets failed, the others are ready. `failed`: nothing could be computed."
+      },
+      {
+       "name": "run.steps[].state",
+       "details": "`pending`, `running`, `success`, `failed`, or `skipped`: checked, and there is nothing to give for this AOI. `message` says why, e.g. no canal in the area. A skipped dataset is not an error."
+      },
+      {
+       "name": "run.steps[].dataset",
+       "details": "The dataset's id. Two steps are always there: `aoi_overlap` (villages and watersheds it covers) comes first, `aoi_finalize` (the Excel and JSON summaries) last."
+      },
+      {"name": "run.start_year, run.end_year", "details": "The years asked for; `null` means all."},
+      {"name": "run.progress", "details": "Steps finished, and steps in all."}
+     ],
+     "errors": [{"status": 404, "when": "There is no such AOI, or it is private and not yours."}]
+    },
+    {
+     "id": "aoi-data",
+     "method": "GET",
+     "path": "/aois/{uid}/data/",
+     "access": "public",
+     "title": "Get the AOI's values as JSON",
+     "about": [
+      "The numbers for the whole AOI: areas, percentages, yearly series. Dataset names, field names and parameters are the same as in CoRE Stack's `get_tehsil_data`, with `aoi_data` and `aoi_units` in place of `tehsil_data` and `tehsil_units`.",
+      "Maps and tables are files instead: see [List the files](#/api/aoi-layers)."
+     ],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."},
+      {
+       "name": "data",
+       "in": "query",
+       "type": "list of text",
+       "default": "`all`: every dataset computed for this AOI",
+       "details": "Dataset ids, separated by commas. The [list of datasets](#/api/datasets) shows which have values. `drought` also works for `croppingdrought_kharif`."
+      },
+      {
+       "name": "fields",
+       "in": "query",
+       "type": "list of text",
+       "default": "every field",
+       "details": "Only these fields, separated by commas. Each dataset's fields are in the [list of datasets](#/api/datasets). A field must belong to at least one of the datasets you ask for."
+      },
+      {
+       "name": "years",
+       "in": "query",
+       "type": "text",
+       "default": "every year",
+       "details": "`2023`, a list `2021,2023`, a range `2020-2024`, or `latest`. Applies to yearly fields only; the others are always given."
+      },
+      {
+       "name": "compact",
+       "in": "query",
+       "type": "true or false",
+       "default": "`false`",
+       "values": ["true", "false"],
+       "details": "`true` makes the answer shorter: units are given once in `aoi_units`, and a dataset's years once in `aoi_time`."
+      }
+     ],
+     "examples": [
+      {
+       "label": "One dataset",
+       "lines": [
+        "curl -H \"X-API-Key: $AOI_KEY\" \\",
+        "  \"{base}/aois/AOI_UID/data/?data=hydrological_annual&fields=precipitation,g&years=2022-2024&compact=true\""
+       ]
+      },
+      {"label": "Everything", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" \"{base}/aois/AOI_UID/data/?compact=true\""]}
+     ],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"request\": {\"data\": \"hydrological_annual\", \"fields\": \"precipitation,g\", \"years\": \"2022-2024\", \"compact\": \"true\"},",
+      "  \"data\": {",
+      "    \"aoi_uid\": \"tVoiTU-EPODn8f9B\",",
+      "    \"aoi_data\": {",
+      "      \"hydrological_annual\": [",
+      "        {\"metadata\": {\"uid\": \"tVoiTU-EPODn8f9B\"},",
+      "         \"annual\": {\"precipitation\": [716.81, 1032.48, 1119.23], \"g\": [1125.81, 1392.7, 1618.33]}}",
+      "      ]",
+      "    },",
+      "    \"aoi_units\": {\"hydrological_annual\": {\"uid\": \"id\", \"time\": \"agricultural_year\", \"precipitation\": \"mm\", \"g\": \"mm\"}},",
+      "    \"aoi_time\": {\"hydrological_annual\": [\"2022\", \"2023\", \"2024\"]}",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {
+       "name": "aoi_data",
+       "details": "Dataset id to a list of rows. Most datasets have one row for the whole AOI. Rivers, canals, mines, factories, land conflicts and green credit sites have one for each feature inside it."
+      },
+      {"name": "annual", "details": "In a yearly dataset: `time` holds the years and each field holds one value for each of them, in the same order."},
+      {"name": "metadata", "details": "In a yearly dataset: the fields that do not change by year."},
+      {"name": "aoi_units", "details": "The unit of each field."},
+      {"name": "aoi_time", "details": "Only with `compact=true`: the years of each yearly dataset."},
+      {
+       "name": "{\"keys\": [...], \"values\": [...]}",
+       "details": "Some fields hold several named numbers. Read them in pairs: the first key goes with the first value."
+      },
+      {"name": "[] and null", "details": "`[]`: computed, and there is nothing of it in the AOI. `null`: no value for that field or year."},
+      {"name": "pending_datasets", "details": "Datasets still being computed. The status is then 202: ask again later."},
+      {"name": "missing_datasets", "details": "Datasets not computed for this AOI, or that failed."},
+      {"name": "dataset_messages", "details": "Notes about a dataset, e.g. why it is empty."}
+     ],
+     "errors": [
+      {"status": 400, "when": "Unknown dataset, field or year. `error_message` lists the valid ones."},
+      {
+       "status": 404,
+       "when": "There is no such AOI, it is private and not yours, or none of the datasets you ask for was computed (`data.code` is then `DATA_NOT_GENERATED`)."
+      }
+     ]
+    },
+    {
+     "id": "aoi-timeseries",
+     "method": "GET",
+     "path": "/aois/{uid}/timeseries/",
+     "access": "public",
+     "title": "Get the fortnightly water balance",
+     "about": [
+      "Rain, evapotranspiration, runoff and groundwater for every 14 days, from July 2017 or the AOI's `start_year`. It needs the dataset `fortnight_hydrology`. For yearly values use `data=hydrological_annual` in [the call above](#/api/aoi-data)."
+     ],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."},
+      {
+       "name": "fields",
+       "in": "query",
+       "type": "list of text",
+       "default": "all five",
+       "values": ["precipitation", "et", "runoff", "delta_g", "g"],
+       "details": "Separate by commas. `et` is evapotranspiration. `delta_g` is the change in groundwater in the fortnight: precipitation − et − runoff. `g` is its running sum, always counted from July 2017. All are in mm."
+      }
+     ],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" \"{base}/aois/AOI_UID/timeseries/?fields=precipitation,g\""]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"request\": {\"fields\": \"precipitation,g\"},",
+      "  \"data\": {",
+      "    \"metadata\": {\"aoi_uid\": \"tVoiTU-EPODn8f9B\"},",
+      "    \"fortnight\": {",
+      "      \"time\": [\"2017-07-01\", \"2017-07-15\", \"2017-07-29\", ...],",
+      "      \"precipitation\": [...],",
+      "      \"g\": [...]",
+      "    },",
+      "    \"fortnight_units\": {\"time\": \"iso8601\", \"time_step\": \"14_days\", \"precipitation\": \"mm\", \"g\": \"mm\"}",
+      "  }",
+      "}"
+     ],
+     "fields": [{"name": "fortnight.time", "details": "The first day of each fortnight. The other lists have one value for each, in the same order."}],
+     "errors": [
+      {"status": 400, "when": "Unknown field."},
+      {"status": 404, "when": "There is no such AOI, it is private and not yours, or `fortnight_hydrology` was not computed for it."}
+     ]
+    },
+    {
+     "id": "aoi-layers",
+     "method": "GET",
+     "path": "/aois/{uid}/layers/",
+     "access": "public",
+     "title": "List the files",
+     "about": ["Every map, table and summary of the AOI, each with its download link. Files appear as their dataset finishes."],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/layers/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"uid\": \"tVoiTU-EPODn8f9B\",",
+      "    \"status\": \"completed\",",
+      "    \"excel_url\": \"{base}/aois/tVoiTU-EPODn8f9B/layers/558/download/\",",
+      "    \"zip_url\": \"{base}/aois/tVoiTU-EPODn8f9B/download/\",",
+      "    \"files\": [",
+      "      {\"id\": 1127, \"dataset\": \"aez\", \"name\": \"aez\", \"year\": null, \"kind\": \"vector\",",
+      "       \"path\": \"vectors/aez.gpkg\", \"size_bytes\": 98304, \"sha256\": \"fb9205f8...\",",
+      "       \"stac_item_id\": \"aoi-tVoiTU-EPODn8f9B-aez\",",
+      "       \"download_url\": \"{base}/aois/tVoiTU-EPODn8f9B/layers/1127/download/\"},",
+      "      ...",
+      "    ]",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {"name": "excel_url", "details": "The Excel summary; `null` until the computation ends."},
+      {"name": "zip_url", "details": "All files in one zip."},
+      {"name": "files[].kind", "details": "`raster` (GeoTIFF, .tif), `vector` (GeoPackage, .gpkg), `table` (.parquet), `json`, or `excel` (.xlsx)."},
+      {"name": "files[].year", "details": "The year of a yearly file, else `null`."},
+      {"name": "files[].download_url", "details": "Link to [download the file](#/api/download-file)."},
+      {"name": "files[].sha256", "details": "Checksum, to check a download."}
+     ],
+     "errors": [{"status": 404, "when": "There is no such AOI, or it is private and not yours."}]
+    },
+    {
+     "id": "download-file",
+     "method": "GET",
+     "path": "/aois/{uid}/layers/{file_id}/download/",
+     "access": "public",
+     "title": "Download one file",
+     "about": ["The file itself, not JSON. Use the `download_url` or `excel_url` from [List the files](#/api/aoi-layers)."],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."},
+      {"name": "file_id", "in": "path", "type": "number", "required": true, "details": "The file's `id` from the list of files."}
+     ],
+     "examples": [{"label": "curl", "lines": ["curl -OJ -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/layers/FILE_ID/download/"]}],
+     "success": 200,
+     "errors": [{"status": 404, "when": "There is no such AOI or file, or the AOI is private and not yours."}]
+    },
+    {
+     "id": "download-zip",
+     "method": "GET",
+     "path": "/aois/{uid}/download/",
+     "access": "public",
+     "title": "Download everything as one zip",
+     "about": [
+      "All files, the boundary (`aoi.geojson`), a list of the files (`manifest.json`) and their STAC records. Wait until the computation ends, or the zip holds only what is ready."
+     ],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -OJ -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/download/"]}],
+     "success": 200,
+     "errors": [{"status": 404, "when": "There is no such AOI, or it is private and not yours."}]
+    },
+    {
+     "id": "list-aois",
+     "method": "GET",
+     "path": "/aois/",
+     "access": "key",
+     "title": "List AOIs",
+     "about": ["Two lists, newest first. An AOI is never in both."],
+     "params": [{"name": "project", "in": "query", "type": "text", "default": "all AOIs", "details": "A project's `uid`: only the AOIs in it."}],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/aois/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"my_aois\": [",
+      "      {\"uid\": \"tVoiTU-EPODn8f9B\", \"name\": \"My landscape\", \"project\": null, \"area_sqkm\": 27.9262,",
+      "       \"bbox\": [75.21, 25.11, 75.26, 25.16], \"n_parts\": 1, \"n_vertices\": 5, \"visibility\": \"private\",",
+      "       \"status\": \"completed\", \"created_at\": \"...\", \"updated_at\": \"...\", \"can_edit\": true}",
+      "    ],",
+      "    \"public_aois\": [...]",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {"name": "my_aois", "details": "Your own AOIs, private and public, and those of the projects you are in."},
+      {"name": "public_aois", "details": "Public AOIs of other users."}
+     ],
+     "errors": []
+    },
+    {
+     "id": "get-aoi",
+     "method": "GET",
+     "path": "/aois/{uid}/",
+     "access": "public",
+     "title": "One AOI",
+     "about": ["The AOI, where it is, and its boundary."],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"uid\": \"tVoiTU-EPODn8f9B\", \"name\": \"My landscape\", \"project\": null,",
+      "    \"area_sqkm\": 27.9262, \"bbox\": [75.21, 25.11, 75.26, 25.16], \"n_parts\": 1, \"n_vertices\": 5,",
+      "    \"visibility\": \"public\", \"status\": \"completed\",",
+      "    \"created_at\": \"2026-12-21T14:06:09+00:00\", \"updated_at\": \"2026-12-28T11:53:40+00:00\", \"can_edit\": false,",
+      "    \"details\": {",
+      "      \"area_sqkm\": 27.9262,",
+      "      \"admin\": [{\"state\": \"RAJASTHAN\", \"district\": \"BHILWARA\", \"tehsil\": \"BIJOLIYA\", \"share_of_aoi\": 1.0}],",
+      "      \"villages\": {\"count\": 15, \"covered_share\": 1.0},",
+      "      \"watersheds\": {\"count\": 7, \"covered_share\": 0.975576}",
+      "    },",
+      "    \"geometry\": {\"type\": \"MultiPolygon\", \"coordinates\": [...]}",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {"name": "bbox", "details": "West, south, east, north, in degrees."},
+      {"name": "n_parts, n_vertices", "details": "Polygons and points in the boundary."},
+      {"name": "can_edit", "details": "`true` if you may rename, recompute or delete it."},
+      {
+       "name": "details",
+       "details": "The tehsils, villages and micro-watersheds it covers; `{}` until the first step ends. Shares go from 0 to 1. The full lists are the files `villages` and `watersheds`."
+      },
+      {"name": "geometry", "details": "The boundary as GeoJSON."}
+     ],
+     "errors": [{"status": 404, "when": "There is no such AOI, or it is private and not yours."}]
+    },
+    {
+     "id": "update-aoi",
+     "method": "PATCH",
+     "path": "/aois/{uid}/",
+     "access": "key",
+     "title": "Rename an AOI, or change who can see it",
+     "about": ["For your own AOIs, and those of projects you can edit. Send only what you want to change. The boundary cannot be changed: register a new AOI."],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."},
+      {"name": "name", "in": "body", "type": "text", "default": "unchanged", "details": "New name, up to 200 characters."},
+      {
+       "name": "visibility",
+       "in": "body",
+       "type": "text",
+       "default": "unchanged",
+       "values": ["private", "public"],
+       "details": "Who can see it, as in [Register an AOI](#/api/register-aoi)."
+      }
+     ],
+     "examples": [
+      {
+       "label": "curl",
+       "lines": [
+        "curl -X PATCH -H \"X-API-Key: $AOI_KEY\" -H \"Content-Type: application/json\" \\",
+        "  -d '{\"name\": \"New name\", \"visibility\": \"public\"}' \\",
+        "  {base}/aois/AOI_UID/"
+       ]
+      }
+     ],
+     "success": 200,
+     "answer": "`data` is the AOI, as in [One AOI](#/api/get-aoi) without `details` and `geometry`.",
+     "errors": [
+      {"status": 400, "when": "The name is empty, or visibility is not `private` or `public`."},
+      {"status": 403, "when": "You can view this AOI but not change it."},
+      {"status": 404, "when": "There is no such AOI, or it is private and not yours."}
+     ]
+    },
+    {
+     "id": "refresh-aoi",
+     "method": "POST",
+     "path": "/aois/{uid}/refresh/",
+     "access": "key",
+     "title": "Compute again",
+     "about": [
+      "For new base data, other years, or datasets you left out. Follow it with [the status call](#/api/aoi-status).",
+      "Files and values of datasets you do not ask for stay. The Excel summary is written anew and holds only the datasets of this run, so list them all if you want them all in it."
+     ],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."},
+      {
+       "name": "datasets",
+       "in": "body",
+       "type": "list of text",
+       "default": "those of the last run",
+       "details": "Dataset ids from the [list of datasets](#/api/datasets)."
+      },
+      {
+       "name": "start_year",
+       "in": "body",
+       "type": "year",
+       "default": "the first year there is",
+       "details": "As in [Register an AOI](#/api/register-aoi). The last run's years are not remembered: send them again."
+      },
+      {"name": "end_year", "in": "body", "type": "year", "default": "the last year there is", "details": "Included."}
+     ],
+     "examples": [
+      {
+       "label": "Other datasets",
+       "lines": [
+        "curl -H \"X-API-Key: $AOI_KEY\" -H \"Content-Type: application/json\" \\",
+        "  -d '{\"datasets\": [\"soil_health\", \"livestock\"]}' \\",
+        "  {base}/aois/AOI_UID/refresh/"
+       ]
+      },
+      {"label": "Same as last time", "lines": ["curl -X POST -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/refresh/"]}
+     ],
+     "success": 202,
+     "answer": "`data` is the new run, as `run` in [Follow the computation](#/api/aoi-status).",
+     "errors": [
+      {"status": 400, "when": "Unknown dataset, or a year that is not one."},
+      {"status": 403, "when": "You can view this AOI but not change it."},
+      {"status": 404, "when": "There is no such AOI, or it is private and not yours."},
+      {"status": 409, "when": "It is still computing. Wait for that run to end."},
+      {"status": 429, "when": "The AOI's owner has {active_quota} AOIs computing already."}
+     ]
+    },
+    {
+     "id": "delete-aoi",
+     "method": "DELETE",
+     "path": "/aois/{uid}/",
+     "access": "key",
+     "title": "Delete an AOI",
+     "about": ["Deletes the AOI, its values and its files, and stops its computation if one is running. There is no undo."],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The AOI's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -X DELETE -H \"X-API-Key: $AOI_KEY\" {base}/aois/AOI_UID/"]}],
+     "success": 200,
+     "answer": "`data` is `null`.",
+     "errors": [
+      {"status": 403, "when": "You can view this AOI but not delete it."},
+      {"status": 404, "when": "There is no such AOI, or it is private and not yours."}
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Datasets and your key",
+   "endpoints": [
+    {
+     "id": "list-datasets",
+     "method": "GET",
+     "path": "/datasets/",
+     "access": "open",
+     "title": "List the datasets",
+     "about": ["What this server can compute now, with the years of each. The [list of datasets](#/api/datasets) below shows them with their fields."],
+     "params": [],
+     "examples": [{"label": "curl", "lines": ["curl {base}/datasets/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"layers\": {",
+      "      \"lulc_vector\": {\"id\": \"lulc_vector\", \"title\": \"Land use and land cover (LULC v4)\", \"category\": \"land\",",
+      "                      \"method\": \"raster_clip\", \"yearly\": true, \"available\": true,",
+      "                      \"inputs_present\": 9, \"inputs_total\": 9, \"years\": [2017, 2018, ..., 2025]},",
+      "      ...",
+      "    },",
+      "    \"overlap\": {\"villages\": true, \"watersheds\": true}",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {"name": "layers", "details": "Dataset id to its description. The id is what `datasets` and `data` take."},
+      {"name": "available", "details": "`false`: the server does not have its base files. `null`: it could not be checked just now."},
+      {"name": "yearly, years", "details": "Whether it has a result for each year, and which years there are."}
+     ],
+     "errors": []
+    },
+    {
+     "id": "check-key",
+     "method": "GET",
+     "path": "/auth/me/",
+     "access": "open",
+     "title": "Check your key",
+     "about": ["Says who you are. A quick first test that your key works."],
+     "params": [],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/auth/me/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {\"authenticated\": true, \"via\": \"api_key\", \"user\": {\"id\": 4, \"email\": \"you@example.org\", \"name\": \"Your name\"}}",
+      "}"
+     ],
+     "fields": [{"name": "authenticated", "details": "`false` if you sent no key."}],
+     "errors": [{"status": 401, "when": "The key is wrong, revoked or expired."}]
+    }
+   ]
+  },
+  {
+   "title": "Projects",
+   "note": "A project groups AOIs and shares private ones with other people. You only need one if you want either.",
+   "endpoints": [
+    {
+     "id": "create-project",
+     "method": "POST",
+     "path": "/projects/",
+     "access": "key",
+     "title": "Create a project",
+     "about": ["You become its owner. Give its `uid` as `project` when you [register an AOI](#/api/register-aoi)."],
+     "params": [{"name": "name", "in": "body", "type": "text", "required": true, "details": "Up to 200 characters."}],
+     "examples": [
+      {
+       "label": "curl",
+       "lines": ["curl -H \"X-API-Key: $AOI_KEY\" -H \"Content-Type: application/json\" \\", "  -d '{\"name\": \"Field sites\"}' {base}/projects/"]
+      }
+     ],
+     "success": 201,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {\"uid\": \"pQMOz-tEPBshuuDz\", \"name\": \"Field sites\", \"role\": \"owner\", \"created_at\": \"2026-12-31T10:15:13+00:00\"}",
+      "}"
+     ],
+     "fields": [{"name": "role", "details": "Your role in it: `owner`, `editor` or `viewer`."}],
+     "errors": [{"status": 400, "when": "The name is missing."}]
+    },
+    {
+     "id": "list-projects",
+     "method": "GET",
+     "path": "/projects/",
+     "access": "key",
+     "title": "List your projects",
+     "about": ["The projects you own or are a member of, newest first."],
+     "params": [],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/projects/"]}],
+     "success": 200,
+     "answer": "`data` is a list of projects, each as in [Create a project](#/api/create-project).",
+     "errors": []
+    },
+    {
+     "id": "get-project",
+     "method": "GET",
+     "path": "/projects/{uid}/",
+     "access": "key",
+     "title": "One project",
+     "about": ["The project with its members and AOIs."],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The project's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -H \"X-API-Key: $AOI_KEY\" {base}/projects/PROJECT_UID/"]}],
+     "success": 200,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {",
+      "    \"uid\": \"pQMOz-tEPBshuuDz\", \"name\": \"Field sites\", \"role\": \"owner\", \"created_at\": \"2026-12-31T10:15:13+00:00\",",
+      "    \"members\": [{\"id\": 1, \"email\": \"colleague@example.org\", \"name\": \"A Colleague\", \"role\": \"editor\"}],",
+      "    \"aois\": [{\"uid\": \"tVoiTU-EPODn8f9B\", \"name\": \"My landscape\", ...}]",
+      "  }",
+      "}"
+     ],
+     "fields": [
+      {"name": "members", "details": "Everyone in the project but its owner. `id` is the `user_id` to remove them with."},
+      {"name": "aois", "details": "Its AOIs, as in [List AOIs](#/api/list-aois)."}
+     ],
+     "errors": [{"status": 404, "when": "There is no such project, or you are not in it."}]
+    },
+    {
+     "id": "rename-project",
+     "method": "PATCH",
+     "path": "/projects/{uid}/",
+     "access": "key",
+     "title": "Rename a project",
+     "about": ["For its owner and editors."],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The project's uid."},
+      {"name": "name", "in": "body", "type": "text", "required": true, "details": "New name, up to 200 characters."}
+     ],
+     "examples": [
+      {
+       "label": "curl",
+       "lines": [
+        "curl -X PATCH -H \"X-API-Key: $AOI_KEY\" -H \"Content-Type: application/json\" \\",
+        "  -d '{\"name\": \"Field sites 2027\"}' {base}/projects/PROJECT_UID/"
+       ]
+      }
+     ],
+     "success": 200,
+     "answer": "`data` is the project, as in [Create a project](#/api/create-project).",
+     "errors": [
+      {"status": 400, "when": "The name is missing."},
+      {"status": 403, "when": "You are a viewer."},
+      {"status": 404, "when": "There is no such project, or you are not in it."}
+     ]
+    },
+    {
+     "id": "delete-project",
+     "method": "DELETE",
+     "path": "/projects/{uid}/",
+     "access": "key",
+     "title": "Delete a project",
+     "about": ["For its owner. Delete its AOIs first."],
+     "params": [{"name": "uid", "in": "path", "type": "text", "required": true, "details": "The project's uid."}],
+     "examples": [{"label": "curl", "lines": ["curl -X DELETE -H \"X-API-Key: $AOI_KEY\" {base}/projects/PROJECT_UID/"]}],
+     "success": 200,
+     "answer": "`data` is `null`.",
+     "errors": [
+      {"status": 403, "when": "You are not its owner."},
+      {"status": 404, "when": "There is no such project, or you are not in it."},
+      {"status": 409, "when": "It still has AOIs."}
+     ]
+    },
+    {
+     "id": "add-member",
+     "method": "POST",
+     "path": "/projects/{uid}/members/",
+     "access": "key",
+     "title": "Add a member, or change their role",
+     "about": ["For its owner. The person must have signed in to this site once. Sending someone who is already a member changes their role."],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The project's uid."},
+      {"name": "email", "in": "body", "type": "text", "required": true, "details": "The Google account they sign in with."},
+      {
+       "name": "role",
+       "in": "body",
+       "type": "text",
+       "default": "`viewer`",
+       "values": ["viewer", "editor"],
+       "details": "`viewer` sees and downloads the project's AOIs. `editor` can also add, rename, recompute and delete them."
+      }
+     ],
+     "examples": [
+      {
+       "label": "curl",
+       "lines": [
+        "curl -H \"X-API-Key: $AOI_KEY\" -H \"Content-Type: application/json\" \\",
+        "  -d '{\"email\": \"colleague@example.org\", \"role\": \"editor\"}' \\",
+        "  {base}/projects/PROJECT_UID/members/"
+       ]
+      }
+     ],
+     "success": 201,
+     "response": [
+      "{",
+      "  \"status\": \"success\",",
+      "  \"error_message\": null,",
+      "  \"data\": {\"id\": 1, \"email\": \"colleague@example.org\", \"name\": \"A Colleague\", \"role\": \"editor\"}",
+      "}"
+     ],
+     "fields": [],
+     "errors": [
+      {"status": 400, "when": "The role is not `viewer` or `editor`, or the person is the owner."},
+      {"status": 403, "when": "You are not the project's owner."},
+      {"status": 404, "when": "No one with that email has signed in yet, there is no such project, or you are not in it."}
+     ]
+    },
+    {
+     "id": "remove-member",
+     "method": "DELETE",
+     "path": "/projects/{uid}/members/{user_id}/",
+     "access": "key",
+     "title": "Remove a member",
+     "about": ["The owner can remove anyone; a member can remove themselves."],
+     "params": [
+      {"name": "uid", "in": "path", "type": "text", "required": true, "details": "The project's uid."},
+      {"name": "user_id", "in": "path", "type": "number", "required": true, "details": "The member's `id` from [One project](#/api/get-project)."}
+     ],
+     "examples": [{"label": "curl", "lines": ["curl -X DELETE -H \"X-API-Key: $AOI_KEY\" {base}/projects/PROJECT_UID/members/USER_ID/"]}],
+     "success": 200,
+     "answer": "`data` is `null`.",
+     "errors": [
+      {"status": 403, "when": "You are not the owner, and it is not you."},
+      {"status": 404, "when": "There is no such member or project, or you are not in it."}
+     ]
+    }
+   ]
+  }
+ ],
+ "script": [
+  "import time",
+  "import requests",
+  "",
+  "BASE = \"{base}\"",
+  "session = requests.Session()",
+  "session.headers[\"X-API-Key\"] = \"YOUR_KEY\"",
+  "",
+  "",
+  "def call(method, path, **kwargs):",
+  "    response = session.request(method, BASE + path, timeout=120, **kwargs)",
+  "    answer = response.json()",
+  "    if answer[\"status\"] != \"success\":",
+  "        raise SystemExit(f\"{response.status_code}: {answer['error_message']}\")",
+  "    return answer[\"data\"]",
+  "",
+  "",
+  "# 1. Register the boundary",
+  "with open(\"boundary.geojson\", \"rb\") as boundary:",
+  "    made = call(\"POST\", \"/aois/\", files={\"file\": boundary}, data={",
+  "        \"name\": \"My landscape\",",
+  "        \"datasets\": [\"lulc_vector\", \"terrain\", \"hydrological_annual\"],",
+  "        \"start_year\": 2020,",
+  "    })",
+  "uid = made[\"aoi\"][\"uid\"]",
+  "",
+  "# 2. Wait until it is computed",
+  "while (status := call(\"GET\", f\"/aois/{uid}/status/\"))[\"status\"] in (\"queued\", \"running\"):",
+  "    time.sleep(10)",
+  "print(uid, status[\"status\"])",
+  "",
+  "# 3. Read the values",
+  "values = call(\"GET\", f\"/aois/{uid}/data/\", params={\"data\": \"hydrological_annual\", \"compact\": \"true\"})",
+  "print(values[\"aoi_time\"][\"hydrological_annual\"])",
+  "print(values[\"aoi_data\"][\"hydrological_annual\"][0][\"annual\"])",
+  "",
+  "# 4. Save the Excel summary",
+  "files = call(\"GET\", f\"/aois/{uid}/layers/\")",
+  "with open(f\"{uid}.xlsx\", \"wb\") as out:",
+  "    out.write(session.get(files[\"excel_url\"], timeout=120).content)"
+ ],
+ "dataset_notes": {
+  "fortnight_hydrology": "Its values are at [/timeseries/](#/api/aoi-timeseries), not in `/data/`.",
+  "terrain_lulc_plain": "Only for AOIs over 400 ha in terrain cluster 0, 1 or 3.",
+  "terrain_lulc_slope": "Only for AOIs over 400 ha in terrain cluster 0 or 3."
+ },
+ "datasets": {
+  "lulc_vector": {
+   "title": "Land use and land cover (LULC v4)",
+   "fields": [
+    ["area", "ha"],
+    ["barrenlands_area", "ha"],
+    ["built-up_area", "ha"],
+    ["cropland_area", "ha"],
+    ["doubly_cropped_area", "ha"],
+    ["k_water_area", "ha"],
+    ["kr_water_area", "ha"],
+    ["krz_water_area", "ha"],
+    ["shrub_scrub_area", "ha"],
+    ["single_kharif_cropped_area", "ha"],
+    ["single_non_kharif_cropped_area", "ha"],
+    ["tree_forest_area", "ha"],
+    ["triply_cropped_area", "ha"]
+   ]
+  },
+  "croppingintensity_annual": {
+   "title": "Cropping intensity",
+   "fields": [
+    ["area", "ha"],
+    ["sum_area", "ha"],
+    ["cropping_intensity", "ratio"],
+    ["doubly_cropped_area", "ha"],
+    ["single_cropped_area", "ha"],
+    ["single_kharif_cropped_area", "ha"],
+    ["single_non_kharif_cropped_area", "ha"],
+    ["triply_cropped_area", "ha"]
+   ]
+  },
+  "change_detection_urbanization": {
+   "title": "Land-use change: urbanization",
+   "fields": [
+    ["area", "ha"],
+    ["barren_shrub_to_built_up_area", "ha"],
+    ["built_up_to_built_up_area", "ha"],
+    ["total_urbanization_area", "ha"],
+    ["tree_farm_to_built_up_area", "ha"],
+    ["water_to_built_up_area", "ha"]
+   ]
+  },
+  "change_detection_degradation": {
+   "title": "Land-use change: farm degradation",
+   "fields": [
+    ["area", "ha"],
+    ["farm_to_barren_area", "ha"],
+    ["farm_to_built_up_area", "ha"],
+    ["farm_to_farm_area", "ha"],
+    ["farm_to_scrub_land_area", "ha"],
+    ["total_degradation_area", "ha"]
+   ]
+  },
+  "change_detection_cropintensity": {
+   "title": "Land-use change: cropping intensity",
+   "fields": [
+    ["area", "ha"],
+    ["double_to_double_area", "ha"],
+    ["double_to_single_area", "ha"],
+    ["double_to_triple_area", "ha"],
+    ["single_to_double_area", "ha"],
+    ["single_to_single_area", "ha"],
+    ["single_to_triple_area", "ha"],
+    ["total_change_crop_intensity_area", "ha"],
+    ["triple_to_double_area", "ha"],
+    ["triple_to_single_area", "ha"],
+    ["triple_to_triple_area", "ha"]
+   ]
+  },
+  "change_detection_shrubchange": {
+   "title": "Land-use change: shrubs",
+   "fields": [
+    ["area", "ha"],
+    ["shrub_to_barren_area", "ha"],
+    ["shrub_to_built_up_area", "ha"],
+    ["shrub_to_farm_area", "ha"],
+    ["shrub_to_shrub_area", "ha"],
+    ["shrub_to_tree_area", "ha"],
+    ["shrub_to_water_area", "ha"],
+    ["total_change_area", "ha"]
+   ]
+  },
+  "change_detection_tree_cover_decrease": {
+   "title": "Land-use change: tree cover decrease",
+   "fields": [
+    ["area", "ha"],
+    ["forest_to_barren_area", "ha"],
+    ["forest_to_built_up_area", "ha"],
+    ["forest_to_farm_area", "ha"],
+    ["forest_to_forest_area", "ha"],
+    ["forest_to_scrub_land_area", "ha"],
+    ["total_tree_cover_decrease_area", "ha"]
+   ]
+  },
+  "change_detection_tree_cover_increase": {
+   "title": "Land-use change: tree cover increase",
+   "fields": [
+    ["area", "ha"],
+    ["barren_to_forest_area", "ha"],
+    ["built_up_to_forest_area", "ha"],
+    ["farm_to_forest_area", "ha"],
+    ["forest_to_forest_area", "ha"],
+    ["scrub_land_to_forest_area", "ha"],
+    ["total_tree_cover_increase_area", "ha"]
+   ]
+  },
+  "restoration_vector": {
+   "title": "Restoration opportunity",
+   "fields": [["area", "ha"], ["excluded_areas", "ha"], ["mosaic_restoration_area", "ha"], ["protection_area", "ha"], ["wide_scale_restoration_area", "ha"]]
+  },
+  "site_suitability": {"title": "Plantation site suitability", "fields": []},
+  "aez": {"title": "Agro-ecological zones", "fields": []},
+  "dem": {"title": "Elevation (FABDEM)", "fields": [["max_elevation", "m"], ["mean_elevation", "m"], ["min_elevation", "m"]]},
+  "terrain_raster": {"title": "Terrain classes", "fields": []},
+  "terrain": {
+   "title": "Terrain cluster",
+   "fields": [
+    ["area", "ha"],
+    ["hill_slope_area", "%"],
+    ["plain_area", "%"],
+    ["ridge_area", "%"],
+    ["slopy_area", "%"],
+    ["terrain_cluster_id", ""],
+    ["terrain_description", ""],
+    ["valley_area", "%"]
+   ]
+  },
+  "terrain_lulc_plain": {
+   "title": "Land use on plains",
+   "fields": [
+    ["area", "ha"],
+    ["barren_area", "%"],
+    ["cluster_name", ""],
+    ["double_cropping_area", "%"],
+    ["forests_area", "%"],
+    ["shrub_scrubs_area", "%"],
+    ["single_kharif_area", "%"],
+    ["single_non_kharif_area", "%"],
+    ["terrain_cluster_id", ""],
+    ["terrain_description", ""],
+    ["triple_cropping_area", "%"]
+   ]
+  },
+  "terrain_lulc_slope": {
+   "title": "Land use on slopes",
+   "fields": [
+    ["area", "ha"],
+    ["barren_area", "%"],
+    ["cluster_name", ""],
+    ["double_cropping_area", "%"],
+    ["forests_area", "%"],
+    ["shrub_scrubs_area", "%"],
+    ["single_kharif_area", "%"],
+    ["single_non_kharif_area", "%"],
+    ["terrain_cluster_id", ""],
+    ["terrain_description", ""],
+    ["triple_cropping_area", "%"]
+   ]
+  },
+  "slope_percentage": {"title": "Slope (%)", "fields": []},
+  "catchment_area": {"title": "Catchment area", "fields": []},
+  "natural_depression": {"title": "Natural depressions", "fields": []},
+  "distance_to_drainage": {"title": "Distance to the nearest upstream drainage line", "fields": []},
+  "stream_order": {"title": "Stream order", "fields": [["order", "order"], ["value", "%"]]},
+  "drainage_lines": {"title": "Drainage lines", "fields": []},
+  "drainage_density": {
+   "title": "Drainage density",
+   "fields": [["area", "ha"], ["drainage_density_std", "km/km2"], ["drainage_density_weighted", "km/km2"], ["stream_order_length", "km"]]
+  },
+  "river": {"title": "Rivers", "fields": [["river_name", ""]]},
+  "canal": {"title": "Canals", "fields": [["canal_code", ""], ["canal_name", ""], ["project_name", ""]]},
+  "surfacewaterbodies_annual": {
+   "title": "Surface waterbodies",
+   "fields": [["total_swb_area", "ha"], ["kharif_area", "ha"], ["rabi_area", "ha"], ["total_area", "ha"], ["zaid_area", "ha"]]
+  },
+  "zone_of_influence": {"title": "Zone of influence of waterbodies", "fields": []},
+  "waterbodies_census": {"title": "Waterbodies census", "fields": []},
+  "aquifer_vector": {"title": "Aquifers", "fields": [["aquifer_class", ""], ["aquifer_classes", "class"], ["aquifer_percentages", "%"], ["area", "ha"]]},
+  "soge_vector": {
+   "title": "Stage of groundwater extraction",
+   "fields": [
+    ["area", "ha"],
+    ["class_name", ""],
+    ["extraction_for_domestic_and_industrial_in_bcm", ""],
+    ["extraction_for_irrigation_in_bcm", ""],
+    ["groundwater_availability_in_bcm", ""],
+    ["groundwater_recharge_in_bcm", ""],
+    ["natural_discharge_in_bcm", ""],
+    ["soge_dev", "%"],
+    ["total_extraction_in_bcm", "number"]
+   ]
+  },
+  "hydrological_annual": {"title": "Water balance, annual (hydrology)", "fields": [["delta_g", "mm"], ["et", "mm"], ["g", "mm"], ["precipitation", "mm"], ["runoff", "mm"]]},
+  "fortnight_hydrology": {"title": "Water balance, fortnightly (hydrology)", "fields": []},
+  "croppingdrought_kharif": {
+   "title": "Drought (micro-watershed)",
+   "fields": [
+    ["dry_spell", "weeks"],
+    ["kharif_cropped", "sqkm"],
+    ["kharif_cropped_area", "% of 2017-2024 normal kharif area"],
+    ["mild", "weeks"],
+    ["moderate", "weeks"],
+    ["monsoon_onset", "iso8601"],
+    ["no_drought", "weeks"],
+    ["severe", "weeks"],
+    ["total_weeks", "weeks"]
+   ]
+  },
+  "drought_causality": {
+   "title": "Drought causality (micro-watershed)",
+   "fields": [["area", "ha"], ["mild_drought_causality", "% of the AOI"], ["severe_moderate_drought_causality", "% of the AOI"]]
+  },
+  "soil_health": {
+   "title": "Soil health (N, P, K, organic carbon)",
+   "fields": [
+    ["area", "ha"],
+    ["area_under_cropping", "ha"],
+    ["area_under_tree_cover", "ha"],
+    ["k_mean_in_kg_per_ha", ""],
+    ["k_p05_in_kg_per_ha", ""],
+    ["k_p10_in_kg_per_ha", ""],
+    ["k_p20_in_kg_per_ha", ""],
+    ["k_p30_in_kg_per_ha", ""],
+    ["k_p40_in_kg_per_ha", ""],
+    ["k_p50_in_kg_per_ha", ""],
+    ["k_p60_in_kg_per_ha", ""],
+    ["k_p70_in_kg_per_ha", ""],
+    ["k_p80_in_kg_per_ha", ""],
+    ["k_p90_in_kg_per_ha", ""],
+    ["k_p95_in_kg_per_ha", ""],
+    ["n_mean_in_kg_per_ha", ""],
+    ["n_p05_in_kg_per_ha", ""],
+    ["n_p10_in_kg_per_ha", ""],
+    ["n_p20_in_kg_per_ha", ""],
+    ["n_p30_in_kg_per_ha", ""],
+    ["n_p40_in_kg_per_ha", ""],
+    ["n_p50_in_kg_per_ha", ""],
+    ["n_p60_in_kg_per_ha", ""],
+    ["n_p70_in_kg_per_ha", ""],
+    ["n_p80_in_kg_per_ha", ""],
+    ["n_p90_in_kg_per_ha", ""],
+    ["n_p95_in_kg_per_ha", ""],
+    ["oc_mean", "%"],
+    ["oc_olm_mean", "%"],
+    ["oc_olm_p05", "%"],
+    ["oc_olm_p10", "%"],
+    ["oc_olm_p20", "%"],
+    ["oc_olm_p30", "%"],
+    ["oc_olm_p40", "%"],
+    ["oc_olm_p50", "%"],
+    ["oc_olm_p60", "%"],
+    ["oc_olm_p70", "%"],
+    ["oc_olm_p80", "%"],
+    ["oc_olm_p90", "%"],
+    ["oc_olm_p95", "%"],
+    ["oc_p05", "%"],
+    ["oc_p10", "%"],
+    ["oc_p20", "%"],
+    ["oc_p30", "%"],
+    ["oc_p40", "%"],
+    ["oc_p50", "%"],
+    ["oc_p60", "%"],
+    ["oc_p70", "%"],
+    ["oc_p80", "%"],
+    ["oc_p90", "%"],
+    ["oc_p95", "%"],
+    ["p_mean_in_kg_per_ha", ""],
+    ["p_p05_in_kg_per_ha", ""],
+    ["p_p10_in_kg_per_ha", ""],
+    ["p_p20_in_kg_per_ha", ""],
+    ["p_p30_in_kg_per_ha", ""],
+    ["p_p40_in_kg_per_ha", ""],
+    ["p_p50_in_kg_per_ha", ""],
+    ["p_p60_in_kg_per_ha", ""],
+    ["p_p70_in_kg_per_ha", ""],
+    ["p_p80_in_kg_per_ha", ""],
+    ["p_p90_in_kg_per_ha", ""],
+    ["p_p95_in_kg_per_ha", ""]
+   ]
+  },
+  "soil_type": {
+   "title": "Soil properties",
+   "fields": [
+    ["area", "ha"],
+    ["available_water_capacity_in_mm_per_m", ""],
+    ["soil_drainage_classes", ""],
+    ["subsoil_bulk_density_in_kg_per_dm3", ""],
+    ["subsoil_exchange_capacity_in_cmol_per_kg", ""],
+    ["subsoil_organic_carbon", ""],
+    ["subsoil_ph", ""],
+    ["subsoil_texture", ""],
+    ["topsoil_bulk_density_in_kg_per_dm3", ""],
+    ["topsoil_exchange_capacity_in_cmol_per_kg", ""],
+    ["topsoil_organic_carbon", ""],
+    ["topsoil_ph", ""],
+    ["topsoil_texture", ""]
+   ]
+  },
+  "canopy_cover_density": {"title": "Tree canopy density", "fields": [["area", "ha"], ["high_density_area", "ha"], ["low_density_area", "ha"], ["missing_data_area", "ha"]]},
+  "canopy_height": {
+   "title": "Tree canopy height",
+   "fields": [["area", "ha"], ["medium_trees_area", "ha"], ["missing_data_area", "ha"], ["short_trees_area", "ha"], ["tall_trees_area", "ha"]]
+  },
+  "overall_tree_change": {
+   "title": "Tree cover change, 2017–2023",
+   "fields": [
+    ["area", "ha"],
+    ["area_under_tree_cover", "ha"],
+    ["degradation", "%"],
+    ["degradation_area", "ha"],
+    ["improvement", "%"],
+    ["improvement_area", "ha"],
+    ["missing_data", "ha"],
+    ["no_change_area", "ha"],
+    ["partially_degraded_area", "ha"],
+    ["tree_cover_decrease_area", "ha"],
+    ["tree_cover_increase_area", "ha"]
+   ]
+  },
+  "forest_fire": {"title": "Forest fires (micro-watershed)", "fields": [["fire_count_per_year", "number"], ["fire_frp_max_in_mw", ""], ["fire_frp_mean_in_mw", ""]]},
+  "forest_fringes": {
+   "title": "Forest fringe degradation (micro-watershed)",
+   "fields": [
+    ["area_under_tree_cover", "ha"],
+    ["forest_fringe_area", "ha"],
+    ["mws_area", "ha"],
+    ["tree_degradation_fringe_area", "ha"],
+    ["tree_degradation_mws_area", "ha"],
+    ["tree_tree_cover_decrease_fringe_area", "ha"],
+    ["tree_tree_cover_decrease_mws_area", "ha"]
+   ]
+  },
+  "tree_in_grassland": {
+   "title": "Trees in grasslands (micro-watershed)",
+   "fields": [
+    ["area", "ha"],
+    ["isolated_shrub_area", "ha"],
+    ["shrubland_area", "ha"],
+    ["shrubs_trees_area", "ha"],
+    ["tree_in_shrubs_trees_area", "ha"],
+    ["tree_in_tree_in_shrub_to_barren_area", "ha"],
+    ["tree_in_tree_in_shrub_to_built_area", "ha"],
+    ["tree_in_tree_in_shrub_to_crops_area", "ha"],
+    ["tree_in_tree_in_shrub_to_kharif_rabi_water_area", "ha"],
+    ["tree_in_tree_in_shrub_to_kharif_rabi_zaid_water_area", "ha"],
+    ["tree_in_tree_in_shrub_to_kharif_water_area", "ha"],
+    ["tree_in_tree_in_shrub_to_shrubs_area", "ha"],
+    ["tree_in_tree_in_shrub_to_trees_area", "ha"],
+    ["tree_loss_in_tree_in_shrub_area", "ha"]
+   ]
+  },
+  "green_credit": {"title": "Green credit sites", "fields": [["division", ""], ["kml_url", ""], ["land_info", ""]]},
+  "facilities": {"title": "Facilities", "fields": []},
+  "facilities_proximity": {
+   "title": "Distance to facilities",
+   "fields": [
+    ["advanced_health_cat_distance", "km"],
+    ["advanced_health_facility_label", ""],
+    ["agri_industry_agri_processing_distance", "km"],
+    ["agri_industry_agri_support_infrastructure_distance", "km"],
+    ["agri_industry_co_operatives_societies_distance", "km"],
+    ["agri_industry_dairy_animal_husbandry_distance", "km"],
+    ["agri_industry_distribution_utilities_distance", "km"],
+    ["agri_industry_industrial_manufacturing_distance", "km"],
+    ["agri_industry_markets_trading_distance", "km"],
+    ["agri_industry_storage_warehousing_distance", "km"],
+    ["agri_support_infra_cat_distance", "km"],
+    ["agri_support_infra_facility_label", ""],
+    ["apmc_markets_cat_distance", "km"],
+    ["apmc_markets_distance", "km"],
+    ["apmc_markets_facility_label", ""],
+    ["bank_atm_distance", "km"],
+    ["bank_branch_distance", "km"],
+    ["bank_mitra_distance", "km"],
+    ["college_distance", "km"],
+    ["cooperative_cat_distance", "km"],
+    ["cooperative_facility_label", ""],
+    ["csc_distance", "km"],
+    ["essential_education_cat_distance", "km"],
+    ["essential_education_facility_label", ""],
+    ["essential_health_cat_distance", "km"],
+    ["essential_health_facility_label", ""],
+    ["essential_services_cat_distance", "km"],
+    ["essential_services_facility_label", ""],
+    ["financial_inclusion_cat_distance", "km"],
+    ["financial_inclusion_facility_label", ""],
+    ["health_chc_distance", "km"],
+    ["health_dis_h_distance", "km"],
+    ["health_phc_distance", "km"],
+    ["health_s_t_h_distance", "km"],
+    ["health_sub_cen_distance", "km"],
+    ["higher_education_cat_distance", "km"],
+    ["higher_education_facility_label", ""],
+    ["livestock_cat_distance", "km"],
+    ["livestock_facility_label", ""],
+    ["pds_distance", "km"],
+    ["post_harvest_cat_distance", "km"],
+    ["post_harvest_facility_label", ""],
+    ["school_higher_secondary_distance", "km"],
+    ["school_primary_distance", "km"],
+    ["school_secondary_distance", "km"],
+    ["school_upper_primary_distance", "km"],
+    ["universities_distance", "km"]
+   ]
+  },
+  "antyodaya": {
+   "title": "Mission Antyodaya 2020",
+   "fields": [
+    ["agricultural_markets_cat_cluster", "% of the AOI"],
+    ["agricultural_markets_cat_value", ""],
+    ["agriculture_irrigation_watershed_cat_cluster", "% of the AOI"],
+    ["agriculture_irrigation_watershed_cat_value", ""],
+    ["agriculture_land_cultivation_cat_cluster", "% of the AOI"],
+    ["agriculture_land_cultivation_cat_value", ""],
+    ["agriculture_organic_farming_cat_cluster", "% of the AOI"],
+    ["agriculture_organic_farming_cat_value", ""],
+    ["agriculture_support_services_cat_cluster", "% of the AOI"],
+    ["agriculture_support_services_cat_value", ""],
+    ["area_irrigated_in_hac", "ha"],
+    ["availability_of_aquaculture_ext_facility", "villages"],
+    ["availability_of_community_forest", "villages"],
+    ["availability_of_cottage_small_scale_units", "villages"],
+    ["availability_of_drainage_system", "villages"],
+    ["availability_of_elect_supply_to_msme", "villages"],
+    ["availability_of_fish_community_ponds", "villages"],
+    ["availability_of_fish_farming", "villages"],
+    ["availability_of_food_storage_warehouse", "villages"],
+    ["availability_of_fpos_pacs", "villages"],
+    ["availability_of_goatary_dev_project", "villages"],
+    ["availability_of_internal_pucca_road", "villages"],
+    ["availability_of_livestock_extension_services", "villages"],
+    ["availability_of_major_source_of_irrigation", "villages"],
+    ["availability_of_market", "villages"],
+    ["availability_of_milk_routes", "villages"],
+    ["availability_of_minor_forest_production", "villages"],
+    ["availability_of_mother_child_health_facilities", "villages"],
+    ["availability_of_panchayat_bhawan", "villages"],
+    ["availability_of_pigery_development", "villages"],
+    ["availability_of_piped_tap_water", "villages"],
+    ["availability_of_poultry_dev_project", "villages"],
+    ["availability_of_public_information_board", "villages"],
+    ["availability_of_public_library", "villages"],
+    ["availability_of_public_transport", "villages"],
+    ["availability_of_railway_station", "villages"],
+    ["availability_of_rain_harvest_system", "villages"],
+    ["availability_of_watershed_dev_project", "villages"],
+    ["availablility_hours_of_domestic_electricity", "villages"],
+    ["civic_infrastructure_cat_cluster", "% of the AOI"],
+    ["civic_infrastructure_cat_value", ""],
+    ["energy_access_cat_cluster", "% of the AOI"],
+    ["energy_access_cat_value", ""],
+    ["financial_inclusion_cat_cluster", "% of the AOI"],
+    ["financial_inclusion_cat_value", ""],
+    ["gp_total_hhd_eligible_under_nfsa", "number"],
+    ["gp_total_hhd_receiving_food_grains_from_fps", "number"],
+    ["gp_total_no_of_beneficiaries_receiving_benefits_under_pmjay", "number"],
+    ["gp_total_no_of_eligible_beneficiaries_under_pmjay", "number"],
+    ["housing_quality_cat_cluster", "% of the AOI"],
+    ["housing_quality_cat_value", ""],
+    ["institutionalization_cat_cluster", "% of the AOI"],
+    ["institutionalization_cat_value", ""],
+    ["is_aanganwadi_centre_available", "villages"],
+    ["is_atm_available", "villages"],
+    ["is_bank_available", "villages"],
+    ["is_bank_buss_correspondent_with_internet", "villages"],
+    ["is_bee_farming", "villages"],
+    ["is_common_pastures_available", "villages"],
+    ["is_community_biogas_waste_recycle_for_production", "villages"],
+    ["is_community_waste_disposal_system", "villages"],
+    ["is_early_childhood_edu_provided_in_anganwadi", "villages"],
+    ["is_fertilizer_shop_available", "villages"],
+    ["is_govt_seed_centre_available", "villages"],
+    ["is_handicrafts", "villages"],
+    ["is_handloom", "villages"],
+    ["is_post_office_available", "villages"],
+    ["is_sericulture", "villages"],
+    ["is_soil_testing_centre_available", "villages"],
+    ["is_veterinary_hospital_available", "villages"],
+    ["is_village_connected_to_all_weather_road", "villages"],
+    ["livelihoods_alternative_farming_cat_cluster", "% of the AOI"],
+    ["livelihoods_alternative_farming_cat_value", ""],
+    ["livelihoods_common_resources_cat_cluster", "% of the AOI"],
+    ["livelihoods_common_resources_cat_value", ""],
+    ["livelihoods_cottage_traditional_industry_cat_cluster", "% of the AOI"],
+    ["livelihoods_cottage_traditional_industry_cat_value", ""],
+    ["livelihoods_employment_cat_cluster", "% of the AOI"],
+    ["livelihoods_employment_cat_value", ""],
+    ["livelihoods_fisheries_cat_cluster", "% of the AOI"],
+    ["livelihoods_fisheries_cat_value", ""],
+    ["livelihoods_forest_resources_cat_cluster", "% of the AOI"],
+    ["livelihoods_forest_resources_cat_value", ""],
+    ["livestock_veterinary_cat_cluster", "% of the AOI"],
+    ["livestock_veterinary_cat_value", ""],
+    ["maternal_child_health_cat_cluster", "% of the AOI"],
+    ["maternal_child_health_cat_value", ""],
+    ["net_sown_area_in_hac", "ha"],
+    ["net_sown_area_kharif_in_hac", "ha"],
+    ["net_sown_area_other_in_hac", "ha"],
+    ["net_sown_area_rabi_in_hac", "ha"],
+    ["no_of_farmers_using_drip_sprinkler", ""],
+    ["road_connectivity_cat_cluster", "% of the AOI"],
+    ["road_connectivity_cat_value", ""],
+    ["shg_pen_feat_value", ""],
+    ["social_protection_cat_cluster", "% of the AOI"],
+    ["social_protection_cat_value", ""],
+    ["total_anemic_pregnant_women", "number"],
+    ["total_childs_aged_0_to_3_years", "number"],
+    ["total_childs_aged_0_to_3_years_immunized", "number"],
+    ["total_childs_aged_0_to_3_years_reg_under_aanganwadi", "number"],
+    ["total_childs_aged_3_to_6_years_reg_under_aanganwadi", "number"],
+    ["total_childs_categorized_non_stunted_as_per_icds", "number"],
+    ["total_cultivable_area_in_hac", "ha"],
+    ["total_female_child_age_bw_0_6", "number"],
+    ["total_hhd", "number"],
+    ["total_hhd_availing_pension_under_nsap", "number"],
+    ["total_hhd_availing_pmjdy_bank_ac", "number"],
+    ["total_hhd_availing_pmuy_benefits", "number"],
+    ["total_hhd_engaged_cottage_small_scale_units", "number"],
+    ["total_hhd_engaged_in_farm_activities", "number"],
+    ["total_hhd_got_benefit_under_state_housing_scheme", "number"],
+    ["total_hhd_have_got_pmay_house", "number"],
+    ["total_hhd_having_bpl_cards", "number"],
+    ["total_hhd_having_piped_water_connection", "number"],
+    ["total_hhd_in_pmay_permanent_wait_list", "number"],
+    ["total_hhd_mobilized_into_pg", "number"],
+    ["total_hhd_mobilized_into_shg", "number"],
+    ["total_hhd_not_having_sanitary_latrines", "number"],
+    ["total_hhd_registered_under_pmjay", "number"],
+    ["total_hhd_source_of_minor_forest_production", "number"],
+    ["total_hhd_with_clean_energy", "number"],
+    ["total_hhd_with_kuccha_wall_kuccha_roof", "number"],
+    ["total_male_child_age_bw_0_6", "number"],
+    ["total_no_farmers_adopted_organic_farming", "number"],
+    ["total_no_of_beneficiaries_receiving_benefits_under_pmmvy", "number"],
+    ["total_no_of_children_in_icds_cas", "number"],
+    ["total_no_of_elect_rep_oriented_under_rgsa", "number"],
+    ["total_no_of_elect_rep_undergone_training_under_rgsa", "number"],
+    ["total_no_of_elected_representatives", "number"],
+    ["total_no_of_eligible_beneficiaries_under_pmmvy", "number"],
+    ["total_no_of_farmers", "number"],
+    ["total_no_of_farmers_add_fert_in_soil_as_per_report", "number"],
+    ["total_no_of_farmers_received_benefit_under_pmfby", "number"],
+    ["total_no_of_farmers_registered_under_pmkpy", "number"],
+    ["total_no_of_lactating_mothers", "number"],
+    ["total_no_of_lactating_mothers_receiving_services_under_icds", "number"],
+    ["total_no_of_newly_born_children", "number"],
+    ["total_no_of_newly_born_underweight_children", "number"],
+    ["total_no_of_pregnant_women", "number"],
+    ["total_no_of_pregnant_women_receiving_services_under_icds", "number"],
+    ["total_no_of_registered_children_in_anganwadi", "number"],
+    ["total_no_of_shg_promoted", "number"],
+    ["total_no_of_women_delivered_babies_at_hospitals_registered_asha", "number"],
+    ["total_no_of_young_anemic_children_6_59_months_in_icds_cas", "number"],
+    ["total_shg", "number"],
+    ["total_shg_accessed_bank_loans", "number"],
+    ["total_underweight_child_age_under_6_years", "number"],
+    ["water_sanitation_cat_cluster", "% of the AOI"],
+    ["water_sanitation_cat_value", ""]
+   ]
+  },
+  "livestock": {
+   "title": "Livestock census 2020",
+   "fields": [
+    ["all_livestock_total", "number"],
+    ["buffalo_total", "number"],
+    ["cattle_total", "number"],
+    ["goat_total", "number"],
+    ["large_animals_total", "number"],
+    ["pig_total", "number"],
+    ["sheep_total", "number"],
+    ["small_animals_total", "number"]
+   ]
+  },
+  "lcw_conflict": {"title": "Land conflicts", "fields": [["link_to_conflict", ""], ["title_of_conflict", ""]]},
+  "factory_csr": {"title": "Factories and CSR", "fields": [["address", ""], ["company_name", ""], ["location_t", ""]]},
+  "mining": {"title": "Mining", "fields": [["division", ""], ["proposal", ""], ["sector_moefcc", ""], ["village", ""]]}
+ }
+}

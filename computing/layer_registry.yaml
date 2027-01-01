@@ -1,0 +1,665 @@
+# Layer registry: one entry per layer, the single list every pipeline reads.
+#
+# This first version covers the layers the AOI service computes. The tehsil
+# pipelines move onto it in phase 1 of the AOI design, adding stacd, local_task
+# and gee_task fields.
+#
+# Fields
+#   id          stable layer id; also the AOI DAG task and the API dataset name
+#   title       shown in the portal
+#   category    groups layers in the portal
+#   depends_on  ids of layers this one is computed from
+#   aoi.method  how an AOI gets it:
+#                 raster_clip  base raster masked to the AOI (COG)
+#                 vector_clip  base features cut to the AOI (GeoPackage)
+#                 mws_lookup   the base values of each micro-watershed the AOI
+#                              overlaps, and the AOI's own (aoi/steps/lookup.py)
+#                 cropping_intensity, change_detection, tree_health,
+#                 tree_overall_change, zone_of_influence, terrain_clusters,
+#                 terrain_lulc, drainage_density, facility_distance
+#                              the backend's tehsil computation, run for the
+#                              AOI itself (aoi/steps/derived.py)
+#                 village_data the backend's village datasets for the AOI's
+#                              villages (aoi/steps/villages.py)
+#   aoi.categorical  raster_clip only: also write the area of each class
+#   aoi.classes      class code -> name, for tables and the Excel summary
+#   aoi.reader       mws_lookup only: how the base files hold the values
+#                    (hydrology: a JSON column per period; drought: a column
+#                    per value and season; drought_causality: the drought
+#                    files' causality columns; columns: one file with a column
+#                    per value, no years)
+#   aoi.sum, aoi.max, aoi.mean, aoi.category, aoi.multi_category, aoi.none
+#                    mws_lookup only: how each value carries over to the AOI;
+#                    any other value is a mean (see aoi/steps/lookup.py), except
+#                    with reader columns, which reads only the values listed
+#   aoi.unit         readers hydrology and columns: the values' unit, or
+#                    {value: unit}
+#   aoi.variables, aoi.running_sum
+#                    reader hydrology only: the JSON keys to keep,
+#                    and values made as running sums of another from the first year
+#   inputs      base files, relative to the base-layer root (DATA_DIR):
+#                 path   file path; {year} and {next_year} fill per-year files
+#                 years  "2017-2025" or a list; one file per year
+#                 layer  layer name inside a multi-layer GeoPackage
+#               A GeoJSON input is read from a FlatGeobuf with the same name
+#               when one exists: it has a spatial index, so a small AOI reads fast.
+
+version: 1
+
+# A layer's id is its dataset name everywhere (API, files, Excel, DAG). Where
+# get_tehsil_data has the dataset the id is its name there
+# (stats_generator/sheet_names.py, the API token); user 2026-12-28.
+layers:
+  # --- Land ---------------------------------------------------------------
+  - id: lulc_vector
+    title: Land use and land cover (LULC v4)
+    category: land
+    aoi:
+      method: raster_clip
+      categorical: true
+      # Class codes as computing/lulc/lulc_vector.py names them. Plantations
+      # (13) are trees for every purpose: the backend counts 13 with 6.
+      # OPEN (2026-12-18, deferred): the AOI Excel still lists 6 and 13 as two
+      # rows with the same name; whether to merge them into one is undecided.
+      classes:
+        0: Background
+        1: Built-up
+        2: Water in Kharif
+        3: Water in Kharif+Rabi
+        4: Water in Kharif+Rabi+Zaid
+        5: Cropland
+        6: Tree/Forests and Plantation
+        7: Barrenlands
+        8: Single Kharif cropping
+        9: Single Non-Kharif cropping
+        10: Double cropping
+        11: Triple cropping
+        12: Shrub/Scrub
+        13: Tree/Forests and Plantation
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  # Cropping intensity of the AOI itself, per year, by the backend's own
+  # functions (computing/cropping_intensity/cropping_intensity_local.py):
+  # (single + 2 x double + 3 x triple cropped area) / the area cropped in any
+  # year from 2017 to the run's last year, so every year from 2017 is read.
+  - id: croppingintensity_annual
+    title: Cropping intensity
+    category: land
+    aoi: {method: cropping_intensity}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  # The six LULC changes of the AOI, a dataset each as in get_tehsil_data: the
+  # LULC mode of the run's first three years against the mode of its last
+  # three, by the backend's own functions
+  # (computing/change_detection/change_detection_local.py), and the area of
+  # each change in the AOI (change_detection_vector_local.py). aoi.change is
+  # the backend's name for it.
+  - id: change_detection_urbanization
+    title: "Land-use change: urbanization"
+    category: land
+    aoi: {method: change_detection, change: Urbanization}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  - id: change_detection_degradation
+    title: "Land-use change: farm degradation"
+    category: land
+    aoi: {method: change_detection, change: Degradation}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  - id: change_detection_cropintensity
+    title: "Land-use change: cropping intensity"
+    category: land
+    aoi: {method: change_detection, change: CropIntensity}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  - id: change_detection_shrubchange
+    title: "Land-use change: shrubs"
+    category: land
+    aoi: {method: change_detection, change: ShrubChange}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  - id: change_detection_tree_cover_decrease
+    title: "Land-use change: tree cover decrease"
+    category: land
+    aoi: {method: change_detection, change: Deforestation}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  - id: change_detection_tree_cover_increase
+    title: "Land-use change: tree cover increase"
+    category: land
+    aoi: {method: change_detection, change: Afforestation}
+    inputs:
+      - path: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+        years: 2017-2025
+
+  - id: restoration_vector
+    title: Restoration opportunity
+    category: land
+    aoi: {method: raster_clip, categorical: true}
+    inputs:
+      - path: base_layers/restoration_opportunity/restoration_opportunity.tif
+
+  - id: site_suitability
+    title: Plantation site suitability
+    category: land
+    # Seven unnamed bands, kept as they are; the tehsil pipeline clips the
+    # same COG (computing/plantation/site_suitability_local.py).
+    aoi: {method: raster_clip}
+    inputs:
+      - path: base_layers/site_suitability_pan_india_cog.tif
+
+  - id: aez
+    title: Agro-ecological zones
+    category: land
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/AEZ_GeoJSON.geojson
+
+  # --- Terrain --------------------------------------------------------------
+  - id: dem
+    title: Elevation (FABDEM)
+    category: terrain
+    aoi: {method: raster_clip}
+    inputs:
+      - path: base_layers/dem/dem.tif
+
+  # The landform of each pixel; the dataset "terrain" is the cluster below.
+  - id: terrain_raster
+    title: Terrain classes
+    category: terrain
+    aoi: {method: raster_clip, categorical: true}
+    inputs:
+      - path: base_layers/terrain_raster_fabdam_pan_india.tif
+
+  # The backend's terrain cluster of the AOI as a whole
+  # (computing/terrain_descriptor/terrain_clusters_local.py): the percent of
+  # its land in each landform group and the nearest of the four cluster
+  # centres. Any size of AOI; at 400 ha or less the step notes that the
+  # clusters describe larger areas (chosen 2026-12-22).
+  - id: terrain
+    title: Terrain cluster
+    category: terrain
+    aoi: {method: terrain_clusters}
+    inputs:
+      - path: base_layers/terrain_raster_fabdam_pan_india.tif
+
+  # LULC on the AOI's plains and on its slopes with the backend's rules
+  # (computing/lulc_X_terrain/lulc_on_plain_cluster_local.py and
+  # lulc_on_slope_cluster_local.py; user 2026-12-22: same rules): an AOI of
+  # over 400 ha whose terrain cluster has plains (0, 1, 3) or slopes (0, 3);
+  # the centres of the AEZ it overlaps most; the mode of the last 3 LULC years.
+  - id: terrain_lulc_plain
+    title: Land use on plains
+    category: terrain
+    aoi:
+      method: terrain_lulc
+      part: plains
+      aez: base_layers/AEZ_GeoJSON.geojson
+      lulc: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      lulc_years: 2017-2025
+    inputs:
+      - path: base_layers/terrain_raster_fabdam_pan_india.tif
+
+  - id: terrain_lulc_slope
+    title: Land use on slopes
+    category: terrain
+    aoi:
+      method: terrain_lulc
+      part: slopes
+      aez: base_layers/AEZ_GeoJSON.geojson
+      lulc: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      lulc_years: 2017-2025
+    inputs:
+      - path: base_layers/terrain_raster_fabdam_pan_india.tif
+
+  - id: slope_percentage
+    title: Slope (%)
+    category: terrain
+    aoi: {method: raster_clip}
+    inputs:
+      - path: base_layers/slope_percentage/slope_percentage.tif
+
+  - id: catchment_area
+    title: Catchment area
+    category: terrain
+    aoi: {method: raster_clip}
+    inputs:
+      - path: base_layers/Pan_India_catchment_area.tif
+
+  - id: natural_depression
+    title: Natural depressions
+    category: terrain
+    aoi: {method: raster_clip, categorical: true}
+    inputs:
+      - path: base_layers/Pan_India_natural_depression.tif
+
+  - id: distance_to_drainage
+    title: Distance to the nearest upstream drainage line
+    category: terrain
+    aoi: {method: raster_clip}
+    inputs:
+      - path: base_layers/Pan_India_distance_to_nearest_drainage.tif
+
+  # --- Water ------------------------------------------------------------------
+  - id: stream_order
+    title: Stream order
+    category: water
+    aoi: {method: raster_clip, categorical: true}
+    inputs:
+      - path: base_layers/stream_order/Pan_India_stream_order_raster.tif
+
+  - id: drainage_lines
+    title: Drainage lines
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/drainage_lines_pan_india.gpkg
+
+  # The backend's drainage density (computing/misc/drainage_density_local_compute.py)
+  # of the AOI itself: the drainage lines inside it per km2 of it, plain and
+  # weighted by stream order; and a table of km per stream order.
+  - id: drainage_density
+    title: Drainage density
+    category: water
+    aoi: {method: drainage_density}
+    inputs:
+      - path: base_layers/drainage_lines_pan_india.gpkg
+
+  - id: river
+    title: Rivers
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/river/river.geojson
+
+  - id: canal
+    title: Canals
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/canal/canal.geojson
+
+  - id: surfacewaterbodies_annual
+    title: Surface waterbodies
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/surface_waterbodies/pan_india_waterbodies_with_mws.fgb
+
+  # Zone of influence of each waterbody touching the AOI, the local part of
+  # the backend's ZOI (computing/zoi_layers/zoi_local.py: zoi1 rings, zoi2
+  # cropping intensity; zoi3 NDVI is left out). Each ring is centred on the
+  # whole waterbody; only the part inside the AOI is kept (zoi_area_in_aoi_ha)
+  # and its cropping intensity is of that part.
+  - id: zone_of_influence
+    title: Zone of influence of waterbodies
+    category: water
+    aoi:
+      method: zone_of_influence
+      lulc: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      lulc_years: 2017-2025
+    inputs:
+      - path: base_layers/surface_waterbodies/pan_india_waterbodies_with_mws.fgb
+
+  - id: waterbodies_census
+    title: Waterbodies census
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/Waterbodies_census_pan_india.fgb
+
+  - id: aquifer_vector
+    title: Aquifers
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/aquifer/aquifer.geojson
+
+  - id: soge_vector
+    title: Stage of groundwater extraction
+    category: water
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/SOGE/gwra_{year}.geojson
+        years: [2011, 2013, 2017, 2020, 2022, 2023, 2024, 2025]
+
+  # Water balance per micro-watershed: each period's column holds JSON with
+  # Precipitation, RunOff, ET, DeltaG and G, in mm over the watershed. All are
+  # depths, so each MWS keeps its values and the AOI's are their means weighted
+  # by overlap. WellDepth (and the specific yield it comes from) is left out.
+  # G is groundwater change since 2017-07-01: the running sum of DeltaG from the
+  # first year. The yearly base files restart G every July, so it is computed
+  # here; a run from a later year still reads the earlier years' DeltaG.
+  - id: hydrological_annual
+    title: Water balance, annual (hydrology)
+    category: water
+    aoi:
+      method: mws_lookup
+      reader: hydrology
+      unit: mm
+      variables: [Precipitation, RunOff, ET, DeltaG, G]
+      running_sum: {G: DeltaG}
+    inputs:
+      - path: base_layers/hydrology/annual/hydrology_annual_{year}_{next_year}.gpkg
+        years: 2017-2025
+
+  - id: fortnight_hydrology
+    title: Water balance, fortnightly (hydrology)
+    category: water
+    aoi:
+      method: mws_lookup
+      reader: hydrology
+      unit: mm
+      variables: [Precipitation, RunOff, ET, DeltaG, G]
+      running_sum: {G: DeltaG}
+    inputs:
+      - path: base_layers/hydrology/fortnightly/hydrology_fortnightly_{year}_{next_year}.gpkg
+        years: 2017-2025
+
+  # --- Climate -----------------------------------------------------------------
+  # Drought per micro-watershed, one file per kharif season: the columns the
+  # tehsil drought layer keeps (geoserver_column in computing/drought/local/mws.py:
+  # the season columns and the weekly rainfall deviations) plus avg_dryspell,
+  # the mean dryspell_length over the run's seasons, as
+  # computing/drought/drought_local_compute.py cuts them. AOI values:
+  #   sum       an area: each MWS adds value x the share of it inside the AOI
+  #   category  the % of the AOI's area per value
+  #   none      per MWS only (drought_labels: one class per week from onset;
+  #             number_of_weeks_in_*_drought sums it up)
+  #   mean      every other column (weeks, frequencies, intensities, %):
+  #             the mean weighted by overlap
+  - id: croppingdrought_kharif
+    title: Drought (micro-watershed)
+    category: climate
+    aoi:
+      method: mws_lookup
+      reader: drought
+      sum: [kharif_cropped_sqkm]
+      category: [monsoon_onset]
+      none: [drought_labels]
+    inputs:
+      - path: base_layers/drought/v1/mws/drought_mws_{year}.gpkg
+        years: 2017-2025
+
+  # Drought causality per micro-watershed, from the same files: per season,
+  # severe_moderate_drought_causality and mild_drought_causality, JSON objects
+  # of up to three causes and their number of windows, set only in a drought
+  # year (more than 5 moderate + severe weeks): computing/drought/local/mws.py
+  # causality_columns, cut as computing/drought/drought_causality_local.py
+  # does. drought_year (yes / no; empty where the season has no drought data)
+  # is added from the same rule. AOI values:
+  #   category        drought_year: the % of the AOI's area in a drought year
+  #   multi_category  each cause: the % of the AOI's area whose MWS lists it;
+  #                   an MWS lists up to three, so they can add up past 100
+  - id: drought_causality
+    title: Drought causality (micro-watershed)
+    category: climate
+    aoi:
+      method: mws_lookup
+      reader: drought_causality
+      category: [drought_year]
+      multi_category: [severe_moderate_drought_causality, mild_drought_causality]
+    inputs:
+      - path: base_layers/drought/v1/mws/drought_mws_{year}.gpkg
+        years: 2017-2025
+
+  # --- Soil -------------------------------------------------------------------
+  - id: soil_health
+    title: Soil health (N, P, K, organic carbon)
+    category: soil
+    # The rasters are the base values, unmasked. The data endpoint's means and
+    # percentiles are of the pixels the backend keeps (aoi/steps/rows.py): this
+    # LULC's mode of its latest three years, cropland or trees and shrubs.
+    aoi:
+      method: raster_clip
+      lulc: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      lulc_years: 2017-2025
+    inputs:
+      - path: base_layers/soil_health/soil_health_N.tif
+      - path: base_layers/soil_health/soil_health_P.tif
+      - path: base_layers/soil_health/soil_health_K.tif
+      - path: base_layers/soil_health/soil_health_OC.tif
+      - path: base_layers/soil_health/soil_health_OC_OLM.tif
+
+  - id: soil_type
+    title: Soil properties
+    category: soil
+    aoi: {method: raster_clip}
+    inputs:
+      - path: base_layers/soil_type/available_water_capacity.tif
+      - path: base_layers/soil_type/soil_drainage_classes.tif
+      - path: base_layers/soil_type/topsoil_texture.tif
+      - path: base_layers/soil_type/subsoil_texture.tif
+      - path: base_layers/soil_type/topsoil_pH.tif
+      - path: base_layers/soil_type/subsoil_pH.tif
+      - path: base_layers/soil_type/topsoil_organic_carbon.tif
+      - path: base_layers/soil_type/subsoil_organic_carbon.tif
+      - path: base_layers/soil_type/topsoil_bulk_density.tif
+      - path: base_layers/soil_type/subsoil_bulk_density.tif
+      - path: base_layers/soil_type/topsoil_exchange_capacity.tif
+      - path: base_layers/soil_type/subsoil_exchange_capacity.tif
+
+  # --- Trees and forests --------------------------------------------------------
+  # As the backend's local tree health does it (aoi/steps/derived.py): canopy
+  # density and height are kept on the pixels the same year's LULC v4 calls
+  # trees or plantation (6, 13); the pan-India files were cut with an older
+  # tree map. The overall change takes deforestation and afforestation from
+  # LULC change detection.
+  - id: canopy_cover_density
+    title: Tree canopy density
+    category: forest
+    aoi:
+      method: tree_health
+      tree: ccd
+      mask: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      categorical: true
+      # As computing/tree_health/local/ccd_vector_local.py names them.
+      classes:
+        0: Low density
+        1: High density
+        2: Missing data
+    inputs:
+      - path: base_layers/tree_health/ccd/CCD_raster_{year}.tif
+        years: 2017-2023
+
+  - id: canopy_height
+    title: Tree canopy height
+    category: forest
+    # The pan-India files hold codes 0-8: 4 x rh50 + 2 x rh75 + rh98 tall
+    # (0/1 each), 8 missing data (utilities/scripts/tree_health/gee_scripts/
+    # modal_change_analysis_ch.js). The local code
+    # (computing/tree_health/local/canopy_height_vector_local.py) names 0-3 the
+    # older way and counts only those. Chosen 2026-12-22: its names for 0-3,
+    # 4-8 shown as codes so no tree area is lost. OPEN: to discuss again.
+    aoi:
+      method: tree_health
+      tree: ch
+      mask: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      categorical: true
+      classes:
+        0: Short trees
+        1: Medium height trees
+        2: Tall trees
+        3: Missing data
+    inputs:
+      - path: base_layers/tree_health/ch/CH_raster_{year}.tif
+        years: 2017-2023
+
+  - id: overall_tree_change
+    title: Tree cover change, 2017–2023
+    category: forest
+    aoi:
+      method: tree_overall_change
+      tree_years: 2017-2023
+      lulc: base_layers/lulc/lulc_v4_{year}_{next_year}.tif
+      categorical: true
+      # As computing/tree_health/local/overall_change_vector_local.py names
+      # them. 3: density up, height down; 4: density down, height up
+      # (utilities/scripts/tree_health/gee_scripts/modal_overall_change.js).
+      classes:
+        -2: Deforestation
+        -1: Degradation
+        0: No change
+        1: Improvement
+        2: Afforestation
+        3: Partially degraded
+        4: Partially degraded
+        5: Missing data
+    inputs:
+      - path: base_layers/tree_health/overall_change_2017_2023.tif
+
+  # The next three hold one value per micro-watershed for all years together,
+  # made on Earth Engine (computing/forest_fire, forest_fringe,
+  # tree_in_grassland). As with hydrology and drought, the AOI's values are the
+  # watersheds' own, weighted by overlap (user, 2026-12-28): areas and counts by
+  # the share of each watershed inside the AOI, peaks as the highest, averages
+  # by overlap. The watershed's own area stays per watershed.
+  - id: forest_fire
+    title: Forest fires (micro-watershed)
+    category: forest
+    aoi:
+      method: mws_lookup
+      reader: columns
+      unit: {fire_count_per_year: fires, fire_frp_max: MW, fire_frp_mean: MW}
+      sum: [fire_count_per_year]
+      max: [fire_frp_max]
+      mean: [fire_frp_mean]
+    inputs:
+      - path: base_layers/forest_fire/pan_india_forest_fire.geojson
+
+  - id: forest_fringes
+    title: Forest fringe degradation (micro-watershed)
+    category: forest
+    aoi:
+      method: mws_lookup
+      reader: columns
+      unit: ha
+      sum:
+        - forest_fringe_area_in_ha
+        - tree_degradation_mws_area_in_ha
+        - tree_degradation_fringe_area_in_ha
+        - tree_deforestation_mws_area_in_ha
+        - tree_deforestation_fringe_area_in_ha
+      none: [mws_area_in_ha]
+      lulc: base_layers/lulc/lulc_v4_{year}_{next_year}.tif  # the data endpoint's area_under_tree_cover
+    inputs:
+      - path: base_layers/forest_fringe/forest_fringe_degradation.geojson
+
+  # OPEN (2026-12-28): this layer does not agree with LULC v4. Its shrubland is
+  # well below the one counted from the LULC pixels in 13 of 14 whole watersheds
+  # checked (12_108057: 642 ha against 1,174-1,216 ha).
+  - id: tree_in_grassland
+    title: Trees in grasslands (micro-watershed)
+    category: forest
+    aoi:
+      method: mws_lookup
+      reader: columns
+      unit: ha
+      sum:
+        - shrubland_area_in_ha
+        - isolated_shrub_area_in_ha
+        - shrubs_trees_area_in_ha
+        - tree_in_shrubs_trees_area_in_ha
+        - tree_loss_in_tree_in_shrub_area_in_ha
+        - tree_in_tree_in_shrub_to_barren_area_in_ha
+        - tree_in_tree_in_shrub_to_built_area_in_ha
+        - tree_in_tree_in_shrub_to_kharif_water_area_in_ha
+        - tree_in_tree_in_shrub_to_kharif_rabi_water_area_in_ha
+        - tree_in_tree_in_shrub_to_kharif_rabi_zaid_water_area_in_ha
+        - tree_in_tree_in_shrub_to_crops_area_in_ha
+        - tree_in_tree_in_shrub_to_shrubs_area_in_ha
+        - tree_in_tree_in_shrub_to_trees_area_in_ha
+      none: [area_in_ha]
+    inputs:
+      - path: base_layers/tree_grassland/tree_in_grassland.geojson
+
+  - id: green_credit
+    title: Green credit sites
+    category: forest
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/Pan_India_green_credit_oct.geojson
+
+  # --- People and infrastructure ------------------------------------------------
+  - id: facilities
+    title: Facilities
+    category: people
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_resources/cs_pan_india_facilities.gpkg
+        layer: facilities
+
+  # Distance from the AOI's edge (0 inside) to the nearest facility of each of
+  # the backend's 25 types, and its 11 groups by the backend's max/min/direct
+  # rules (computing/misc/facilities; user 2026-12-22, option 2). True lengths.
+  - id: facilities_proximity
+    title: Distance to facilities
+    category: people
+    aoi: {method: facility_distance}
+    inputs:
+      - path: base_resources/cs_pan_india_facilities.gpkg
+        layer: facilities
+
+  # The backend's village datasets for the villages the AOI overlaps, joined
+  # by census id as the backend joins them, with the rules the user chose on
+  # 2026-12-22 (to discuss again when finalizing; aoi/steps/villages.py):
+  # counts split by the village's share inside the AOI, yes/no as villages,
+  # ratios recomputed, scores averaged, High/Medium/Low as % of the AOI.
+  - id: antyodaya
+    title: Mission Antyodaya 2020
+    category: people
+    aoi: {method: village_data, source: antyodaya}
+    inputs:
+      - path: base_resources/cs_antyodaya_2020_cluster_analysis.csv
+
+  - id: livestock
+    title: Livestock census 2020
+    category: people
+    aoi: {method: village_data, source: livestock}
+    inputs:
+      - path: base_resources/cs_livestock_census_20.csv
+
+  - id: lcw_conflict
+    title: Land conflicts
+    category: people
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/lcw/lcw.geojson
+
+  - id: factory_csr
+    title: Factories and CSR
+    category: people
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/factory_csr/factory_csr.geojson
+
+  - id: mining
+    title: Mining
+    category: people
+    aoi: {method: vector_clip}
+    inputs:
+      - path: base_layers/mining/mining.geojson
+
+# Inputs of the overlap step, which every AOI run starts with.
+overlap:
+  villages:
+    path: base_resources/cs_admin_standard.gpkg
+    layer: cs_admin_standard
+  watersheds:
+    # The FlatGeobuf copy of static_layers/mws/Microwatershed_v2_with_details.geojson
+    # (same 260,149 watersheds); its index makes an AOI's read take 0.1 s, not 2 min.
+    path: base_layers/Microwatershed_v2_with_details.fgb
