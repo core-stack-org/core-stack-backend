@@ -3,8 +3,10 @@ from io import BytesIO
 import pandas as pd
 from django.test import SimpleTestCase
 
+from stats_generator.sheet_names import EXCEL_SHEET_BY_KEY
 from stats_generator.utils import (
     create_excel_crop_inten,
+    create_excel_for_aquifer,
     create_excel_for_forest_fire,
     create_excel_for_mining,
 )
@@ -83,3 +85,33 @@ class CreateExcelForestFireAndMiningTest(SimpleTestCase):
         self.assertIn("mining", sheets)
         self.assertTrue(sheets["forest_fire"].empty)
         self.assertTrue(sheets["mining"].empty)
+
+class CreateExcelForAquiferTest(SimpleTestCase):
+    def test_maps_aquifer_class_explicitly_with_no_data_fallback(self):
+        data = {
+            "features": [
+                {"properties": {"uid": "hard_rock", "aquifer_class": "Hard-Rock"}},
+                {"properties": {"uid": "alluvium", "aquifer_class": "Alluvium"}},
+                {"properties": {"uid": "no_data", "aquifer_class": "No Data"}},
+                {"properties": {"uid": "gee_none", "aquifer_class": "None"}},
+                {"properties": {"uid": "missing"}},
+            ]
+        }
+        output = BytesIO()
+
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            create_excel_for_aquifer(data, writer)
+
+        output.seek(0)
+        df = pd.read_excel(output, sheet_name=EXCEL_SHEET_BY_KEY["aquifer_vector"])
+        actual = dict(zip(df["UID"], df["aquifer_class"]))
+        self.assertEqual(
+            actual,
+            {
+                "hard_rock": "Hard Rock",
+                "alluvium": "Alluvium",
+                "no_data": "No Data",
+                "gee_none": "No Data",
+                "missing": "No Data",
+            },
+        )
