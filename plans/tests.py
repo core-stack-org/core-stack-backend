@@ -410,6 +410,15 @@ class FetchDbDataTest(TestCase):
         self.assertEqual(rows[0]["sett_id"], "SETT001")
         self.assertEqual(rows[0]["sett_name"], "Test Settlement")
 
+    def test_creates_missing_csv_folder(self):
+        _create_settlement(plan_id="42", block_name="test block")
+        csv_path = os.path.join(self.tmp_dir, "missing", "test.csv")
+
+        result = fetch_db_data(csv_path, "settlement", "test_block", "42")
+
+        self.assertTrue(result)
+        self.assertTrue(os.path.exists(csv_path))
+
     def test_moderated_record_uses_moderated_json(self):
         moderated_data = _make_settlement_json("42", "test block")
         moderated_data["Settlements_name"] = "Moderated Settlement Name"
