@@ -1,0 +1,23 @@
+# Keeps the GitHub Actions used in .github/workflows up to date. Workflows pin
+# actions to full commit SHAs; Dependabot updates the SHA and its version
+# comment together. Dependabot alerts don't cover SHA-pinned actions, so these
+# version updates are what keeps the pins current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    # Pull requests go to dev, like other changes.
+    target-branch: dev
+    schedule:
+      interval: weekly
+    # Wait a week after a release before proposing it, so a bad or
+    # compromised release has time to be noticed and pulled.
+    cooldown:
+      default-days: 7
+    # One pull request for all action updates instead of one per action.
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
