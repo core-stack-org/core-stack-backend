@@ -63,6 +63,7 @@ def mws_connectivity_vector(
     precomputed_roi_dir=None,
     push_to_geoserver=True,
     sync_layer_metadata=True,
+    gee_account_id=None,
 ):
     if state and district and block:
         state = str(state).strip().lower()
